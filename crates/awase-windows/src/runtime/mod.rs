@@ -2345,6 +2345,12 @@ impl Runtime {
         // 1. エンジンの保留状態をフラッシュ
         self.invalidate_engine_context(ContextChange::InputLanguageChanged);
 
+        // ADR-293(BUG-234、Opusレビュー指摘3-e): この後の IME への書き込み(前面の窓の OFF→ON、控えた窓への書き込み)は
+        // OwnSend としてスタンプしない(`set_ime_open` を経由しないため)。直前 2 秒以内に awase が送った古い OwnSend が
+        // 残っていると、この後の読みが古い OwnSend の方向と食い違ったまま誤って保護されてしまう。リセットは awase の
+        // 通常の開閉管理をやり直す操作なので、ここで古いスタンプを消す(panic reset とトレイの「状態をリセット」で共有)。
+        crate::hook::clear_own_send();
+
         match target {
             ResetTarget::Foreground => {
                 // 2. IME 未確定文字列をキャンセル → OFF → ON
