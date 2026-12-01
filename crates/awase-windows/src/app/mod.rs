@@ -306,6 +306,19 @@ pub(super) fn ensure_default_layouts_exist(layouts_dir_raw: &str) {
     if let Err(e) = awase::config::ensure_layouts_exist(&target_dir) {
         tracing::warn!("Failed to create default layout files: {e}");
     }
+    // BUG-236: 過去の同梱配列(無シフト右下が '／')は、出力が変わらないよう '・' に揃える。
+    for (path, result) in awase::config::migrate_bundled_layouts_bug236(&target_dir) {
+        match result {
+            Ok(()) => tracing::info!(
+                "[layout] BUG-236: 過去の同梱配列の無シフト右下を '・' に書き換えた: {}",
+                path.display()
+            ),
+            Err(e) => tracing::warn!(
+                "[layout] BUG-236: 過去の同梱配列の書き換えに失敗: {}: {e}",
+                path.display()
+            ),
+        }
+    }
 }
 
 /// 相対パスを実行ファイルのディレクトリ基準で解決する
