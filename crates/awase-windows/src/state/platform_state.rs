@@ -361,15 +361,7 @@ impl ImeStateHub {
         ) {
             self.external_change_watch.clear_awase_writes();
         }
-        // ADR-260 決定1: 読みが効く窓かの記録は、フォーカスを得てからの読みだけを数える（FocusChanged で失効）。
-        if matches!(event, ImeEvent::FocusChanged { .. }) {
-            self.conv_read_ok_scope = None;
-        }
-        // ADR-295 決定1⁗: この窓に入った時点の候補窓の SHOW の通番を控える。
-        if matches!(event, ImeEvent::FocusChanged { .. }) {
-            self.candidate_show_seq_at_focus =
-                Some((self.composition_source)(tick_ms.0).gji_candidate_show_seq);
-        }
+        self.reset_window_facts_on_focus_changed(&event, tick_ms);
         // ADR-268 D1: 共有メモリの同じ報告の繰り返し（TTL を延ばすための毎 tick の報告）は、reduce はするが journal には書かない。
         let repeated_mozc_shm = match &event {
             ImeEvent::ObserverReported(o) if o.source() == ObservationSource::MozcShm => {
@@ -397,6 +389,19 @@ impl ImeStateHub {
             });
         }
         self.scope_shadow_after_dispatch(scope_event, compare, tick_ms);
+    }
+
+    /// 窓切替(`FocusChanged`)で、窓ごとに控える事実を新しい窓の値にする(`dispatch_event_with_scope` から切り出した)。
+    fn reset_window_facts_on_focus_changed(&mut self, event: &ImeEvent, tick_ms: TickMs) {
+        // ADR-260 決定1: 読みが効く窓かの記録は、フォーカスを得てからの読みだけを数える（FocusChanged で失効）。
+        if matches!(event, ImeEvent::FocusChanged { .. }) {
+            self.conv_read_ok_scope = None;
+        }
+        // ADR-295 決定1⁗: この窓に入った時点の候補窓の SHOW の通番を控える。
+        if matches!(event, ImeEvent::FocusChanged { .. }) {
+            self.candidate_show_seq_at_focus =
+                Some((self.composition_source)(tick_ms.0).gji_candidate_show_seq);
+        }
     }
 
     /// ADR-282 V1: 事象を候補 Z の shadow へ写す(観測のみ。写す前の Z の読み出しと、今のフォーカスの世代で決める)。

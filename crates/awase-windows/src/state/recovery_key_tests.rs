@@ -1014,3 +1014,65 @@ fn stale_z_stage_after_window_round_trip_does_not_block_the_first_recovery_write
     assert_eq!(ps.ime.model().key_track().stage, Stage::None);
     assert_eq!(ps.ime.scope_shadow_view().track.stage, Stage::None);
 }
+
+/// PR #967: `apply_recovery_belief` の「入力中の段階を消さない」判定も、Z の段階は今のフォーカスへ移った後のものだけを見る。
+/// IME へは書かない(`ime_write=false`)、旧・Z とも開、段階は Z の古い行にだけある(窓の往復の後)とき、開の意図を書き、古い段階を消す。
+#[test]
+fn recovery_belief_without_ime_write_clears_stale_z_stage_after_window_round_trip() {
+    use super::ime_event::{HwndId, ImePolicyProfile};
+    let b = Before {
+        old_open_intent: Some(true),
+        z_explicit_eisu: false,
+        old_mode_observed: None,
+        stage: Stage::Typing,
+        toggle: None,
+        return_pending: false,
+        user_enabled: true,
+        observed_composing: false,
+        gji_candidate_visible: false,
+        gji_recent_write: false,
+    };
+    let (mut ps, _engine) = build(&b);
+    let facts = WindowFacts {
+        imm_trusted: false,
+        inherit_open_on_entry: false,
+        new_thread: false,
+        on_lean: true,
+    };
+    let t = BASE_TICK + 1_000;
+    for (i, (hwnd, scope)) in [(0x2000_usize, 2), (0x1000, 1)].into_iter().enumerate() {
+        let at = TickMs(t + 60_000 * i as u64);
+        ps.ime.dispatch_event(
+            ImeEvent::FocusChanged {
+                from: None,
+                to: HwndId(hwnd),
+                profile: ImePolicyProfile::TsfNative,
+                focus_epoch: 10 + i as u64,
+            },
+            at,
+        );
+        ps.ime.scope_shadow_focus(scope, facts, at);
+        ps.ime.scope_shadow_end_focus(at);
+    }
+    let at = TickMs(t + 70_000);
+    assert!(
+        ps.ime.effective_open_at(at) && ps.ime.scope_shadow_view().open,
+        "旧・Z とも開"
+    );
+    assert_eq!(ps.ime.model().key_track().stage, Stage::None);
+    assert_eq!(ps.ime.scope_shadow_view().track.stage, Stage::Typing);
+    assert!(ps.ime.explicit_intent().is_none());
+    ps.ime.apply_recovery_belief(
+        at,
+        RecoveryBeliefWrite {
+            overwrite_mode: true,
+            ime_write: false,
+        },
+    );
+    assert!(ps.ime.explicit_intent().is_some(), "開の意図を書く");
+    assert_eq!(
+        ps.ime.scope_shadow_view().track.stage,
+        Stage::None,
+        "Z の古い段階を消す"
+    );
+}
