@@ -819,10 +819,20 @@ pub fn is_elevated() -> bool {
     unsafe { IsUserAnAdmin() != 0 }
 }
 
-/// トレイの再起動で新しいプロセスへ渡す、メニューを開く前に控えた窓（ADR-294 段階2）。窓のハンドルは同じセッションの中なら
-/// プロセスをまたいでも有効。新しいプロセスは `IsWindow` で確かめてから宛先にする（`tray_recovery::restart_recovery_target`）。
-fn restart_target() -> Option<isize> {
-    menu_target_hwnd().map(|h| h.0 as isize)
+/// トレイの再起動で新しいプロセスへ渡す、メニューを開く前に控えた窓とそのプロセス ID（ADR-294 段階2）。窓のハンドルは同じ
+/// セッションの中ならプロセスをまたいでも有効。新しいプロセスは窓がまだあり同じプロセスの窓か（UAC で数分待つと窓が閉じて
+/// ハンドルが使い回されうる）を確かめてから宛先にする（`tray_recovery::restart_recovery_target`）。
+fn restart_target() -> Option<crate::tray_recovery::RestartTarget> {
+    menu_target_hwnd().map(|h| crate::tray_recovery::RestartTarget {
+        hwnd: h.0 as isize,
+        pid: crate::focus::classify::get_window_process_id(h),
+    })
+}
+
+/// 今のプロセスの引数（実行ファイルを除く）。トレイの再起動で新しいプロセスへ引き継ぐ（設定ファイルのパス・`--debug` 等。
+/// 前の再起動の組は `tray_recovery::restart_args` が除く）。
+fn current_args() -> Vec<String> {
+    std::env::args().skip(1).collect()
 }
 
 /// 古いプロセスの終了の直前の後始末（ADR-294 段階2）: 押しっぱなしの修飾キーを離す。`SendInput` は同期なので終了前に済む。
@@ -836,7 +846,8 @@ fn release_before_exit_for_restart() {
 /// 管理者権限で自身を再起動する。
 ///
 /// `ShellExecuteW` の "runas" verb で UAC ダイアログを表示し、成功したら（ADR-294 段階2）修飾キーを離してから現在のプロセスを
-/// 終了する。新しいプロセスには「トレイから再起動された」ことと控えた窓を `lpParameters` で渡す。
+/// 終了する。新しいプロセスには元の起動の引数と「トレイから再起動された」こと・控えた窓を `lpParameters` で渡す（Windows の
+/// 引用規則で引用する）。
 pub fn restart_as_admin() {
     let exe = match std::env::current_exe() {
         Ok(e) => e,
@@ -848,10 +859,14 @@ pub fn restart_as_admin() {
 
     let exe_wide = crate::win32::to_wide(&exe.to_string_lossy());
     let verb = crate::win32::to_wide("runas");
-    let params = crate::tray_recovery::restart_parameters(restart_target());
+    let params = crate::tray_recovery::restart_parameters(&current_args(), restart_target());
     let params_wide = crate::win32::to_wide(&params);
+    // 昇格したプロセスの作業ディレクトリは既定で System32 になりうるので、引き継いだ相対パスのために今の作業ディレクトリを渡す。
+    let dir_wide = std::env::current_dir()
+        .ok()
+        .map(|d| crate::win32::to_wide(&d.to_string_lossy()));
 
-    // SAFETY: `exe_wide`・`verb`・`params_wide` は直上で NUL 終端済みの有効な UTF-16 文字列。
+    // SAFETY: `exe_wide`・`verb`・`params_wide`・`dir_wide` は直上で NUL 終端済みの有効な UTF-16 文字列。
     //         `PCWSTR` ポインタは `ShellExecuteW` 呼び出し中はスタック上に生存している。
     unsafe {
         let result = ShellExecuteW(
@@ -859,7 +874,9 @@ pub fn restart_as_admin() {
             PCWSTR(verb.as_ptr()),
             PCWSTR(exe_wide.as_ptr()),
             PCWSTR(params_wide.as_ptr()),
-            PCWSTR::null(),
+            dir_wide
+                .as_ref()
+                .map_or(PCWSTR::null(), |d| PCWSTR(d.as_ptr())),
             SW_SHOWNORMAL,
         );
         // ShellExecuteW returns HINSTANCE > 32 on success（UAC のキャンセルは 5 = SE_ERR_ACCESSDENIED）
@@ -875,7 +892,7 @@ pub fn restart_as_admin() {
 /// 通常権限で自身を再起動する。
 ///
 /// 現在の実行ファイルを新しいプロセスとして spawn し、成功したら（ADR-294 段階2）修飾キーを離してから現在のプロセスを終了する。
-/// 新しいプロセスには「トレイから再起動された」ことと控えた窓を引数で渡す。
+/// 新しいプロセスには元の起動の引数と「トレイから再起動された」こと・控えた窓を引数で渡す。
 pub fn restart_self() {
     let exe = match std::env::current_exe() {
         Ok(e) => e,
@@ -884,7 +901,7 @@ pub fn restart_self() {
             return;
         }
     };
-    let args = crate::tray_recovery::restart_args(restart_target());
+    let args = crate::tray_recovery::restart_args(&current_args(), restart_target());
     // stdio null 化の理由は crate::win32::spawn_command_with_null_stdio の
     // doc 参照（BUG-79/BUG-134）。
     let mut cmd = crate::win32::spawn_command_with_null_stdio(&exe);

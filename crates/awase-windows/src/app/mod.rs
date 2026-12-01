@@ -220,20 +220,15 @@ fn load_config() -> Result<AppConfig> {
     Ok(config)
 }
 
-/// CLI引数でconfigパスが明示されていればそれを返す（`--flag`/`--flag value`
-/// 形式はスキップ）。`find_config_path()`とは独立して使う——`find_config_path`
+/// CLI引数でconfigパスが明示されていればそれを返す（オプションとその値は
+/// スキップ）。`find_config_path()`とは独立して使う——`find_config_path`
 /// 自体は複数の呼び出し元から使われる副作用のないヘルパーに保つため
 /// （ADR-178 v14 opusレビュー M1対応）。
 pub(super) fn cli_arg_config_path() -> Option<PathBuf> {
-    let mut args = std::env::args().skip(1);
-    while let Some(arg) = args.next() {
-        if arg.starts_with("--") {
-            let _ = args.next(); // value をスキップ
-            continue;
-        }
-        return Some(PathBuf::from(arg));
-    }
-    None
+    // 値を持つオプション（`--exit-after`・`--restarted-from-tray`）と持たないオプション（`--debug`）を区別する
+    // （`crate::cli_args::option_value_count`。以前は `--debug config.toml` でパスを読み飛ばした、PR #968 のレビュー）。
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    crate::cli_args::config_path_arg(&args).map(PathBuf::from)
 }
 
 /// 設定ファイルのパスを探索する。**副作用を持たない**（ADR-178 v14 opusレビュー
@@ -673,9 +668,9 @@ pub(crate) fn dispatch_engine_message(
         }
         // ADR-294 段階2: トレイから再起動された新しいプロセスの、ループの開始後の状態のリセット（起動時に 1 回だけ投函される）。
         WM_TRAY_RESTART_RECOVERY => {
-            let passed = lparam.0;
-            with_app_or_repost_with(WM_TRAY_RESTART_RECOVERY, 0, passed, |app| {
-                message_handlers::handle_wm_tray_restart_recovery(app, passed);
+            let (pid, hwnd) = (wparam.0, lparam.0);
+            with_app_or_repost_with(WM_TRAY_RESTART_RECOVERY, pid, hwnd, |app| {
+                message_handlers::handle_wm_tray_restart_recovery(app, pid as u32, hwnd);
             });
         }
         WM_COMMAND => unsafe {

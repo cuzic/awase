@@ -1386,11 +1386,16 @@ pub(super) fn run_all() -> Result<()> {
         startup_recovery
     {
         tracing::info!("[recovery-key] トレイから再起動された（控えた窓={target:?}）→ ループの開始後に状態をリセットする");
-        crate::win32::post_to_main_thread_with(
+        let (hwnd, pid) = target.map_or((0, 0), |t| (t.hwnd, t.pid));
+        if !crate::win32::post_to_main_thread_with(
             crate::WM_TRAY_RESTART_RECOVERY,
-            0,
-            target.unwrap_or(0),
-        );
+            pid as usize,
+            hwnd,
+        ) {
+            tracing::warn!(
+                "[recovery-key] トレイの再起動の後の状態のリセットを投函できなかった → リセットしない（トレイの「状態をリセット」で戻せる）"
+            );
+        }
     }
 
     // Explorer 再起動時にトレイアイコンを復元するため TaskbarCreated メッセージを登録

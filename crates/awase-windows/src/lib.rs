@@ -25,6 +25,9 @@ pub use awase_ime_core::{indicator_evidence, journal, journal_policy, keymap, tu
 // 不具合報告のペイロードの組み立てなどは OS 非依存の `awase-bug-report` に移した（ADR-274 段階 1）。
 // `awase_windows::bug_report` の経路を変えないよう再公開する。
 pub use awase_bug_report::bug_report;
+// awase.exe のコマンドラインの解釈（純粋。値を持つオプションの区別・トレイの再起動の引数の引き継ぎと引用）。
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) mod cli_args;
 #[cfg_attr(not(windows), allow(dead_code))]
 pub mod clock;
 pub mod config_diagnostics;
@@ -388,7 +391,8 @@ pub const WM_HOOK_IME_MODE_DIAGNOSTIC: u32 = windows::Win32::UI::WindowsAndMessa
 #[cfg(windows)]
 pub const WM_RESUME_HOLD_DONE: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 29;
 /// ADR-294 段階2: トレイから再起動された新しいプロセスが、メッセージループが動き出した後に状態をリセットする合図
-/// (`bootstrap::run_all` がループの前に 1 回だけ投函する)。lparam = 古いプロセスが控えた窓(`0` は無し)。
+/// (`bootstrap::run_all` がループの前に 1 回だけ投函する)。wparam = 控えた窓のプロセス ID、lparam = 古いプロセスが控えた窓
+/// (`0` は無し)。
 #[cfg(windows)]
 pub const WM_TRAY_RESTART_RECOVERY: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 32;
 // ── RawKeyEventExt ───────────────────────────────────────────────────────────────

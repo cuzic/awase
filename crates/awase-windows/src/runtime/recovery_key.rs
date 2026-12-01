@@ -174,10 +174,19 @@ impl Runtime {
     /// 対象の窓（トレイではメニューを開く前のフォーカスの窓、無ければ `None`）。トレイの「再起動」「管理者として再起動」の後の
     /// 新しいプロセスも、フックを入れてメッセージループが動き出した後にこの入口を呼ぶ（ADR-294 段階2、
     /// `message_handlers::handle_wm_tray_restart_recovery`。宛先は古いプロセスが控えた窓）。
+    #[allow(unsafe_code)] // Caps Lock の解除が Win32 の GetKeyState・SendInput を呼ぶ
     pub(crate) fn reset_all_for_recovery(
         &mut self,
         ime_target: Option<windows::Win32::Foundation::HWND>,
     ) {
+        // Caps Lock を解除する（2 つの入口〈トレイの「状態をリセット」・再起動の後の新しいプロセス〉で共有する。PR #968 の
+        // レビュー: 以前は `handle_wm_command` の分岐の中にあり、再起動の経路では解除されなかった）。
+        // SAFETY: Win32 の `GetKeyState`・`SendInput` を呼ぶだけ。メインスレッドから呼んでいる。
+        unsafe {
+            if crate::ime::is_caps_lock_on() {
+                crate::ime::toggle_caps_lock();
+            }
+        }
         let plan = self.recovery_tray_plan(ime_target.map_or(0, |h| h.0 as isize));
         self.recovery_from_tray(plan, ime_target);
     }
@@ -205,7 +214,7 @@ impl Runtime {
     /// 修飾キー・物理キー・`[[keymap]]` のラッチの解放、chord barrier・sync key gate の解除、IME 状態の再取得。IME への宛先は
     /// メニューを開く前に控えた窓（`ime_target`、前面はトレイ自身・メニューなので使わない）で、読める窓かも控えた窓の種類で
     /// 決める。読める窓では控えた窓へ閉→開・ひらがな、読めない窓では Engine の `SetOpen(true)`（押下 ID 付き、回復キーの開として
-    /// 控える。BUG-182 の経路）。控えた窓の未確定の文字は取り消せない（閉→開で IME に任せる、ADR-294 決定8）。belief は
+    /// 控える。BUG-182 の経路。控えた窓と今のスコープの窓が同じときだけ）。belief も同じときだけ書く（`TrayResetScope`）。控えた窓の未確定の文字は取り消せない（閉→開で IME に任せる、ADR-294 決定8）。belief は
     /// panic_reset の `apply_panic_reset` ではなく ADR-294 の回復（旧・Z とも明示操作の開・かな、段階を消す）で書く（二重に
     /// 書かない）。ひらがなキー・捕獲した窓への IMC の書き込み（[`Self::recovery_mode_write`]）は使わない。最後に、IME がかな入力
     /// モード（BUG-106）と分かれば案内を出す（別スレッドのダイアログ）。
@@ -231,30 +240,52 @@ impl Runtime {
                 .app_profile_for_hwnd(hwnd)
                 .can_use_imm32_cross_process()
         });
-        // 控えた窓が無いときは belief を書かない（IME へ何も書かないのに開・かなの明示操作を入れると、後で読める窓で閉と観測した
-        // とき drift correction が開を書きうる。ADR-294 決定8 の追補）。保持の解除・user_enabled・後始末は行う。
+        // 書き込みの範囲（ADR-294 決定8、所有者の決定 2026-12-01）: 控えた窓と今のスコープ（belief の行）の窓をトップレベル
+        // （`GetAncestor(GA_ROOT)`）で比べる。同じときだけ belief（開・かなの明示操作）を書き、読めない窓では Engine の `SetOpen` を
+        // 積む。窓が無い・違うときは belief を書かない（IME へ書かない・別の窓へ書くのに、このスコープへ明示操作を入れると drift
+        // correction が開を書きうる）。違うときの読めない窓では `SetOpen` も積まない（届く先は前面で、控えた窓ではない）。
+        // 保持の解除・`user_enabled`（`EnableForRecovery` は IME へ書かない）・後始末は常に行う。
+        let scope_root = match self.platform.focus.current.root_hwnd {
+            0 => crate::focus::classify::root_hwnd_of(self.platform.focus.current.hwnd),
+            root => root,
+        };
+        let scope = crate::tray_recovery::TrayResetScope::classify(
+            ime_target.map(|h| crate::focus::classify::root_hwnd_of(h.0 as usize)),
+            scope_root,
+        );
+        tracing::info!(
+            "[recovery-key] tray-reset: 宛先={ime_target:?} スコープの窓の根={scope_root:#x} → {scope:?} readable={readable}"
+        );
         self.recovery_inner(
             RecoveryTrigger::TrayReset,
             true,
-            crate::tray_recovery::tray_reset_belief_write(
-                ime_target.is_some(),
-                crate::state::recovery_key::RecoveryBeliefWrite {
+            scope
+                .writes_belief()
+                .then_some(crate::state::recovery_key::RecoveryBeliefWrite {
                     overwrite_mode: true,
                     ime_write: plan.ime_write,
-                },
-            ),
+                }),
         );
         if ime_target.is_none() {
-            // 控えた窓が無い（メニューを開く前の `get_gui_thread_info_with_timeout` がフォーカスの窓を返さなかった）。前面は
-            // トレイ自身なので IME へは書かない（内側の回復と後始末だけ。PR #965 の 5 回目のレビュー）。利用者に伝える。
-            tracing::warn!("[recovery-key] tray-reset: 対象の窓を控えられなかった → IME へも belief へも書かない（保持の解除・user_enabled・後始末だけ）");
+            // 控えた窓が無い（メニューを開く前の `get_gui_thread_info_with_timeout` がフォーカスの窓を返さなかった、または再起動の
+            // 後に窓が無かった）。前面はトレイ自身なので IME へは書かない（PR #965 の 5 回目のレビュー）。利用者に伝える。
+            tracing::warn!("[recovery-key] tray-reset: 対象の窓が無い → IME へも belief へも書かない（保持の解除・user_enabled・後始末だけ）");
             self.platform.tray.show_balloon(
                 "awase",
                 "状態をリセットしました（対象のウィンドウが分からなかったため IME の状態は変えていません。入力していたウィンドウをクリックしてから、トレイの「状態をリセット」をお試しください）",
             );
         } else if !readable {
-            // `force_engine_on` は押下 ID を載せ、回復キーの開として控える（TsfNative でも already-matched を省略しない、U1）。
-            self.force_engine_on();
+            if scope.may_queue_engine_set_open() {
+                // `force_engine_on` は押下 ID を載せ、回復キーの開として控える（TsfNative でも already-matched を省略しない、U1）。
+                self.force_engine_on();
+            } else {
+                // 読めない窓で控えた窓と前面が違う: IME の開を控えた窓へ届ける手段が無い（ADR-294 決定8）。
+                tracing::warn!("[recovery-key] tray-reset: 控えた窓（読めない窓）が今のスコープの窓と違う → IME の開を書けない");
+                self.platform.tray.show_balloon(
+                    "awase",
+                    "状態をリセットしました（対象のウィンドウが前面に無いため IME は開いていません。入力していたウィンドウをクリックしてから、トレイの「状態をリセット」をお試しください）",
+                );
+            }
         }
         self.reset_input_state_tail();
         if kana_input {

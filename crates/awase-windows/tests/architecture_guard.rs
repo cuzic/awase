@@ -10185,10 +10185,10 @@ fn adr294_tray_reset_shares_the_panic_reset_cleanup() {
     assert!(panic.contains("apply_panic_reset(tick_ms);"));
 }
 
-/// ADR-294 段階2: トレイの「再起動」「管理者として再起動」は、新しいプロセスへ「トレイから再起動された」引数と控えた窓を渡し、
-/// 起動に成功した後・終了の直前に押しっぱなしの修飾キーを離す（UAC のキャンセルでは離さない）。新しいプロセスは引数のある
-/// ときだけ、メッセージループの開始後にトレイの「状態をリセット」と同じ単一の入口 `reset_all_for_recovery` を呼ぶ。
-/// 宛先の窓が無いトレイのリセットは belief を書かない（決定8 の追補）。
+/// ADR-294 段階2: トレイの「再起動」「管理者として再起動」は、新しいプロセスへ元の起動の引数と「トレイから再起動された」組
+/// (控えた窓とそのプロセス ID)を渡し、起動に成功した後・終了の直前に押しっぱなしの修飾キーを離す(UAC のキャンセルでは
+/// 離さない)。新しいプロセスは引数のあるときだけ、メッセージループの開始後にトレイの「状態をリセット」と同じ単一の入口
+/// `reset_all_for_recovery` を呼ぶ。
 #[test]
 fn adr294_tray_restart_hands_off_reset_to_the_new_process() {
     let squash = |s: &str| s.split_whitespace().collect::<String>();
@@ -10198,18 +10198,18 @@ fn adr294_tray_restart_hands_off_reset_to_the_new_process() {
         (
             "fn restart_self(",
             "matchcmd.spawn(){",
-            "crate::tray_recovery::restart_args(restart_target())",
+            "crate::tray_recovery::restart_args(&current_args(),restart_target())",
         ),
         (
             "fn restart_as_admin(",
             "letresult=ShellExecuteW(",
-            "crate::tray_recovery::restart_parameters(restart_target())",
+            "crate::tray_recovery::restart_parameters(&current_args(),restart_target())",
         ),
     ] {
         let body = squash(&non_comment_lines(extract_fn_body(tray, fn_name)));
         assert!(
             body.contains(args_expr),
-            "{fn_name} が引数を付けて起動していない"
+            "{fn_name} が元の引数と控えた窓を付けて起動していない"
         );
         let launch_at = body.find(launch).expect("起動の呼び出し");
         let release_at = body
@@ -10230,8 +10230,8 @@ fn adr294_tray_restart_hands_off_reset_to_the_new_process() {
         "fn restart_as_admin(",
     )));
     assert!(
-        admin.contains("PCWSTR(params_wide.as_ptr()),PCWSTR::null(),SW_SHOWNORMAL"),
-        "管理者として再起動は引数を lpParameters で渡す"
+        admin.contains("PCWSTR(params_wide.as_ptr()),dir_wide"),
+        "管理者として再起動は引数を lpParameters で渡し、作業ディレクトリを引き継ぐ"
     );
     let release = squash(&non_comment_lines(extract_fn_body(
         tray,
@@ -10243,11 +10243,16 @@ fn adr294_tray_restart_hands_off_reset_to_the_new_process() {
         "fn restart_target(",
     )));
     assert!(
-        target.contains("menu_target_hwnd()"),
-        "控えた窓を渡す(前面ではない)"
+        target.contains("menu_target_hwnd()") && target.contains("get_window_process_id(h)"),
+        "控えた窓(前面ではない)とそのプロセス ID を渡す"
     );
+    let current = squash(&non_comment_lines(extract_fn_body(
+        tray,
+        "fn current_args(",
+    )));
+    assert!(current.contains("std::env::args().skip(1)"));
 
-    // 新しいプロセス: 引数のあるときだけ、フックとループの準備の後に投函し、ループが単一の入口を呼ぶ。
+    // 新しいプロセス: 引数のあるときだけ、フックとループの準備の後に投函し(失敗はログに出す)、ループが単一の入口を呼ぶ。
     let boot_src = read_crate_file("src/app/bootstrap.rs");
     let boot = squash(&non_comment_lines(extract_fn_body(
         production_code_only(&boot_src),
@@ -10257,7 +10262,8 @@ fn adr294_tray_restart_hands_off_reset_to_the_new_process() {
     let post_at = boot
         .find("ifletcrate::tray_recovery::StartupRecovery::ResetAfterTrayRestart{target}=startup_recovery")
         .expect("引数のあるときだけ投函する");
-    assert!(boot[post_at..].contains("crate::WM_TRAY_RESTART_RECOVERY,"));
+    assert!(boot[post_at..]
+        .contains("if!crate::win32::post_to_main_thread_with(crate::WM_TRAY_RESTART_RECOVERY,"));
     let hook_at = boot
         .find("install_hooks_and_hotkeys_validated(")
         .expect("フック");
@@ -10270,26 +10276,73 @@ fn adr294_tray_restart_hands_off_reset_to_the_new_process() {
 
     let app_src = read_crate_file("src/app/mod.rs");
     let app = squash(&non_comment_lines(production_code_only(&app_src)));
-    assert!(app.contains("message_handlers::handle_wm_tray_restart_recovery(app,passed);"));
+    assert!(app.contains("message_handlers::handle_wm_tray_restart_recovery(app,pidasu32,hwnd);"));
+    // 設定ファイルのパスは値を持つオプションを区別して読む(`--debug config.toml` の回帰)。
+    let cfg = squash(&non_comment_lines(extract_fn_body(
+        production_code_only(&app_src),
+        "fn cli_arg_config_path(",
+    )));
+    assert!(cfg.contains("crate::cli_args::config_path_arg(&args)"));
     let mh_src = read_crate_file("src/runtime/message_handlers.rs");
     let handler = squash(&non_comment_lines(extract_fn_body(
         production_code_only(&mh_src),
         "fn handle_wm_tray_restart_recovery(",
     )));
-    assert!(handler.contains("crate::tray_recovery::restart_recovery_target(passed,is_window)"));
+    assert!(handler.contains("crate::tray_recovery::restart_recovery_target(passed,live_pid)"));
+    assert!(handler.contains("get_window_process_id(h)"));
     assert!(handler.contains("app.reset_all_for_recovery("));
     assert!(
         !handler.contains("GetForegroundWindow"),
         "起動の時点の前面で宛先を代えない"
     );
+}
 
-    // 宛先の窓が無いトレイのリセットは belief を書かない。
+/// ADR-294 決定8(PR #968 の所有者の決定・レビュー): Caps Lock の解除は単一の入口 `reset_all_for_recovery` の中で 2 つの入口
+/// (トレイの「状態をリセット」・再起動の後の新しいプロセス)が共有する。書き込みの範囲は控えた窓と今のスコープの窓の比較
+/// (`TrayResetScope`)で決め、違う・無いときは belief も Engine の `SetOpen` も出さない。
+#[test]
+fn adr294_tray_reset_scope_and_caps_lock_are_shared() {
+    let squash = |s: &str| s.split_whitespace().collect::<String>();
     let rk_src = read_crate_file("src/runtime/recovery_key.rs");
-    let tray_reset = squash(&non_comment_lines(extract_fn_body(
+    let entry = squash(&non_comment_lines(extract_fn_body(
+        production_code_only(&rk_src),
+        "fn reset_all_for_recovery(",
+    )));
+    assert!(
+        entry.contains("ifcrate::ime::is_caps_lock_on(){crate::ime::toggle_caps_lock();}"),
+        "Caps Lock の解除は入口の中"
+    );
+    let mh_src = read_crate_file("src/runtime/message_handlers.rs");
+    let mh = squash(&non_comment_lines(production_code_only(&mh_src)));
+    let reset_arm = &mh[mh
+        .find("Some(tray::TrayCommand::ResetState)=>{")
+        .expect("ResetState の分岐")..];
+    let reset_arm = &reset_arm[..reset_arm[1..]
+        .find("Some(tray::TrayCommand::")
+        .map_or(reset_arm.len(), |i| i + 1)];
+    assert!(
+        !reset_arm.contains("toggle_caps_lock"),
+        "Caps Lock の解除を分岐に戻さない(再起動の経路で解除されなくなる)"
+    );
+
+    let tray = squash(&non_comment_lines(extract_fn_body(
         production_code_only(&rk_src),
         "fn recovery_from_tray(",
     )));
+    assert!(tray.contains("crate::tray_recovery::TrayResetScope::classify("));
+    assert!(tray.contains(
+        "ime_target.map(|h|crate::focus::classify::root_hwnd_of(h.0asusize)),scope_root,"
+    ));
     assert!(
-        tray_reset.contains("crate::tray_recovery::tray_reset_belief_write(ime_target.is_some(),")
+        tray.contains(
+            "scope.writes_belief().then_some(crate::state::recovery_key::RecoveryBeliefWrite{"
+        ),
+        "belief は同じ窓のときだけ書く"
     );
+    let set_open_at = tray.find("self.force_engine_on();").expect("SetOpen");
+    let gate_at = tray
+        .find("ifscope.may_queue_engine_set_open(){")
+        .expect("SetOpen は同じ窓のときだけ");
+    assert!(gate_at < set_open_at);
+    assert_eq!(tray.matches("self.force_engine_on();").count(), 1);
 }
