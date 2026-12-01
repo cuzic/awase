@@ -183,7 +183,10 @@ impl Runtime {
     ) {
         if matches!(
             reason,
-            ReleaseReason::FocusChanged | ReleaseReason::PanicReset | ReleaseReason::ConfigReload
+            ReleaseReason::FocusChanged
+                | ReleaseReason::PanicReset
+                | ReleaseReason::ConfigReload
+                | ReleaseReason::RecoveryKey
         ) {
             self.key_effect_open_hold.disarm();
         }

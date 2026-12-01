@@ -15,6 +15,7 @@ mod key_pipeline;
 mod lang_check;
 mod lang_detect_shadow;
 mod mozc_shm_shadow;
+mod recovery_key;
 mod resume_hold;
 pub(crate) use lang_detect_shadow::LangDetectIntake;
 // ADR-089 §2.3 Phase B: ImmCross を機構チェーンの要素として実行する非同期経路。

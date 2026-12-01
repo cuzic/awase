@@ -293,6 +293,8 @@ pub enum ReleaseReason {
     PanicReset,
     /// 設定の再読み込み。
     ConfigReload,
+    /// 回復キー(ADR-294)の内側の回復。保持した打鍵は失わず再生し、武装も解く。
+    RecoveryKey,
 }
 
 impl ReleaseReason {
@@ -308,6 +310,7 @@ impl ReleaseReason {
             Self::FocusChanged => "FocusChanged",
             Self::PanicReset => "PanicReset",
             Self::ConfigReload => "ConfigReload",
+            Self::RecoveryKey => "RecoveryKey",
         }
     }
 

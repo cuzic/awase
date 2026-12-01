@@ -1,0 +1,405 @@
+//! ADR-294: 回復キーの約束の判断の核(純粋)。
+//!
+//! 所有者の目標: 「モードずれがたとえ起きても、冪等なキー(ひらがな、Ctrl+変換など)を押せば必ず回復するようにしたい。
+//! ただ、変換中・入力中に変な動作になるのは避けたい」。
+//!
+//! 回復を 2 つに分ける(ADR-294 決定2):
+//! - **内側の回復**(belief を開・かなへ、モードに関わる持ち越し状態の解除、`user_enabled` を ON): IME に何も送らない。
+//!   いつでも行う(入力中も)。
+//! - **IME への書き込み**(開・ひらがなの書き込み): 入力中・変換中は行わない。「入力中かもしれない」証拠が 1 つでも
+//!   あれば入力中とみなす([`CompositionEvidence::may_be_composing`])。
+//!
+//! 物理のひらがなキー(決定3)はキー自体を IME へ素通しし、awase からは何も足さない(IME への書き込みは常に無し)。
+//! 予測表に行が無い(分からない)ときも開・ひらがなとみなす([`hiragana_key_recovery`]・[`assumed_hiragana_prediction`])。
+//!
+//! 殻(`crates/awase-windows/src/runtime/recovery_key.rs`)は事実を集めてここを呼び、結果を配線するだけ。
+
+use crate::state::ime_kind::ImeKindId;
+use crate::state::key_effect_predictor::{Conv, KeyTrack, PredictedEffect, Prediction, Stage};
+use awase::engine::{AssumedReason, InputModeState};
+
+/// 回復キーの種類(ADR-294 決定3・4)。`keys.ime_toggle` は冪等でないので含めない。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecoveryTrigger {
+    /// エンジン ON キー(`keys.engine_on`、既定 Ctrl+Shift+変換)。
+    EngineOnKey,
+    /// `keys.ime_on` のうち修飾付きのコンボ(既定 Ctrl+変換)。修飾なしの単独キー(ADR-206 の役割)は含めない。
+    ImeOnCombo,
+    /// トレイの「状態をリセット」。
+    TrayReset,
+    /// 物理のひらがなキー(VK_DBE_HIRAGANA、自動リピートを除く)。
+    HiraganaKey,
+}
+
+impl RecoveryTrigger {
+    /// awase が持つキー(IME への書き込みを awase が行いうる)か。ひらがなキーは IME 自身が処理するので偽。
+    #[must_use]
+    pub const fn awase_owned(self) -> bool {
+        !matches!(self, Self::HiraganaKey)
+    }
+
+    /// ログ・journal 用の短い名前。
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::EngineOnKey => "engine-on-key",
+            Self::ImeOnCombo => "ime-on-combo",
+            Self::TrayReset => "tray-reset",
+            Self::HiraganaKey => "hiragana-key",
+        }
+    }
+}
+
+/// 入力中の段階が「入力中かもしれない」か(`Typing`・変換系・`Indeterminate`)。
+#[must_use]
+pub const fn stage_may_be_composing(stage: Stage) -> bool {
+    !matches!(stage, Stage::None)
+}
+
+/// 直近の GJI の書き込みが `window_ms` 以内か(`last_write_ms == 0` は未観測)。
+#[must_use]
+pub const fn gji_wrote_recently(last_write_ms: u64, now_ms: u64, window_ms: u64) -> bool {
+    last_write_ms > 0 && now_ms.saturating_sub(last_write_ms) < window_ms
+}
+
+/// 「入力中かもしれない」証拠(ADR-294 決定2)。1 つでも真なら入力中とみなす(書かない側に倒す)。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct CompositionEvidence {
+    /// 観測の composing(`EVENT_OBJECT_IME_SHOW`/`HIDE` の composition window の可視)。
+    pub observed_composing: bool,
+    /// 旧の belief の追跡の段階。
+    pub tracked_stage: Stage,
+    /// 候補 Z のスコープの追跡の段階。
+    pub z_tracked_stage: Stage,
+    /// GJI の候補窓が可視か。
+    pub gji_candidate_visible: bool,
+    /// 直近の GJI の書き込み([`gji_wrote_recently`])。GJI 以外の IME では偽を渡す。
+    pub gji_recent_write: bool,
+}
+
+impl CompositionEvidence {
+    /// 入力中かもしれないか。
+    #[must_use]
+    pub const fn may_be_composing(&self) -> bool {
+        self.observed_composing
+            || stage_may_be_composing(self.tracked_stage)
+            || stage_may_be_composing(self.z_tracked_stage)
+            || self.gji_candidate_visible
+            || self.gji_recent_write
+    }
+}
+
+/// 回復の計画。内側の回復は常に行う(`inner` は常に真。型で明示するために持つ)。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RecoveryPlan {
+    /// 内側の回復(belief・持ち越し状態・`user_enabled`)。常に真。
+    pub inner: bool,
+    /// IME への書き込み(開・ひらがな)を行うか。入力中かもしれないとき・ひらがなキーでは偽。
+    pub ime_write: bool,
+}
+
+/// 回復の計画(ADR-294 決定2・3)。
+#[must_use]
+pub const fn plan_recovery(
+    trigger: RecoveryTrigger,
+    evidence: &CompositionEvidence,
+) -> RecoveryPlan {
+    RecoveryPlan {
+        inner: true,
+        ime_write: trigger.awase_owned() && !evidence.may_be_composing(),
+    }
+}
+
+/// 回復の後の入力モード(開・かな)。`InputModeApplied { strategy: RecoveryKey }` で旧・Z の両方へ書く。
+pub const RECOVERED_MODE: InputModeState = InputModeState::AssumedRomaji {
+    reason: AssumedReason::RecoveryKey,
+};
+
+/// 物理のひらがなキーの予測の結果から、回復するかを決める(ADR-294 決定3)。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HiraganaKeyRecovery {
+    /// 表に行が無い(分からない): 開・ひらがなとみなして回復する([`assumed_hiragana_prediction`] を予測として使う)。
+    AssumeOpenKana,
+    /// 表が開・かなを示す: 表の予測のまま回復する。
+    TableOpenKana,
+    /// 表が開・かな以外(トグルで英数へ・閉など)を示す: 表に従い、回復しない。
+    FollowTable,
+}
+
+/// 予測の効果が「開・かな」か(開閉が閉でなく、入力モードがかな)。開閉の予測が無いときは打鍵前の開(`open_before`)で見る。
+#[must_use]
+pub const fn effect_is_open_kana(effect: &PredictedEffect, open_before: bool) -> bool {
+    let open = match effect.open {
+        Some(o) => o,
+        None => open_before,
+    };
+    open && matches!(
+        effect.mode,
+        Some(InputModeState::ObservedRomaji | InputModeState::AssumedRomaji { .. })
+    )
+}
+
+/// ひらがなキーの予測(`None` = 予測なし)から回復するかを決める。
+#[must_use]
+pub const fn hiragana_key_recovery(
+    prediction: Option<&PredictedEffect>,
+    open_before: bool,
+) -> HiraganaKeyRecovery {
+    match prediction {
+        None => HiraganaKeyRecovery::AssumeOpenKana,
+        Some(effect) if effect.is_noop() => HiraganaKeyRecovery::AssumeOpenKana,
+        Some(effect) if effect_is_open_kana(effect, open_before) => {
+            HiraganaKeyRecovery::TableOpenKana
+        }
+        Some(_) => HiraganaKeyRecovery::FollowTable,
+    }
+}
+
+/// 表に行が無いひらがなキーを「開・ひらがな」とみなす予測(ADR-294 決定3、所有者の決定)。
+/// 追跡の変換モードはひらがな(C19)、段階は打鍵前のまま(入力中の F2 は未確定文字を確定しない)。
+#[must_use]
+pub const fn assumed_hiragana_prediction(track_before: KeyTrack) -> Prediction {
+    Prediction {
+        effect: PredictedEffect {
+            open: Some(true),
+            mode: Some(InputModeState::AssumedRomaji {
+                reason: AssumedReason::KeyEffectPrediction,
+            }),
+        },
+        track: KeyTrack {
+            conv: Some(Conv::C19),
+            stage: track_before.stage,
+        },
+    }
+}
+
+/// awase が持つ回復キーの、ひらがなへの書き込みの手段(ADR-294 決定2)。開の書き込みは Engine の `SetOpen`(押下 ID 付き)。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ModeWritePlan {
+    /// IMC の読み書き(NATIVE|FULLSHAPE|ROMAN を立て KATAKANA を落とす)。IMM が効かない窓では効かないが害も無い
+    /// (既存の Ctrl+変換 のリセット〈`kp_reset_to_hiragana_romaji_capsoff`〉と同じ)。
+    pub imc: bool,
+    /// IME 自身のひらがなキー(scan 付き VK_DBE_HIRAGANA)を送る。
+    pub hiragana_key: bool,
+}
+
+/// ひらがなキーを送ってよいかの事実。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ModeWriteFacts {
+    /// 今の IME(GJI / MS-IME 系)。
+    pub ime: ImeKindId,
+    /// MS-IME 本体と CLSID で同定できたか(ATOK 等の互換 IME を除く)。
+    pub ms_ime_native: bool,
+    /// GJI のひらがなキーが開いた IME をかなへ SET するか(`key_effect_predictor::hiragana_key_is_set`)。
+    pub gji_hiragana_key_is_set: Option<bool>,
+    /// 回復の前に belief が開だったか。閉の IME にひらがなキーを送るとかなロックの同族のハザードがある
+    /// (BUG-15 追補7。`kp_restore_kana_from_half_width` と同じ条件)。
+    pub was_open_before: bool,
+    /// Win・Alt が押下中か(`hook::ime_mode_key_injection_blocked_by_modifier`)。
+    pub blocking_modifier_held: bool,
+}
+
+/// ひらがなへの書き込みの手段を決める。ひらがなキーは、開いていた IME で、そのキーがかなへ SET すると分かるときだけ。
+#[must_use]
+pub const fn plan_mode_write(f: &ModeWriteFacts) -> ModeWritePlan {
+    let key_sets_kana = match f.ime {
+        ImeKindId::MsIme => f.ms_ime_native,
+        ImeKindId::Gji => matches!(f.gji_hiragana_key_is_set, Some(true)),
+    };
+    ModeWritePlan {
+        imc: true,
+        hiragana_key: key_sets_kana && f.was_open_before && !f.blocking_modifier_held,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ev() -> CompositionEvidence {
+        CompositionEvidence::default()
+    }
+
+    #[test]
+    fn any_single_evidence_means_composing() {
+        assert!(!ev().may_be_composing());
+        let cases = [
+            CompositionEvidence {
+                observed_composing: true,
+                ..ev()
+            },
+            CompositionEvidence {
+                tracked_stage: Stage::Typing,
+                ..ev()
+            },
+            CompositionEvidence {
+                z_tracked_stage: Stage::ConvSpace,
+                ..ev()
+            },
+            CompositionEvidence {
+                tracked_stage: Stage::Indeterminate,
+                ..ev()
+            },
+            CompositionEvidence {
+                gji_candidate_visible: true,
+                ..ev()
+            },
+            CompositionEvidence {
+                gji_recent_write: true,
+                ..ev()
+            },
+        ];
+        for c in cases {
+            assert!(c.may_be_composing(), "{c:?}");
+        }
+    }
+
+    #[test]
+    fn awase_owned_keys_write_only_when_not_composing_and_hiragana_never_writes() {
+        let composing = CompositionEvidence {
+            observed_composing: true,
+            ..ev()
+        };
+        for t in [
+            RecoveryTrigger::EngineOnKey,
+            RecoveryTrigger::ImeOnCombo,
+            RecoveryTrigger::TrayReset,
+        ] {
+            assert_eq!(
+                plan_recovery(t, &ev()),
+                RecoveryPlan {
+                    inner: true,
+                    ime_write: true
+                }
+            );
+            assert_eq!(
+                plan_recovery(t, &composing),
+                RecoveryPlan {
+                    inner: true,
+                    ime_write: false
+                }
+            );
+        }
+        for e in [ev(), composing] {
+            assert_eq!(
+                plan_recovery(RecoveryTrigger::HiraganaKey, &e),
+                RecoveryPlan {
+                    inner: true,
+                    ime_write: false
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn gji_recent_write_window() {
+        assert!(!gji_wrote_recently(0, 10_000, 500));
+        assert!(gji_wrote_recently(9_600, 10_000, 500));
+        assert!(!gji_wrote_recently(9_500, 10_000, 500));
+    }
+
+    #[test]
+    fn hiragana_key_without_row_is_assumed_open_kana() {
+        assert_eq!(
+            hiragana_key_recovery(None, false),
+            HiraganaKeyRecovery::AssumeOpenKana
+        );
+        let noop = PredictedEffect {
+            open: None,
+            mode: None,
+        };
+        assert_eq!(
+            hiragana_key_recovery(Some(&noop), true),
+            HiraganaKeyRecovery::AssumeOpenKana
+        );
+        let p = assumed_hiragana_prediction(KeyTrack {
+            conv: Some(Conv::C10),
+            stage: Stage::Typing,
+        });
+        assert_eq!(p.effect.open, Some(true));
+        assert!(effect_is_open_kana(&p.effect, false));
+        assert_eq!(p.track.conv, Some(Conv::C19));
+        assert_eq!(p.track.stage, Stage::Typing, "入力中の段階は変えない");
+    }
+
+    #[test]
+    fn hiragana_key_follows_a_table_row_that_is_not_open_kana() {
+        let kana = PredictedEffect {
+            open: Some(true),
+            mode: Some(RECOVERED_MODE),
+        };
+        assert_eq!(
+            hiragana_key_recovery(Some(&kana), false),
+            HiraganaKeyRecovery::TableOpenKana
+        );
+        // 開閉の予測なし・かな: 打鍵前が開ならかな、閉なら回復しない。
+        let mode_only = PredictedEffect {
+            open: None,
+            mode: Some(RECOVERED_MODE),
+        };
+        assert_eq!(
+            hiragana_key_recovery(Some(&mode_only), true),
+            HiraganaKeyRecovery::TableOpenKana
+        );
+        assert_eq!(
+            hiragana_key_recovery(Some(&mode_only), false),
+            HiraganaKeyRecovery::FollowTable
+        );
+        // トグル(ATOK 型、かな→英数)。
+        let toggle = PredictedEffect {
+            open: Some(true),
+            mode: Some(InputModeState::ObservedEisu),
+        };
+        assert_eq!(
+            hiragana_key_recovery(Some(&toggle), true),
+            HiraganaKeyRecovery::FollowTable
+        );
+    }
+
+    #[test]
+    fn hiragana_key_is_sent_only_when_it_sets_kana_on_an_open_ime() {
+        let base = ModeWriteFacts {
+            ime: ImeKindId::Gji,
+            ms_ime_native: false,
+            gji_hiragana_key_is_set: Some(true),
+            was_open_before: true,
+            blocking_modifier_held: false,
+        };
+        assert!(plan_mode_write(&base).hiragana_key);
+        assert!(plan_mode_write(&base).imc);
+        for f in [
+            ModeWriteFacts {
+                gji_hiragana_key_is_set: Some(false),
+                ..base
+            },
+            ModeWriteFacts {
+                gji_hiragana_key_is_set: None,
+                ..base
+            },
+            ModeWriteFacts {
+                was_open_before: false,
+                ..base
+            },
+            ModeWriteFacts {
+                blocking_modifier_held: true,
+                ..base
+            },
+            ModeWriteFacts {
+                ime: ImeKindId::MsIme,
+                ms_ime_native: false,
+                ..base
+            },
+        ] {
+            assert!(!plan_mode_write(&f).hiragana_key, "{f:?}");
+        }
+        assert!(
+            plan_mode_write(&ModeWriteFacts {
+                ime: ImeKindId::MsIme,
+                ms_ime_native: true,
+                gji_hiragana_key_is_set: None,
+                ..base
+            })
+            .hiragana_key
+        );
+    }
+}

@@ -5,7 +5,7 @@
 //! 入力の組を全列挙し、出力の全文を `tests/golden/actuation_decision_table.txt` に固定する。
 //!
 //! 対象(すべて Facts を受けて決定を返す純粋関数):
-//! - `DecisionInputs`(profile 4 × kind 2 × shadow_on 3 × belief_input_mode 11 × candidate_was_seen 2 = 528 通り)ごとに
+//! - `DecisionInputs`(profile 4 × kind 2 × shadow_on 3 × belief_input_mode 12 × candidate_was_seen 2 = 576 通り)ごとに
 //!   `decide_gate`・`decide_chain`・`mechanism_applicable`(機構 3)・`imm_cross_is_first_applicable`、
 //!   向き 2 ごとに `decide_dispatch_conv_after_open` と `decide_attempt`(機構 3 × `DecisionSite` 8)。
 //! - `plan_set_open`(`PressClaim` 7 × `imm_first` 2)。
@@ -44,7 +44,7 @@ const PROFILES: [AppImeProfile; 4] = [
 
 const SHADOW: [Option<bool>; 3] = [None, Some(false), Some(true)];
 
-const ASSUMED_REASONS: [AssumedReason; 7] = [
+const ASSUMED_REASONS: [AssumedReason; 8] = [
     AssumedReason::ImmBridgeBroken,
     AssumedReason::FocusTransition,
     AssumedReason::AppKindExcluded,
@@ -52,6 +52,7 @@ const ASSUMED_REASONS: [AssumedReason; 7] = [
     AssumedReason::UserHalfWidthAlnumToggleOff,
     AssumedReason::KeyEffectPrediction,
     AssumedReason::Startup,
+    AssumedReason::RecoveryKey,
 ];
 
 const SITES: [DecisionSite; 8] = [
@@ -93,7 +94,8 @@ const fn covered_reason(r: AssumedReason) {
         | AssumedReason::ForceOnGuardActive
         | AssumedReason::UserHalfWidthAlnumToggleOff
         | AssumedReason::KeyEffectPrediction
-        | AssumedReason::Startup => {}
+        | AssumedReason::Startup
+        | AssumedReason::RecoveryKey => {}
     }
 }
 
@@ -335,8 +337,8 @@ fn golden_path() -> PathBuf {
 
 #[test]
 fn input_space_size_is_as_documented() {
-    assert_eq!(input_modes().len(), 11);
-    assert_eq!(all_inputs().len(), 528);
+    assert_eq!(input_modes().len(), 12);
+    assert_eq!(all_inputs().len(), 576);
 }
 
 #[test]

@@ -792,6 +792,7 @@ fn heuristic_default_observation_is_limited_to_designated_methods() {
 ///   - `ime_refresh.rs` (mozc-shm観測での半角英数トグル手放し)→ `InputModeApplyStrategy::UserHalfWidthAlnumToggle`
 ///     (`AssumedRomaji` へ、`ir_do_abandon_half_width_alnum_from_mozc_shm`、ADR-291 D1′/BUG-231、2026-11-13)
 ///   - `runtime/mod.rs`                              → `InputModeApplyStrategy::ImmBrokenCorrection` (Blacklist force-ON)
+///   - `platform_state.rs::apply_recovery_belief`    → `InputModeApplyStrategy::RecoveryKey`（ADR-294、直接構築。上の 2 件と同じく `apply_input_mode_correction` 未経由）
 ///
 /// 新しい能動的訂正を追加する場合は `InputModeApplyStrategy` に専用 variant を追加し、
 /// `apply_input_mode_correction` 経由で dispatch した上でこのカウントを更新すること。
@@ -804,7 +805,9 @@ fn input_mode_applied_construction_sites_are_accounted_for() {
         // が`#[cfg(test)]`内でHub直結で構築する分、本番の呼び出し元は増えていない）。
         // + 1(BUG-241 の回帰テスト `tests::bug241_direct_follow_to_kana_reaches_engine_belief_z_in_unreadable_window`
         // がトグル ON を Hub 直結で構築する分。本番の呼び出し元は増えていない)。
-        ("src/state/platform_state.rs", 6),
+        // + 1(ADR-294 `apply_recovery_belief`、`InputModeApplyStrategy::RecoveryKey`。本番・直接構築。旧の reduce と
+        // 候補 Z の写像の両方が受ける回復キーの内側の回復)。
+        ("src/state/platform_state.rs", 7),
         // 7箇所すべて apply_input_mode_correction 経由になったため key_pipeline.rs / ime_refresh.rs はゼロ。
         ("src/runtime/key_pipeline.rs", 0),
         ("src/runtime/ime_refresh.rs", 0),
@@ -862,9 +865,11 @@ fn user_ime_on_paths_are_paired_with_eisu_reset() {
     let expected: &[(&str, usize, &str)] = &[
         (
             "state/platform_state.rs",
-            10,
+            11,
             "typed writer 定義 3 + handle_engine_set_open 内部委譲 1 (Decision 経由 \
              SetOpen — 救済: kp_stage_post_decision の PostSetOpenEisuReset) + \
+             ADR-294 apply_recovery_belief 1 (回復キーの内側の回復 — 救済: 同関数の \
+             InputModeApplied{RecoveryKey}) + \
              BUG-51 追補 v3 の IntentStore 回帰テスト内での write_sync_key/\
              write_physical_key 直接呼び出し 6 件（BUG-110 追補9、issue #189: \
              check_drift_correction_ignores_heuristic_default_alone_without_\
@@ -7322,7 +7327,8 @@ fn key_effect_prediction_overlays_the_fsm_resent_thumb() {
     )));
     for token in [
         "letresent=crate::state::key_effect_predictor::fsm_resent_mode_keys(decision);",
-        "self.kp_predict_key_effect(event.vk_code,passive_rule_eligible,&resent);",
+        // ADR-294 決定3: 物理のひらがなキーの回復の印（`hiragana_recovery`）を 4 番目の引数で渡す。
+        "self.kp_predict_key_effect(event.vk_code,passive_rule_eligible,&resent,hiragana_recovery,);",
     ] {
         assert!(
             track.contains(token),

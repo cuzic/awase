@@ -670,8 +670,8 @@ pub const fn is_table_key(vk: u16) -> bool {
 /// - 入力モードの観測は、`Unknown` 以外。
 /// - 打鍵の予測(`KeyEffectPredicted`)は写さない(Z は自分の読み出しを入力にした予測を別に受ける。
 ///   [`scope_event_of_prediction`])。窓切替も写さない(殻がスコープの鍵と窓の種類を添えて別に渡す)。
-/// - 半角英数トグルの出入りと、パニックリセットのローマ字の強制
-///   (`InputModeApplied` の `UserHalfWidthAlnumToggle`・`PanicReset`、適用できたときだけ)は入力モードの明示操作
+/// - 半角英数トグルの出入りと、パニックリセットのローマ字の強制、回復キーの内側の回復(ADR-294)
+///   (`InputModeApplied` の `UserHalfWidthAlnumToggle`・`PanicReset`・`RecoveryKey`、適用できたときだけ)は入力モードの明示操作
 ///   (ADR-282 §4.9 の表: belief の主張には入る。入らないのは drift・授権の根拠であり、ここではなく殻の側の規律)。
 /// - それ以外(キャッシュの復元・送信の結果・drift・上記以外の `InputModeApplied` など)は Z の belief に入れない
 ///   (キャッシュの復元と既定は観測ではない〈I7〉。他の `InputModeApplied` は §4.9 の表に無く、V1 では写さない)。
@@ -738,6 +738,21 @@ pub fn scope_event_of(
             open: None,
             mode: Some(m),
             track: None,
+            at_ms,
+        }),
+        // ADR-294: 回復キーの内側の回復。入力モードの明示操作で、追跡の変換モードもひらがなへ揃える(段階は変えない。
+        // 入力中の回復で段階を消さない)。旧の reduce も同じ形で `key_track.conv` を揃える。
+        ImeEvent::InputModeApplied {
+            mode,
+            strategy: InputModeApplyStrategy::RecoveryKey,
+            result: InputModeApplyResult::Applied,
+        } => mode_class_of(*mode).map(|m| ScopeEvent::Explicit {
+            open: None,
+            mode: Some(m),
+            track: Some(KeyTrack {
+                conv: Some(super::key_effect_predictor::Conv::C19),
+                ..view.track
+            }),
             at_ms,
         }),
         _ => None,
