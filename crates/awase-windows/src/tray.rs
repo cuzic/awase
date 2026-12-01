@@ -52,6 +52,7 @@ const IDM_RESTART: u16 = 56;
 const IDM_ABOUT: u16 = 57;
 const IDM_BUG_REPORT: u16 = 58;
 const IDM_UPDATE: u16 = 59;
+const IDM_STARTUP_WARNINGS: u16 = 60;
 const IDM_TOGGLE: u16 = 1001;
 const IDM_EXIT: u16 = 1002;
 
@@ -83,6 +84,8 @@ pub enum TrayCommand {
     About,
     BugReport,
     OpenUpdatePage,
+    /// 起動時の警告の一覧を表示する（issue #953）
+    StartupWarnings,
     /// 配列選択（インデックスは `IDM_LAYOUT_BASE` からのオフセット）
     SelectLayout(usize),
     CapsLock,
@@ -341,15 +344,18 @@ impl SystemTray {
 
     /// バルーン通知を表示する
     pub fn show_balloon(&mut self, title: &str, message: &str) {
-        // szInfoTitle に UTF-16 タイトルをコピー
+        // szInfoTitle に UTF-16 タイトルをコピー（長すぎれば切り詰め、必ず NUL で終える）
         let title_wide = crate::win32::to_wide(title);
         let title_len = title_wide.len().min(self.nid.szInfoTitle.len());
         self.nid.szInfoTitle[..title_len].copy_from_slice(&title_wide[..title_len]);
+        self.nid.szInfoTitle[title_len - 1] = 0;
 
         // szInfo に UTF-16 メッセージをコピー
+        // 長すぎる本文は切り詰め、必ず NUL で終える（256 要素ちょうどで切ると終端が無くなる）。
         let msg_wide = crate::win32::to_wide(message);
         let msg_len = msg_wide.len().min(self.nid.szInfo.len());
         self.nid.szInfo[..msg_len].copy_from_slice(&msg_wide[..msg_len]);
+        self.nid.szInfo[msg_len - 1] = 0;
 
         // バルーン表示用フラグを設定
         self.nid.uFlags = NIF_INFO;
@@ -631,6 +637,18 @@ pub fn handle_tray_message(
             append_menu_sep(hmenu);
         }
 
+        // 起動時の警告があるときだけ、その一覧を開く項目を出す（issue #953。
+        // バルーンの「一覧: トレイのメニュー「起動時の警告を見る」」の行き先）。
+        let startup_warning_count = crate::app::startup_warnings().len();
+        if startup_warning_count > 0 {
+            append_menu_item(
+                hmenu,
+                IDM_STARTUP_WARNINGS,
+                &crate::startup_warning_text::menu_label(startup_warning_count),
+            );
+            append_menu_sep(hmenu);
+        }
+
         if kana_lock_warned {
             append_menu_item(
                 hmenu,
@@ -736,6 +754,7 @@ pub fn handle_tray_command(wparam: WPARAM) -> Option<TrayCommand> {
         IDM_ABOUT => Some(TrayCommand::About),
         IDM_BUG_REPORT => Some(TrayCommand::BugReport),
         IDM_UPDATE => Some(TrayCommand::OpenUpdatePage),
+        IDM_STARTUP_WARNINGS => Some(TrayCommand::StartupWarnings),
         IDM_CAPSLOCK => Some(TrayCommand::CapsLock),
         IDM_RESET_STATE => Some(TrayCommand::ResetState),
         IDM_KANA_LOCK_HELP => Some(TrayCommand::KanaLockHelp),
@@ -744,6 +763,16 @@ pub fn handle_tray_command(wparam: WPARAM) -> Option<TrayCommand> {
         }
         _ => None,
     }
+}
+
+/// 起動時（または直近の設定の再読み込み時）の警告の一覧を表示する（issue #953）。
+///
+/// 本文はここ（メインスレッド）で組み立て、`MessageBoxW` は別スレッドで出す
+/// （`spawn_ok_dialog`）。メインスレッドのモーダルループはスレッドタイマー（同時打鍵の
+/// 判定期限など）と `WM_HOTKEY` を止めるため。`architecture_guard` が固定している。
+pub fn show_startup_warnings_dialog() {
+    let text = crate::startup_warning_text::dialog_text(&crate::app::startup_warnings());
+    crate::msime_key_assignment::spawn_ok_dialog("awase: 起動時の警告", text);
 }
 
 /// かな入力ロックの解除案内ダイアログを表示する。
