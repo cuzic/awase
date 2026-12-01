@@ -2364,11 +2364,18 @@ impl Runtime {
         self.platform_state.ime.note_explicit_ime_action(now_tick);
         // ADR-084 P1/INV-1/INV-2: 書き込みと belief 無効化を
         // `Runtime::actuate_conv_mode` に集約（`runtime/conv_actuation.rs`）。
-        let _ = self.actuate_conv_mode(
+        let actuated = self.actuate_conv_mode(
             crate::state::ConvModeTarget::HalfWidthAlnum,
             reason,
             now_tick,
         );
+        // BUG-242(PR #958 レビュー推奨1): この入りの書き込みの通し番号。却下(書き込みなし)なら `None`。
+        let write_seq = (actuated == crate::state::ConvActuationOutcome::Actuated).then(|| {
+            (
+                self.platform.output.conv_write_issued_seq.get(),
+                std::rc::Rc::clone(&self.platform.output.conv_write_completed_seq),
+            )
+        });
         // ADR-084（BUG-49 追補2）: confirm-then-transmit ゲート（BUG-13、
         // `Output::ms_ime_gate_defer`）の期限を、トグルON中は
         // `SHIFT_CONV_GUARD_ENTRY_SUSPEND_CAP_MS` 分だけ延長する（詳細は
@@ -2380,13 +2387,17 @@ impl Runtime {
         self.platform.output.bump_shift_conv_guard_gen();
         // 送信の 150ms 後に conv を読み、書き込みが効いていなければトグルを取り消す（BUG-242、issue #950。
         // Windows Terminal〈InputSite、TSF ネイティブ〉では `Written` でも実 IME はひらがなのままだった）。
+        // 150ms は書き込みの起動から数えるので、読む前に書き込みの完了を確かめる(未完了なら取り消さない。
+        // 書き込み前の NATIVE を読んで取り消し、後から英数が届く形を作らない。PR #958 レビュー推奨1)。
         win32_async::spawn_local(async move {
             win32_async::sleep_ms(150).await;
+            let write_completed_before_read = write_seq
+                .as_ref()
+                .is_none_or(|(seq, completed)| completed.get() >= *seq);
             let conv = win32_async::offload(|| unsafe {
                 crate::ime::get_ime_conversion_mode_raw_timeout(50)
             })
             .await;
-            let _ = crate::with_app(|app| app.kp_apply_half_width_entry_verify(now_tick, conv));
             match conv {
                 Some(c) => {
                     let native = c & crate::imm::IME_CMODE_NATIVE != 0;
@@ -2406,6 +2417,14 @@ impl Runtime {
                     );
                 }
             }
+            if !write_completed_before_read {
+                tracing::info!(
+                    "[shift-conv-guard] entry verify: 英数の書き込みが読みの前に完了していない → 判断に使わない (BUG-242)"
+                );
+            }
+            let _ = crate::with_app(|app| {
+                app.kp_apply_half_width_entry_verify(now_tick, write_completed_before_read, conv);
+            });
         });
         self.apply_input_mode_correction(
             InputModeState::ObservedEisu,
@@ -2423,12 +2442,14 @@ impl Runtime {
     fn kp_apply_half_width_entry_verify(
         &mut self,
         entry_tick: crate::state::TickMs,
+        write_completed_before_read: bool,
         conv: Option<u32>,
     ) {
         let conv_native = conv.map(|c| c & crate::imm::IME_CMODE_NATIVE != 0);
         let plan = self.platform_state.gate.half_width_alnum.plan_entry_verify(
             entry_tick,
             crate::win32::foreground_scope(),
+            write_completed_before_read,
             conv_native,
         );
         if plan != crate::state::half_width_alnum::EntryVerifyPlan::Revert

@@ -506,12 +506,14 @@ impl HalfWidthAlnumState {
     /// BUG-242: MS-IME（IMC 書き込み）経路でトグルに入った 150ms 後の確かめ（entry verify）の計画。
     ///
     /// `entry_tick` は確かめを仕掛けた入りの tick（`mark_entered_tick` に渡した値）、`scope_now` は確かめの時点の
-    /// 前面スコープ、`conv_native` は読んだ conv の NATIVE ビット（読めなければ `None`）。判断は [`plan_entry_verify`]。
+    /// 前面スコープ、`write_completed_before_read` は読みを始める前に入りの IMC 書き込みが完了していたか、
+    /// `conv_native` は読んだ conv の NATIVE ビット（読めなければ `None`）。判断は [`plan_entry_verify`]。
     #[must_use]
     pub fn plan_entry_verify(
         &self,
         entry_tick: TickMs,
         scope_now: ForegroundScope,
+        write_completed_before_read: bool,
         conv_native: Option<bool>,
     ) -> EntryVerifyPlan {
         let same_imc_entry_window = matches!(
@@ -523,6 +525,7 @@ impl HalfWidthAlnumState {
             self.entered_at_tick_ms,
             entry_tick.0,
             same_imc_entry_window,
+            write_completed_before_read,
             conv_native,
         )
     }
@@ -660,6 +663,10 @@ pub enum EntryVerifyPlan {
 /// - 確かめを仕掛けた入りと同じ入り（`entered_at_tick_ms == Some(entry_tick)`。その後に下りて入り直したなら、その入り自身の
 ///   確かめに任せる）。
 /// - 入った窓が今も前面で、入りが IMC 経路（`same_imc_entry_window`。別の窓の conv を読んで取り消さない）。
+/// - 読みを始める前に、入りの IMC 書き込み（`actuate_conv_mode` が非同期に起動したもの）が完了していた
+///   （`write_completed_before_read`）。150ms の待ちは書き込みの起動から数えるので、書き込みが遅れると書き込み前の
+///   NATIVE を読みうる。そこで取り消すと、後から英数の書き込みが届いて「IME は英数・belief はローマ字」になり、
+///   ローマ字がリテラル化する（PR #958 レビュー推奨1）。未完了なら取り消さない（従来どおりトグルを保つ）。
 /// - 読みが NATIVE（`conv_native == Some(true)`）。読めない（`None`）ときは分からないので取り消さない。
 #[must_use]
 pub const fn plan_entry_verify(
@@ -667,10 +674,16 @@ pub const fn plan_entry_verify(
     entered_at_tick_ms: Option<u64>,
     entry_tick: u64,
     same_imc_entry_window: bool,
+    write_completed_before_read: bool,
     conv_native: Option<bool>,
 ) -> EntryVerifyPlan {
     let same_entry = matches!(entered_at_tick_ms, Some(t) if t == entry_tick);
-    if toggle_held && same_entry && same_imc_entry_window && matches!(conv_native, Some(true)) {
+    if toggle_held
+        && same_entry
+        && same_imc_entry_window
+        && write_completed_before_read
+        && matches!(conv_native, Some(true))
+    {
         EntryVerifyPlan::Revert
     } else {
         EntryVerifyPlan::Keep
@@ -2314,23 +2327,27 @@ mod tests {
 
     // ── BUG-242: MS-IME の IMC 書き込みが効かなかった入りの取り消し ─────────────
 
-    /// 単体の表: 4 条件がすべて揃ったときだけ取り消す。
+    /// 単体の表: 5 条件がすべて揃ったときだけ取り消す。
     #[test]
     fn bug_242_plan_entry_verify_truth_table() {
         use super::{
             plan_entry_verify as f,
             EntryVerifyPlan::{Keep, Revert},
         };
-        assert_eq!(f(true, Some(100), 100, true, Some(true)), Revert);
+        assert_eq!(f(true, Some(100), 100, true, true, Some(true)), Revert);
         // 書き込みが効いた(英数)・読めなかったときは取り消さない。
-        assert_eq!(f(true, Some(100), 100, true, Some(false)), Keep);
-        assert_eq!(f(true, Some(100), 100, true, None), Keep);
+        assert_eq!(f(true, Some(100), 100, true, true, Some(false)), Keep);
+        assert_eq!(f(true, Some(100), 100, true, true, None), Keep);
         // トグルが既に下りている(2 回目のタップで復元した直後の読み。実機ログで NATIVE=true の 4 件はすべてこれ)。
-        assert_eq!(f(false, None, 100, true, Some(true)), Keep);
+        assert_eq!(f(false, None, 100, true, true, Some(true)), Keep);
         // 入り直した後の古い確かめ。
-        assert_eq!(f(true, Some(250), 100, true, Some(true)), Keep);
+        assert_eq!(f(true, Some(250), 100, true, true, Some(true)), Keep);
         // 別の窓が前面・GJI 経路の入り。
-        assert_eq!(f(true, Some(100), 100, false, Some(true)), Keep);
+        assert_eq!(f(true, Some(100), 100, false, true, Some(true)), Keep);
+        // 書き込みが読みの前に完了していない(書き込み前の NATIVE かもしれない。PR #958 レビュー推奨1)。
+        assert_eq!(f(true, Some(100), 100, true, false, Some(true)), Keep);
+        assert_eq!(f(true, Some(100), 100, true, false, Some(false)), Keep);
+        assert_eq!(f(true, Some(100), 100, true, false, None), Keep);
     }
 
     /// issue #950 の流れ: IMC 経路で入り、150ms 後の読みが NATIVE → Revert、手放すとトグルは下りる。
@@ -2341,15 +2358,21 @@ mod tests {
         let a = scope(19484, 0x6080);
         st.commit_enter_imc(a);
         st.mark_entered_tick(TickMs(1_000));
+        // 書き込みが読みの前に完了していなければ、NATIVE でも取り消さない(PR #958 レビュー推奨1)。
         assert_eq!(
-            st.plan_entry_verify(TickMs(1_000), a, Some(true)),
+            st.plan_entry_verify(TickMs(1_000), a, false, Some(true)),
+            EntryVerifyPlan::Keep
+        );
+        assert!(st.is_toggle_active());
+        assert_eq!(
+            st.plan_entry_verify(TickMs(1_000), a, true, Some(true)),
             EntryVerifyPlan::Revert
         );
         assert!(st.abandon_on_observed_follow());
         assert!(!st.is_toggle_active());
         // 手放した後に同じ確かめがもう一度来ても何もしない。
         assert_eq!(
-            st.plan_entry_verify(TickMs(1_000), a, Some(true)),
+            st.plan_entry_verify(TickMs(1_000), a, true, Some(true)),
             EntryVerifyPlan::Keep
         );
     }
@@ -2363,26 +2386,38 @@ mod tests {
         let mut st = HalfWidthAlnumState::default();
         st.commit_enter_imc(a);
         st.mark_entered_tick(TickMs(1_000));
-        assert_eq!(st.plan_entry_verify(TickMs(1_000), a, Some(false)), Keep);
-        assert_eq!(st.plan_entry_verify(TickMs(1_000), a, None), Keep);
-        assert_eq!(st.plan_entry_verify(TickMs(1_000), b, Some(true)), Keep);
+        assert_eq!(
+            st.plan_entry_verify(TickMs(1_000), a, true, Some(false)),
+            Keep
+        );
+        assert_eq!(st.plan_entry_verify(TickMs(1_000), a, true, None), Keep);
+        assert_eq!(
+            st.plan_entry_verify(TickMs(1_000), b, true, Some(true)),
+            Keep
+        );
         // 2 回目のタップで下り、すぐに入り直した: 1 回目の確かめは 2 回目の入りに触らない。
         assert!(st.begin_restore_kana());
         st.commit_enter_imc(a);
         st.mark_entered_tick(TickMs(1_200));
-        assert_eq!(st.plan_entry_verify(TickMs(1_000), a, Some(true)), Keep);
+        assert_eq!(
+            st.plan_entry_verify(TickMs(1_000), a, true, Some(true)),
+            Keep
+        );
         // 入りのスコープが取れなかった(無効)なら、窓を確かめられないので取り消さない。
         let mut st = HalfWidthAlnumState::default();
         st.commit_enter_imc(ForegroundScope::INVALID);
         st.mark_entered_tick(TickMs(1_000));
         assert_eq!(
-            st.plan_entry_verify(TickMs(1_000), ForegroundScope::INVALID, Some(true)),
+            st.plan_entry_verify(TickMs(1_000), ForegroundScope::INVALID, true, Some(true)),
             Keep
         );
         // GJI の入り。
         let mut st = HalfWidthAlnumState::default();
         st.commit_enter_gji(a);
         st.mark_entered_tick(TickMs(1_000));
-        assert_eq!(st.plan_entry_verify(TickMs(1_000), a, Some(true)), Keep);
+        assert_eq!(
+            st.plan_entry_verify(TickMs(1_000), a, true, Some(true)),
+            Keep
+        );
     }
 }

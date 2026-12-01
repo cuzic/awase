@@ -9840,8 +9840,26 @@ fn msime_half_width_entry_verify_reverts_toggle_when_write_did_not_take() {
     let enter = extract_fn_body(content, "fn kp_enter_half_width_alnum_imc(");
     let enter_squashed: String = enter.split_whitespace().collect();
     assert!(
-        enter_squashed.contains("app.kp_apply_half_width_entry_verify(now_tick,conv)"),
+        enter_squashed.contains(
+            "app.kp_apply_half_width_entry_verify(now_tick,write_completed_before_read,conv)"
+        ),
         "kp_enter_half_width_alnum_imc の 150ms 後の読みを kp_apply_half_width_entry_verify へ渡すこと(BUG-242)"
+    );
+    // PR #958 レビュー推奨1: 書き込みの完了を、conv を読む前に確かめること(読みの後に確かめると、書き込み前の
+    // NATIVE を読んだあと書き込みが完了した場合を「完了後の読み」と取り違える)。
+    let completed_pos = enter_squashed
+        .find("completed.get()>=*seq")
+        .expect("書き込みの完了(conv_write_completed_seq)を確かめること");
+    assert!(
+        enter_squashed.contains("Rc::clone(&self.platform.output.conv_write_completed_seq)"),
+        "書き込みの完了の番号(conv_write_completed_seq)を確かめに渡すこと"
+    );
+    let read_pos = enter_squashed
+        .find("get_ime_conversion_mode_raw_timeout(")
+        .expect("conv の読みが無い");
+    assert!(
+        completed_pos < read_pos,
+        "書き込みの完了の確認 → conv の読み、の順"
     );
     let body = extract_fn_body(content, "fn kp_apply_half_width_entry_verify(");
     let squashed: String = body.split_whitespace().collect();
