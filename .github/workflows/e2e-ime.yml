@@ -36,7 +36,7 @@ on:
         required: false
         default: ''
   push:
-    branches: [ci/e2e-ime, ci/e2e-f16-alnum-chrome, ci/e2e-scenarios, ci/e2e-calibration, ci/e2e-typing-stress, ci/e2e-java-office, fix/bug189-most-recent-trusted, feat/adr260-eisu-toggle-guard, feat/adr245-r2-resume-hold, fix/bug-207-mozc-server-io-monitor, ci/adr280-c0-wiring]
+    branches: [ci/imm-read-composition, ci/e2e-ime, ci/e2e-f16-alnum-chrome, ci/e2e-scenarios, ci/e2e-calibration, ci/e2e-typing-stress, ci/e2e-java-office, fix/bug189-most-recent-trusted, feat/adr260-eisu-toggle-guard, feat/adr245-r2-resume-hold, fix/bug-207-mozc-server-io-monitor, ci/adr280-c0-wiring]
     paths:
       - 'src/**'
       - 'crates/**'
@@ -78,7 +78,7 @@ jobs:
       - id: p
         shell: python
         env:
-          ONLY: ${{ inputs.only || (github.ref_name == 'ci/adr280-c0-wiring' && 'sc-langdetect-*') || (github.ref_name == 'ci/e2e-scenarios' && 'sc-*') || ((github.ref_name == 'ci/e2e-focus-restore-13-17' || github.ref_name == 'ci/adr245-pr3-strict-focusrestore' || github.ref_name == 'feat/adr245-r2-resume-hold') && 'sc-focusrestore-*') || (github.ref_name == 'ci/e2e-f16-alnum-chrome' && 'sc-f16-*') || (github.ref_name == 'ci/e2e-calibration' && 'cal-*') || (github.ref_name == 'ci/e2e-typing-stress' && 'ts-*') || (github.ref_name == 'ci/e2e-java-office' && 'tsx-ext-*,tsx-raw-ext-*') || (github.ref_name == 'fix/bug189-most-recent-trusted' && 'tsx-ext-flutter-*,tsx-ext-libreoffice-*,tsx-ext-wx-*,tsx-ext-qt-*,tsx-ext-wf-textbox-*') || (github.ref_name == 'feat/adr260-eisu-toggle-guard' && 'sc-eisu-km-*,sc-bug186-*,sc-shift-*') || (github.ref_name == 'fix/bug-207-mozc-server-io-monitor' && '*-mozc-*,ts-raw-*-gji-cold-*,ts-raw-*-gji-idle-*,ts-raw-*-gji-longidle-*,ts-tsf-gji-40ms,ts-tsf-gji-10ms,ts-tsf-msime-40ms,ts-tsf-msime-10ms') || '' }}
+          ONLY: ${{ inputs.only || (github.ref_name == 'ci/imm-read-composition' && 'immc-gji-msime-chrome') || (github.ref_name == 'ci/adr280-c0-wiring' && 'sc-langdetect-*') || (github.ref_name == 'ci/e2e-scenarios' && 'sc-*') || ((github.ref_name == 'ci/e2e-focus-restore-13-17' || github.ref_name == 'ci/adr245-pr3-strict-focusrestore' || github.ref_name == 'feat/adr245-r2-resume-hold') && 'sc-focusrestore-*') || (github.ref_name == 'ci/e2e-f16-alnum-chrome' && 'sc-f16-*') || (github.ref_name == 'ci/e2e-calibration' && 'cal-*') || (github.ref_name == 'ci/e2e-typing-stress' && 'ts-*') || (github.ref_name == 'ci/e2e-java-office' && 'tsx-ext-*,tsx-raw-ext-*') || (github.ref_name == 'fix/bug189-most-recent-trusted' && 'tsx-ext-flutter-*,tsx-ext-libreoffice-*,tsx-ext-wx-*,tsx-ext-qt-*,tsx-ext-wf-textbox-*') || (github.ref_name == 'feat/adr260-eisu-toggle-guard' && 'sc-eisu-km-*,sc-bug186-*,sc-shift-*') || (github.ref_name == 'fix/bug-207-mozc-server-io-monitor' && '*-mozc-*,ts-raw-*-gji-cold-*,ts-raw-*-gji-idle-*,ts-raw-*-gji-longidle-*,ts-tsf-gji-40ms,ts-tsf-gji-10ms,ts-tsf-msime-40ms,ts-tsf-msime-10ms') || '' }}
           # ONLY が空(ci/e2e-ime への push、workflow_dispatch の only 空)のときは cal-*(学習/検証ラウンド。47構成・計 約24.7時間ぶんの上限時間)と ts-*(高速打鍵ストレス)・tsx-*(その拡張)を除く。
           # cal-* を走らせるには only='cal-*' を渡すか、ci/e2e-calibration ブランチを使う。
           EXCLUDE_CAL_WHEN_EMPTY: '1'
@@ -893,6 +893,22 @@ jobs:
                            kinds='single', trials=4, len=25, runs=_spec.get('runs', 2), wait=900)
                   _r.update(setup=_spec.get('setup', 'none'), prepare=' ; '.join(_spec.get('prepare', [])), until='2026-12-01')
                   configs.append(_r)
+          # --- immc-*(BUG-219 の追加調査、ci/imm-read-composition 専用。develop には入れない): 入力中・変換中の IMM の開閉の読み。 ---
+          # awase は起動しない。typing_stress --mode=immcomp(examples/typing_stress/immcomp.rs)。集計は check_immcomp.py。only='immc-*' で回す。
+          # IME: gji-msime=GJI(MS-IME プリセット、keymap 2)/ gji-atok=GJI(ATOK プリセット、keymap 1)/ msime=MS-IME 本体 / mozc=Mozc Readable。
+          _EDGE = '--chrome-path="C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe"'
+          _IMMC_WINS = {'edit': '--form=edit', 'rich': '--form=rich', 'late': '--form=edit --late-thread',
+                        'chrome': '--form=chromepage --settle-read', 'edge': f'--form=chromepage --settle-read {_EDGE}',
+                        'electron': '--form=ext --settle-read --ext=electron-textarea --ext-manifest=@REPO@/tools/e2e/input_forms/forms.toml --ext-repo=@REPO@'}
+          for _w, _wf in _IMMC_WINS.items():
+            for _iname, _ime, _km in (('gji-msime', 'gji', 2), ('gji-atok', 'gji', 1), ('msime', 'msime', 1), ('mozc', 'mozc', 1)):
+              _fl = f"{_wf} --mode=immcomp --no-awase --trials=10 --layout=@REPO@/layout/nicola_keytop.yab"
+              if _ime == 'msime': _fl += ' --msime'
+              if _ime == 'mozc': _fl += ' --mozc'
+              _c = cfg(f'immc-{_iname}-{_w}', 'observe', check='immcomp', ime=_ime, keymap=_km, awase='false', runs=1, wait=2400, until='2026-12-15', stress=_fl)
+              if _w == 'electron':
+                _c.update(setup=_forms['electron-textarea'].get('setup', 'none'), prepare=' ; '.join(_forms['electron-textarea'].get('prepare', [])))
+              configs.append(_c)
           only = [x.strip() for x in os.environ.get('ONLY', '').split(',') if x.strip()]
           if only:
             configs = [c for c in configs if any(fnmatch.fnmatchcase(c['name'], o) for o in only)]
@@ -1436,6 +1452,8 @@ jobs:
             python tools\e2e\ime_key_matrix\check_reopen.py --json reopen.json ${{ matrix.cfg.checkargs }} dist\typing_stress.log dist\awase.log | Tee-Object -FilePath result.txt
           } elseif ('${{ matrix.cfg.check }}' -eq 'preedit') {
             python tools\e2e\ime_key_matrix\check_preedit.py --json preedit.json dist\typing_stress.log | Tee-Object -FilePath result.txt
+          } elseif ('${{ matrix.cfg.check }}' -eq 'immcomp') {
+            python tools\e2e\ime_key_matrix\check_immcomp.py --json immcomp.json dist\typing_stress.log | Tee-Object -FilePath result.txt
           } elseif ('${{ matrix.cfg.check }}' -eq 'lateorder') {
             python tools\e2e\ime_key_matrix\check_lateorder.py --json lateorder.json dist\typing_stress.log | Tee-Object -FilePath result.txt
           } elseif ('${{ matrix.cfg.check }}' -eq 'langdetect') {
@@ -1591,6 +1609,8 @@ jobs:
             typing.json
             reopen.json
             preedit.json
+            immcomp.json
+            dist/immcomp_reader.txt
             lateorder.json
             langdetect.json
             keymatrix.json

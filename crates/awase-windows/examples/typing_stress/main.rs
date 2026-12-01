@@ -87,6 +87,7 @@
 #![allow(unsafe_code)]
 
 mod focusrestore;
+mod immcomp;
 mod immread;
 mod jitter;
 mod keymatrix;
@@ -1666,6 +1667,7 @@ fn worker(form: Form) {
     let immread = mode_arg.as_deref() == Some("immread");
     let immtime = mode_arg.as_deref() == Some("immtime");
     let immswitch = mode_arg.as_deref() == Some("immswitch");
+    let immcomp = mode_arg.as_deref() == Some("immcomp");
     let langdetect = mode_arg.as_deref() == Some("langdetect");
     let keymatrix = mode_arg.as_deref() == Some("keymatrix");
     let focus_restore = mode_arg.as_deref() == Some("focus-restore");
@@ -1719,7 +1721,7 @@ fn worker(form: Form) {
         collect_cells(&layout.right_thumb, Face::Right, &table),
     ];
     rec(
-        &json!({"type":"config","form":form.name(),"ime":ime,"mode":if startup {"startup"} else if drift {"drift"} else if drift_on {"drift-on"} else if keymatrix {"keymatrix"} else if focus_restore {"focus-restore"} else if reopen {"reopen"} else if preedit {"preedit"} else if lateorder {"lateorder"} else if immread {"immread"} else if immtime {"immtime"} else if immswitch {"immswitch"} else if langdetect {"langdetect"} else if raw {"raw"} else {"nicola"},
+        &json!({"type":"config","form":form.name(),"ime":ime,"mode":if startup {"startup"} else if drift {"drift"} else if drift_on {"drift-on"} else if keymatrix {"keymatrix"} else if focus_restore {"focus-restore"} else if reopen {"reopen"} else if preedit {"preedit"} else if lateorder {"lateorder"} else if immread {"immread"} else if immtime {"immtime"} else if immswitch {"immswitch"} else if immcomp {"immcomp"} else if langdetect {"langdetect"} else if raw {"raw"} else {"nicola"},
         "interval_ms":iv_ms,"len":len,"trials":trials,"seed":seed,"kinds":kinds,
         "no_awase":has_flag("--no-awase"),"startup_skip_refocus2":has_flag("--startup-skip-refocus2"),
         "layout":layout_path,"cells":[cells[0].len(),cells[1].len(),cells[2].len()],
@@ -1781,7 +1783,11 @@ fn worker(form: Form) {
     // 確定入力になり、「起動直後にユーザーが最初に打つ文字」を素通りさせてしまうため。
     if perturb.cold {
         rec(&json!({"type":"ready","attempt":0,"skipped":true,"reason":"--cold"}));
-    } else if !ime_ready(raw || immread || immtime || immswitch, &cells, child) {
+    } else if !ime_ready(
+        raw || immread || immtime || immswitch || immcomp,
+        &cells,
+        child,
+    ) {
         rec(&json!({"type":"abort","reason":"IME/awase の準備確認に失敗(ready の text を参照)"}));
         finish();
         return;
@@ -1834,6 +1840,11 @@ fn worker(form: Form) {
     }
     if immswitch {
         focusrestore::immswitch_scenario(child);
+        finish();
+        return;
+    }
+    if immcomp {
+        immcomp::immcomp_scenario(child);
         finish();
         return;
     }
@@ -1969,6 +1980,40 @@ fn finish() {
     }
 }
 
+/// `--late-thread`: 2 秒待ってから新しいスレッドで入力欄を作り、そのスレッドでメッセージループを回す。窓が閉じたらプロセスを終える。
+fn spawn_late_window(form: Form) {
+    let ms: u64 = arg_value("--late-thread-ms=")
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(2000);
+    std::thread::spawn(move || {
+        sleep_ms(ms);
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok();
+        }
+        create_own_window(form);
+        log(&format!(
+            "[init] late-thread: 入力欄を {ms}ms 後に新しいスレッドで作った tid={}",
+            unsafe { GetCurrentThreadId() }
+        ));
+        unsafe {
+            let mut msg = MSG::default();
+            while GetMessageW(&raw mut msg, None, 0, 0).as_bool() {
+                let _ = TranslateMessage(&raw const msg);
+                DispatchMessageW(&raw const msg);
+            }
+        }
+        std::process::exit(0);
+    });
+    for _ in 0..200 {
+        if !hwnd_of(&CHILD).0.is_null() {
+            return;
+        }
+        sleep_ms(100);
+    }
+    log("[FATAL] late-thread: 入力欄ができない");
+    std::process::exit(2);
+}
+
 fn main() {
     // focus-restore の窓 B 用の別プロセス(ログも入力先も作らない)。
     if has_flag("--fr-helper") {
@@ -1978,6 +2023,11 @@ fn main() {
     // immread の別プロセスの読み手(窓もログも作らない)。
     if let Some(path) = arg_value("--immread-reader=") {
         immread::reader_main(&path);
+        return;
+    }
+    // immcomp の別プロセスの読み手(ci/imm-read-composition 専用)。
+    if let Some(path) = arg_value("--immcomp-reader=") {
+        immcomp::reader_main(&path);
         return;
     }
     let log_path = arg_value("--log=").unwrap_or_else(|| "typing_stress.log".into());
@@ -2014,12 +2064,22 @@ fn main() {
     }
     // 引数の誤り(--interrupt の値など)は、入力先(Chrome など)を起動する前に検出する。
     let perturbation = perturb::Perturbation::from_args();
-    let _ = TARGET.set(target::launch(form));
+    // `--late-thread`(ci/imm-read-composition 専用): 自前の入力欄を、IME のプロファイルを有効化した後に新しく作ったスレッドで作る。
+    let late = has_flag("--late-thread")
+        && matches!(form, Form::Edit | Form::Multi | Form::Rich | Form::Tsf);
+    let _ = TARGET.set(if late {
+        target::own_target()
+    } else {
+        target::launch(form)
+    });
     if perturbation.needs_distractor() {
         create_distractor();
     }
     if has_flag("--activate-gji") || has_flag("--msime") || has_flag("--mozc") {
         activate_profile();
+    }
+    if late {
+        spawn_late_window(form);
     }
     std::thread::spawn(move || worker(form));
     // `--switch-mozc-ms=N`: 起動から N ミリ秒後に、セッション内の入力方式を Mozc Readable へ切り替える(GJI から途中で切り替える

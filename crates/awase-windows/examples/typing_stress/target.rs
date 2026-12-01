@@ -63,6 +63,11 @@ pub(crate) fn launch(form: Form) -> Box<dyn InputTarget> {
 
 // ---------------------------------------------------------------- 自前の Win32 窓
 
+/// 自前の窓の入力先(窓は呼び出し側が別に作る。`--late-thread` 用)。
+pub(crate) fn own_target() -> Box<dyn InputTarget> {
+    Box::new(OwnWindow)
+}
+
 struct OwnWindow;
 
 impl InputTarget for OwnWindow {
