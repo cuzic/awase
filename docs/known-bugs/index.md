@@ -247,3 +247,8 @@
 | [BUG-235](BUG-235.md) | CI実測で再現確認(2026-11-16)。原因未調査 | 同一プロセス内の窓移動(ADR-245 Q4)で、MS-IME本体だけ戻ってもリテラルのまま固着する(GJI・GJI+MS-IMEプリセットは問題なし) |
 | [BUG-240](BUG-240.md) | 原因確定・修正(issue #948、`60072094`・`6f8c9500`、PR #960、2026-12-01)。実機確認は未着手 | v2.3.0: GJI × Chrome・Edge(Imm32Unavailable)で英数キーを押して半角英数にしても、Engine が読む候補Z がかなのまま残り、asdf が「うしてけ」になる |
 | [BUG-241](BUG-241.md) | 原因確定・修正(issue #949、BUG-240 と同じ修正、PR #960、2026-12-01)。実機確認は未着手 | MS-IME × Outlook(_WwG)で左Shiftの半角英数トグルを無変換・変換で解いても、直接観測(ADR-244 D3)のかなへの追随を候補Zが捨て、Engineが再起動まで非活性のまま固まる |
+| [BUG-244](BUG-244.md) | 原因確定、CUSTOM 表の英数・ひらがな・カタカナの行から予測する修正(issue #952)。実機未確認 | GJI のカスタムキーマップ・未学習で、awase 起動後に開いた Excel(Imm32Unavailable)に移ると閉の既定で Engine が OFF になり、ひらがなキーで GJI が開いても約 41 秒 OFF のまま残る |
+| [BUG-242](BUG-242.md) | 修正済み(issue #950、PR)。実機では未確認 | MS-IME × Windows Terminal で左Shift単独タップの半角英数トグルの IMC 書き込みが効かなくても belief を英数にして Engine を止め、変換・無変換で戻らない |
+| [BUG-238](BUG-238.md) | 原因確定(Tera Term)、修正 PR 作成(issue #943)。実機は未確認 | 矢印キー・Del の送り直し(RawKeyEvent::reinject)で拡張キーの印が落ち、scan と拡張ビットで判別するアプリにテンキーとして届く(Tera Term で ↑→「8」) |
+| [BUG-243](BUG-243.md) | 誤判定は未修正。現状を擬似窓テストで固定(2026-12-01)。実機未確認 | GJIの書き込み量が閾値(350B)に届かない構成(サジェスト・リアルタイム変換を切ったGJIのChrome、GJI 3.34のFirefox)で、per-VKの確認が正しく入っているとみられる入力を毎回SuspectedLiteralと判定する |
+| [BUG-239](BUG-239.md) | 原因確定、修正(`2b2a2f5f`、issue #944)。実機確認は未着手 | NumLock ON の Shift+矢印でキーボードが挟む偽の Shift(scan 0x22A)を左 Shift の単独タップと誤認し、半角英数トグルが入切して範囲選択が外れる・再変換になる |

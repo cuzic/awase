@@ -352,6 +352,13 @@ pub struct RawKeyEvent {
     /// （ADR-255）。`vk_code` は書き換え後。`[[keymap]]` の遅いルール（`ime = "off"`）が、なりすまし由来の
     /// 打鍵を Space に変えないために読む。フックが capture 時に決めた値で、再生時にライブ再取得しない。
     pub impersonated: bool,
+    /// フックが受けた拡張キーの印（Windows: `LLKHF_EXTENDED`）。矢印・Del・Home/End・PgUp/PgDn・Insert・
+    /// 右 Ctrl/Alt・テンキーの Enter と `/` など。`scan_code` には含まれない（`scan_code` は `scanCode` の生値）。
+    ///
+    /// 再注入（`RawKeyEventExt::reinject`）が `KEYEVENTF_EXTENDEDKEY` を付けるためにだけ読む（BUG-238、issue #943:
+    /// 印が無いと ↑ が scan・拡張ビットで判別するアプリ〈Tera Term〉にテンキー8として届いた）。core のロジックは読まない。
+    /// フックが capture 時に決めた値で、再生時にライブ再取得しない。
+    pub extended: bool,
 }
 
 impl RawKeyEvent {
@@ -521,6 +528,7 @@ mod tests {
             press_id: None,
             foreign_ctrl: false,
             impersonated: false,
+            extended: false,
         }
     }
 

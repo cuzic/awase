@@ -394,6 +394,12 @@ impl KeyStates {
     }
 }
 
+/// [`custom_key_mode_effect`] が評価する、開閉トグルの役割の候補（[`ROLE_CANDIDATE_VK_NAMES`]）以外のキー:
+/// 英数・ひらがな・カタカナ（BUG-244）。CUSTOM では同梱表が無く、学習していなければ打鍵時予測が付かないので、
+/// 利用者自身の表の行から効果を読む。開閉トグルの役割（[`key_role`]）の候補には足さない（awase は書かない、受動の予測だけ）。
+pub const CUSTOM_MODE_KEY_VK_NAMES: &[&str] =
+    &["VK_DBE_ALPHANUMERIC", "VK_DBE_HIRAGANA", "VK_DBE_KATAKANA"];
+
 /// CUSTOM の表の 1 キーの 1 打鍵が、IME の開閉と入力モードに与える効果（ADR-247）。
 ///
 /// 開閉トグルではない（[`KeyRole`] を持たない）が、入力モードを変えるキー（例: F16 を半角英数へ SET）を
@@ -409,7 +415,8 @@ pub struct KeyModeEffect {
 /// CUSTOM の表で、`vk_name`（無修飾の打鍵）が `open`／`composing` の状態で与える効果（ADR-247）。
 ///
 /// - 評価するのは CUSTOM かつ表が空でないときだけ（プリセットは学習表・同梱表が担当）。それ以外・候補外のキー・
-///   行が無いキーは `None`。`overlay_keymaps` があるときは書き換える行が分からないので `None`（決定6-3と同じ）。
+///   行が無いキーは `None`。候補は [`ROLE_CANDIDATE_VK_NAMES`] と、英数・ひらがな・カタカナの 3 キー
+///   （[`CUSTOM_MODE_KEY_VK_NAMES`]、BUG-244）。`overlay_keymaps` があるときは書き換える行が分からないので `None`（決定6-3と同じ）。
 /// - 状態は閉=`DirectInput`、開かつ未確定文字列なし=`Precomposition`、開かつ入力中=`Composition`。変換中（`Conversion`）は
 ///   段階の追跡に依存するので扱わない（呼び出し側が `Conversion` を渡さない）。状態の継承と後勝ちは Mozc に揃える。
 /// - `DirectInput` の絶対設定系コマンドは IME を開く（決定13・T1(c) 実機確認済み）。
@@ -423,7 +430,9 @@ pub fn custom_key_mode_effect(
     open: bool,
     composing: bool,
 ) -> Option<KeyModeEffect> {
-    if !ROLE_CANDIDATE_VK_NAMES.contains(&vk_name) || !overlay_keymaps.is_empty() {
+    if !(ROLE_CANDIDATE_VK_NAMES.contains(&vk_name) || CUSTOM_MODE_KEY_VK_NAMES.contains(&vk_name))
+        || !overlay_keymaps.is_empty()
+    {
         return None;
     }
     let Source::Custom(table) = source(session_keymap, custom_keymap_table) else {
@@ -1198,6 +1207,56 @@ DirectInput\tON\tIMEOn
             None
         );
         assert_eq!(effect_in_custom(&table, "VK_A", true, false), None);
+    }
+
+    /// BUG-244: CUSTOM の表のひらがな・英数の行も読む（閉状態のひらがなで開く、開状態の英数で半角英数へ SET）。
+    /// 行が無ければ予測しない（未学習でも「ひらがなは開く」と決め打ちしない）。
+    #[test]
+    fn custom_mode_keys_effect_from_rows() {
+        use crate::command::GjiCompositionMode::{HalfAlphanumeric, Hiragana};
+        let table = custom(
+            "DirectInput\tHiragana\tIMEOn\nPrecomposition\tHiragana\tInputModeHiragana\nPrecomposition\tEisu\tInputModeHalfAlphanumeric\n",
+        );
+        assert_eq!(
+            effect_in_custom(&table, "VK_DBE_HIRAGANA", false, false),
+            Some(KeyModeEffect {
+                open: Some(true),
+                mode: None
+            })
+        );
+        assert_eq!(
+            effect_in_custom(&table, "VK_DBE_HIRAGANA", true, false),
+            Some(KeyModeEffect {
+                open: None,
+                mode: Some(Hiragana)
+            })
+        );
+        assert_eq!(
+            effect_in_custom(&table, "VK_DBE_ALPHANUMERIC", true, false),
+            Some(KeyModeEffect {
+                open: None,
+                mode: Some(HalfAlphanumeric)
+            })
+        );
+        // 行の無いキー・状態は予測しない。
+        assert_eq!(
+            effect_in_custom(&table, "VK_DBE_KATAKANA", false, false),
+            None
+        );
+        assert_eq!(
+            effect_in_custom(&table, "VK_DBE_ALPHANUMERIC", false, false),
+            None
+        );
+        // 開閉トグルの役割の候補には入らない（受動の予測だけ）。
+        assert_eq!(
+            key_role(
+                Some(SESSION_KEYMAP_CUSTOM),
+                Some(&table),
+                &[],
+                "VK_DBE_HIRAGANA"
+            ),
+            None
+        );
     }
 
     /// ADR-256: プリセットの F13〜F24 の行の有無を Mozc の TSV（候補キーの行の抜き出し）と突き合わせる。

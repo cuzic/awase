@@ -1277,6 +1277,7 @@ pub(crate) unsafe fn handle_wm_command(wparam: WPARAM) {
             let _ = with_app(Runtime::force_engine_on);
         }
         Some(tray::TrayCommand::KanaLockHelp) => tray::show_kana_lock_help_dialog(),
+        Some(tray::TrayCommand::StartupWarnings) => tray::show_startup_warnings_dialog(),
         Some(tray::TrayCommand::ClearImmCache) => {
             // BUG-108: 誤学習した IMM32 能力キャッシュ（BUG-56・BUG-107）の回復手段。
             // 学習表（keymap-learn-table.json）と cache.toml の他セクションには触れない。

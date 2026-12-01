@@ -154,6 +154,7 @@ mod plan_shell_tests {
             injected: false,
             foreign_ctrl: false,
             impersonated: false,
+            extended: false,
         }
     }
 

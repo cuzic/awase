@@ -6121,6 +6121,33 @@ fn post_bypass_rules_are_compiled_at_bootstrap_and_reload() {
     );
 }
 
+/// BUG-239（issue #944）: `kp_stage_shift_conv_guard` は、偽の Shift（`SCANCODE_SIMULATED`、
+/// NumLock ON の Shift+矢印でキーボードが挟む `scan 0x22A`）を、単独タップ候補に触れる
+/// どの呼び出し（`note_physical_key_down`・`kp_shift_conv_guard_key_down`/`_key_up`）よりも
+/// 前で除くこと。判定そのものと、偽の Shift で入切しないことは
+/// `awase-hook-core` の `half_width_alnum::simulated_shift_tests` が固定する。
+#[test]
+fn shift_conv_guard_skips_simulated_shift_before_touching_tap_candidates() {
+    let src = read_crate_file("src/runtime/key_pipeline.rs");
+    let body = extract_fn_body(&src, "fn kp_stage_shift_conv_guard(");
+    let skip = body
+        .find("is_simulated_shift_scan(event.scan_code)")
+        .expect("kp_stage_shift_conv_guard は偽の Shift を is_simulated_shift_scan で除くこと");
+    for callee in [
+        "note_physical_key_down(",
+        "kp_shift_conv_guard_key_down(",
+        "kp_shift_conv_guard_key_up(",
+    ] {
+        let pos = body
+            .find(callee)
+            .unwrap_or_else(|| panic!("kp_stage_shift_conv_guard に {callee} が無い"));
+        assert!(
+            skip < pos,
+            "偽の Shift の除外は {callee} より前に置くこと（BUG-239）"
+        );
+    }
+}
+
 /// `config.general.half_width_alnum_toggle` の反映（`Runtime::
 /// set_half_width_alnum_toggle_policy`）が、起動時（`app/bootstrap.rs`）と
 /// 設定リロード時（`Runtime::apply_config_update`）の**両方**から呼ばれて
@@ -8483,6 +8510,22 @@ fn raw_key_event_reinject_builds_input_from_reinject_key_spec() {
         !code.contains("reinject_scan_code(") && !code.contains("KEYEVENTF_KEYUP"),
         "reinject 本体に wScan/KEYUP の直書きを戻さないこと（reinject_key_spec に集約）"
     );
+    // BUG-238（issue #943）: 拡張キーの印（フックの LLKHF_EXTENDED）を reinject_key_spec へ渡す。落とすと矢印・Del が
+    // scan 0・EXTENDEDKEY 無しで送り直され、Tera Term などでテンキーとして届く。
+    assert!(
+        code.contains("self.extended"),
+        "RawKeyEvent::reinject は self.extended を reinject_key_spec へ渡すこと（BUG-238）"
+    );
+    let hook = read_crate_file("src/hook.rs");
+    let build = extract_fn_body(&hook, "fn build_raw_key_event(");
+    assert!(
+        non_comment_lines(build).contains("extended,"),
+        "build_raw_key_event は RawKeyEvent.extended を埋めること（BUG-238）"
+    );
+    assert!(
+        non_comment_lines(&hook).contains("(kb.flags.0 & LLKHF_EXTENDED) != 0,\n    );"),
+        "hook_callback は build_raw_key_event に LLKHF_EXTENDED を渡すこと（BUG-238）"
+    );
 }
 
 /// ADR-261 段階 1・ADR-283 G2(観測のみ): 入力インジケーターの字形の影の取り込みは、**belief には一切書かない**
@@ -9881,5 +9924,109 @@ fn mozc_shm_abandon_writes_z_reachable_strategy_and_notifies_engine() {
         write_pos < notify_pos,
         "apply_input_mode_correction はnotify_engine_refreshより前であること(新しいbeliefを \
          書いてからEngineへ再評価させる順序が入れ替わっている)"
+    );
+}
+
+/// BUG-242(issue #950): MS-IME の IMC 経路で半角英数トグルに入った 150ms 後の確かめ(entry verify)が、ログだけでなく
+/// 判断に使われること。NATIVE のままなら純関数 `plan_entry_verify` の `Revert` でトグルを手放し、候補Z にも届く形
+/// (ADR-291 D1′)で belief を戻して Engine を再評価する。どれかを消すと Windows Terminal で Engine が止まったまま
+/// 戻らない退行が、Linux の単体テスト(核の表)だけでは検出できない。
+#[test]
+fn msime_half_width_entry_verify_reverts_toggle_when_write_did_not_take() {
+    let content = read_crate_file("src/runtime/key_pipeline.rs");
+    let content = production_code_only(&content);
+    let enter = extract_fn_body(content, "fn kp_enter_half_width_alnum_imc(");
+    let enter_squashed: String = enter.split_whitespace().collect();
+    assert!(
+        enter_squashed.contains(
+            "app.kp_apply_half_width_entry_verify(now_tick,write_completed_before_read,conv)"
+        ),
+        "kp_enter_half_width_alnum_imc の 150ms 後の読みを kp_apply_half_width_entry_verify へ渡すこと(BUG-242)"
+    );
+    // PR #958 レビュー推奨1: 書き込みの完了を、conv を読む前に確かめること(読みの後に確かめると、書き込み前の
+    // NATIVE を読んだあと書き込みが完了した場合を「完了後の読み」と取り違える)。
+    let completed_pos = enter_squashed
+        .find("completed.get()>=*seq")
+        .expect("書き込みの完了(conv_write_completed_seq)を確かめること");
+    assert!(
+        enter_squashed.contains("Rc::clone(&self.platform.output.conv_write_completed_seq)"),
+        "書き込みの完了の番号(conv_write_completed_seq)を確かめに渡すこと"
+    );
+    let read_pos = enter_squashed
+        .find("get_ime_conversion_mode_raw_timeout(")
+        .expect("conv の読みが無い");
+    assert!(
+        completed_pos < read_pos,
+        "書き込みの完了の確認 → conv の読み、の順"
+    );
+    let body = extract_fn_body(content, "fn kp_apply_half_width_entry_verify(");
+    let squashed: String = body.split_whitespace().collect();
+    for needle in [
+        ".plan_entry_verify(",
+        "EntryVerifyPlan::Revert",
+        ".abandon_on_observed_follow()",
+        "confirm_gate_deadline_override_ms.set(0)",
+        "bump_shift_conv_guard_gen()",
+        "InputModeApplyStrategy::UserHalfWidthAlnumToggle",
+        "AssumedRomaji{reason:awase::engine::AssumedReason::UserHalfWidthAlnumToggleOff,}",
+        "self.notify_engine_refresh();",
+    ] {
+        assert!(
+            squashed.contains(needle),
+            "kp_apply_half_width_entry_verify に {needle} が無い(BUG-242)"
+        );
+    }
+    for needle in ["UserTurnOnEisuReset", "ObservedKana", "InputModeObserved"] {
+        assert!(
+            !squashed.contains(needle),
+            "kp_apply_half_width_entry_verify に {needle} がある(候補Z に届かない・観測の偽装。BUG-231/ADR-291 D1′)"
+        );
+    }
+    let write_pos = squashed
+        .find("apply_input_mode_correction(")
+        .expect("書き込みが無い");
+    let notify_pos = squashed
+        .find("self.notify_engine_refresh();")
+        .expect("通知が無い");
+    assert!(
+        write_pos < notify_pos,
+        "belief を書いてから Engine を再評価する順序"
+    );
+}
+
+/// トレイの「起動時の警告を見る」（issue #953）のダイアログは、メインスレッドで `MessageBoxW` を
+/// 呼ばず、別スレッドに出す `spawn_ok_dialog` を使う。メインスレッドのモーダルループの間は
+/// スレッドタイマー（`TIMER_PENDING`/`TIMER_SPECULATIVE` の同時打鍵の判定期限など）と
+/// `WM_HOTKEY` が処理されず、ダイアログを開いたままの打鍵で保留中の文字が確定しない
+/// （PR #956 レビュー指摘1）。共有する `spawn_message_box` は `MessageBoxW` を
+/// `std::thread::spawn` の中で呼ぶ。
+#[test]
+fn startup_warnings_dialog_shows_message_box_off_the_main_thread() {
+    let tray = read_crate_file("src/tray.rs");
+    let tray_prod = production_code_only(&tray);
+    let body = extract_fn_body(tray_prod, "pub fn show_startup_warnings_dialog(");
+    assert!(
+        !body.contains("MessageBoxW"),
+        "show_startup_warnings_dialog はメインスレッドで MessageBoxW を呼ばないこと:\n{body}"
+    );
+    assert!(
+        body.contains("spawn_ok_dialog("),
+        "show_startup_warnings_dialog は spawn_ok_dialog（別スレッドの MessageBox）を使うこと:\n{body}"
+    );
+
+    let msime = read_crate_file("src/msime_key_assignment.rs");
+    let msime_prod = production_code_only(&msime);
+    let ok = extract_fn_body(msime_prod, "pub(crate) fn spawn_ok_dialog(");
+    assert!(ok.contains("spawn_message_box("), "{ok}");
+    let shared = extract_fn_body(msime_prod, "fn spawn_message_box(");
+    let spawn_at = shared
+        .find("std::thread::spawn(")
+        .unwrap_or_else(|| panic!("spawn_message_box は std::thread::spawn を使うこと:\n{shared}"));
+    let box_at = shared
+        .find("MessageBoxW(")
+        .unwrap_or_else(|| panic!("spawn_message_box に MessageBoxW の呼び出しが無い:\n{shared}"));
+    assert!(
+        spawn_at < box_at,
+        "MessageBoxW は std::thread::spawn の中で呼ぶこと:\n{shared}"
     );
 }
