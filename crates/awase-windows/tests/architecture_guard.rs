@@ -10036,3 +10036,80 @@ fn startup_warnings_dialog_shows_message_box_off_the_main_thread() {
         "MessageBoxW は std::thread::spawn の中で呼ぶこと:\n{shared}"
     );
 }
+
+/// ADR-294 決定6(PR #965 の再レビュー): 回復キーの「続けて」(`RecoveryRepeat`)を切る配線を固定する。殻の呼び出し元
+/// (`deliver_key_event`・`ir_notify_focus_changed`・`kp_run_inner`・トレイ)は `#[cfg(windows)]` で Linux の単体テストが
+/// 通らないので、走査で見る。
+/// - `deliver_key_event` の、エンジン(`kp_run_inner`)より前に返る 5 か所(`[[keymap]]` のラッチ・Nested・NonText・
+///   `consume_keymap_match`・`consume_post_bypass`)が、返る前に `note_key_outside_engine` を呼ぶ。
+/// - フォーカスの変化(`ir_notify_focus_changed`)が `reset_on_focus_change` を呼ぶ。
+/// - `kp_run_inner` が回復キーの窓(`RepeatWindow::Foreground`)を添えて `note_key_down` を呼び、トレイは対象の窓で
+///   `note_tray_reset` を呼ぶ。
+#[test]
+fn adr294_recovery_repeat_is_cut_on_every_path() {
+    let squash = |s: &str| s.split_whitespace().collect::<String>();
+    let mh_src = read_crate_file("src/runtime/message_handlers.rs");
+    let deliver = squash(&non_comment_lines(extract_fn_body(
+        production_code_only(&mh_src),
+        "fn deliver_key_event(",
+    )));
+    let note = "note_key_outside_engine(app,&event);";
+    for (anchor, ret) in [
+        (".is_latched(event.vk_code)", "returnKeyDelivery::Consumed;"),
+        (
+            "KeyOrigin::Hook(PumpContext::Nested)",
+            "returnKeyDelivery::Reinjected;",
+        ),
+        ("FocusKind::NonText", "returnKeyDelivery::Reinjected;"),
+        ("consume_keymap_match(app,event)", "returndelivery;"),
+        (
+            "consume_post_bypass(app,event,is_key_down)",
+            "returndelivery;",
+        ),
+    ] {
+        let start = deliver
+            .find(anchor)
+            .unwrap_or_else(|| panic!("deliver_key_event に `{anchor}` が無い"));
+        let end = start
+            + deliver[start..]
+                .find(ret)
+                .unwrap_or_else(|| panic!("`{anchor}` の後に `{ret}` が無い"));
+        assert!(
+            deliver[start..end].contains(note),
+            "deliver_key_event の `{anchor}` の早期 return の前に `{note}` が無い(回復キーの続きが切れない)"
+        );
+    }
+    assert_eq!(
+        deliver.matches(note).count(),
+        5,
+        "早期 return の 5 か所だけ"
+    );
+
+    let ir_src = read_crate_file("src/runtime/ime_refresh.rs");
+    let focus = squash(&non_comment_lines(extract_fn_body(
+        production_code_only(&ir_src),
+        "fn ir_notify_focus_changed(",
+    )));
+    assert!(
+        focus.contains("self.platform_state.gate.recovery_repeat.reset_on_focus_change();"),
+        "ir_notify_focus_changed が回復キーの続きを切っていない"
+    );
+
+    let kp_src = read_crate_file("src/runtime/key_pipeline.rs");
+    let run = squash(&non_comment_lines(extract_fn_body(
+        production_code_only(&kp_src),
+        "fn kp_run_inner(",
+    )));
+    assert!(run.contains("recovery_repeat.note_key_down("));
+    assert!(
+        run.contains("RepeatWindow::Foreground(crate::win32::foreground_scope().hwnd,)"),
+        "kp_run_inner が回復キーの窓(前面の窓)を添えていない"
+    );
+
+    let rk_src = read_crate_file("src/runtime/recovery_key.rs");
+    let tray = squash(&non_comment_lines(extract_fn_body(
+        production_code_only(&rk_src),
+        "fn recovery_tray_plan(",
+    )));
+    assert!(tray.contains(".note_tray_reset(target);"));
+}

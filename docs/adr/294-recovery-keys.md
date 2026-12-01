@@ -106,6 +106,7 @@ GJI は閉→開で変換モードを保持する(BUG-159)。回復の前に bel
 - 性質テスト(proptest、`crates/awase-windows/src/state/recovery_key_tests.rs::one_recovery_key_press_recovers`): 到達しうる状態の組(旧 belief の明示の開閉・Z の明示の英数・旧の入力モードの観測・入力中の段階・半角英数のトグル〈手動/言語検出〉・戻り待ち・`user_enabled`・入力中の証拠・続けて 2 回目か・閉の GJI の英数の保持)× 4 つのトリガーで、1 回押すと (b)(c)(d) と Engine の活性がそろい、入力中かもしれない 1 回目なら IME への書き込みの指令(`SetOpen`)が出ず、続けて 2 回目は出て、ひらがなキーは常に出ないこと。殻と同じ順で Linux の部分(核・`apply_recovery_inner`・Engine)を呼ぶ。
 - 回帰テスト(同じファイル): `report_01m69dke_engine_on_key_with_eisu_belief_recovers`・`issue_949_z_explicit_eisu_recovers_with_ime_on_combo`・`report_01m48baf_hiragana_key_without_table_row_recovers`・`report_01m5zzy7_tray_reset_during_toggle_recovers`、`second_consecutive_recovery_key_writes_while_composing`(決定6)、`hiragana_key_recovery_keeps_prediction_and_writes_no_intent`(レビュー 1・2、U2)、`closed_gji_with_tracked_eisu_keeps_mode_on_ime_on_combo`(決定4′)。
 - 核の単体テスト(`recovery_key.rs`)、Engine の単体テスト(`src/engine/tests.rs` の「ADR-294: 回復キー」、自動リピート〈レビュー 3〉を含む)、`HalfWidthAlnumState::clear_for_recovery`、`platform_state.rs::adr294_recovery_belief_drops_a_closed_intent_store_row_and_keeps_an_open_one`、`sync_actuation.rs::dispatch_writes_recovery_open_even_when_applied_matches_in_tsf_native`(U1)。
+- 配線の走査(`tests/architecture_guard.rs::adr294_recovery_repeat_is_cut_on_every_path`): `deliver_key_event` の 5 つの早期 return の `note_key_outside_engine`、`ir_notify_focus_changed` の `reset_on_focus_change`、`kp_run_inner` の窓つきの `note_key_down`、トレイの `note_tray_reset`。
 - 決定表の golden(`tests/golden/actuation_decision_table.txt`)は `AssumedReason::RecoveryKey` の分だけ行が増えた(入力空間 528 → 576。決定は既存の `AssumedRomaji` の行と同じ)。
 - e2e(`tools/e2e/ime_key_matrix/`・`e2e-ime.yml`)の「ずれを起こしてから回復キー → NICOLA の文字が出る」は段階2(下記)。
 
@@ -113,11 +114,12 @@ GJI は閉→開で変換モードを保持する(BUG-159)。回復の前に bel
 
 入力中の段階の追跡(`Typing`・`Indeterminate`)が古いまま残ると、何度押しても IME へ書けない(PR #965 レビュー 6)。awase が持つ回復キーを**続けて 2 回押したら、2 回目は入力中とみなされていても IME へ書く**(開+ひらがな)。
 
-- 「続けて」は間に他のキーの押下が無いこと(`recovery_key::RecoveryRepeat`)。**時間の上限は設けない**: 実測が無く、既存の tuning 定数に「回復キーの 2 回の間隔」の意味を持つものが無いため(`.claude/rules/tuning-constants.md`)。
+- 「続けて」は、間に他のキーの押下が無く、**直前の回復キーと同じ窓で押した**こと(`recovery_key::RecoveryRepeat`・`RepeatWindow`)。窓は回復キーを押した時点の前面の窓(`ForegroundScope::hwnd`)で比べる。**時間の上限は設けない**: 実測が無く、既存の tuning 定数に「回復キーの 2 回の間隔」の意味を持つものが無いため(`.claude/rules/tuning-constants.md`)。
 - 自動リピートは 2 回目に数えない。修飾キー単独の押下(Ctrl・Shift の押し直し)は他のキーに数えない(コンボを 2 回押すときに押し直すため)。
-- 回復キーの種類が違っても(1 回目エンジン ON キー、2 回目 Ctrl+変換、トレイを含む)続けて押したとみなす。
+- 回復キーの種類が違っても(1 回目エンジン ON キー、2 回目 Ctrl+変換)同じ窓なら続けて押したとみなす。
+- **トレイの「状態をリセット」はトレイ同士で、同じ対象の窓(メニューを開く前のフォーカスの窓、`tray::menu_target_hwnd`)のときだけ続きとみなす**。キーの窓(前面の窓)とトレイの窓(フォーカスの子窓)は取り方が違うので、キー↔トレイは続きにしない(PR #965 の 3 回目のレビュー)。
 - 物理のひらがなキーは awase から IME へ書かないので対象外(押すと他のキーとして続きを切る)。
-- **フォーカスの変化(窓の切り替え、`ir_notify_focus_changed`)で続きを切る**(`RecoveryRepeat::reset_on_focus_change`。窓 A の 1 回目の後、窓 B での 1 回目を「2 回目」として書かない。PR #965 再レビュー)。
+- **窓の切り替えで続きを切る**: 回復キーを押した窓が直前と違えば切る(同じプロセスの別の窓・タブ〈Chrome の別の窓、Office の別の文書、Windows Terminal のタブ等〉でも切れる。PR #965 の 3 回目のレビュー)。加えて `ir_notify_focus_changed`(**別のプロセスへの切り替えでだけ呼ばれる**: `ir_stage_focus` の `focus_changed` は `process_changed`)でも `RecoveryRepeat::reset_on_focus_change` で切る(保険)。
 - エンジンの打鍵処理(`kp_run_inner`)より前に返るキーの押下(NonText の窓・`[[keymap]]` に一致したキー・`[[post_bypass]]` のキー・入れ子の再注入、`message_handlers.rs::deliver_key_event`)も、他のキーとして続きを切る(`RecoveryRepeat::note_other_key_down`。自動リピート・修飾キー単独は数えない)。
 
 ## 実装(段階1)
@@ -134,7 +136,7 @@ GJI は閉→開で変換モードを保持する(BUG-159)。回復の前に bel
 - **入力中の判定の取りこぼし**(PR #965 レビュー 7): belief が閉で実 IME が開・入力中のとき、Engine は非活性で打鍵の追跡(段階)が進まないので、追跡の段階は入力中を示さない。観測の composing(composition window の可視)・GJI の候補窓・直近の GJI の書き込みが拾えなければ入力中と判定されず、IME へ書く(開の書き込みは開の IME には冪等だが、IMC のひらがなの書き込み・ひらがなキーは入力中の文字に効きうる。ひらがなキーは回復の前に belief が開のときだけなので、この場面では送らない)。
 - **ひらがなキーの送信が開の書き込みより先に出る**(PR #965 レビュー 8): `recovery_mode_write` は打鍵の処理の中で同期にひらがなキーを送り、Engine の `SetOpen` は後で executor が送る。条件の「回復の前に belief が開」は belief なので、belief が開・実 IME が閉のずれでは、閉の IME にひらがなキーが先に届きうる(BUG-15 追補7 の同族のハザード)。順序づけは段階2。
 - 閉の GJI が英数を保持する組では入力モードを戻さない(決定4′)。この組の実 IME をかなにするのは段階2。
-- 回復キーの「続けて」(決定6)は、マウスのクリックでは切れない(awase はマウスを見ていない)。同じ窓の中で欄をクリックで移っても、窓の切り替えが無ければ続きのまま。
+- 回復キーの「続けて」(決定6)は、マウスのクリックでは切れない(awase はマウスを見ていない)。前面の窓が同じなら、子窓・欄の間をクリックで移っても続きのまま(窓の比較は前面の窓の hwnd で、子窓は見ない)。
 
 ## 段階2(残りの作業)
 

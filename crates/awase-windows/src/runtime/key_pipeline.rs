@@ -230,7 +230,12 @@ impl Runtime {
             && !event.injected
             && self.platform_state.gate.recovery_repeat.note_key_down(
                 crate::state::recovery_key::RepeatKeyFacts {
-                    recovery_key: recovery_key.is_some(),
+                    // 窓の比較(同じプロセスの別の窓・タブでも切る)。前面の窓は回復キーのときだけ読む。
+                    recovery_window: recovery_key.map(|_| {
+                        crate::state::recovery_key::RepeatWindow::Foreground(
+                            crate::win32::foreground_scope().hwnd,
+                        )
+                    }),
                     auto_repeat: event.was_down,
                     modifier_only: crate::vk::classify_modifier(event.vk_code).is_some(),
                 },

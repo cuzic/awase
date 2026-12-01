@@ -1278,12 +1278,12 @@ pub(crate) unsafe fn handle_wm_command(wparam: WPARAM) {
             }
             // ADR-294（回復キー）: 内側の回復（belief を旧・Z とも開・かな、半角英数のトグル・戻り待ち・保持等の解除、
             // user_enabled を ON）は必ず行う。IME への書き込み（下の IMM と Engine の SetOpen）は入力中でないときだけ。
-            let plan = with_app(Runtime::recovery_tray_plan).unwrap_or(
-                crate::state::recovery_key::RecoveryPlan {
-                    inner: true,
-                    ime_write: false,
-                },
-            );
+            let plan =
+                with_app(|app| app.recovery_tray_plan(ime_target.map_or(0, |h| h.0 as isize)))
+                    .unwrap_or(crate::state::recovery_key::RecoveryPlan {
+                        inner: true,
+                        ime_write: false,
+                    });
             // 2026-08-17、ADR-094 で charset 軸の追跡を撤去したのに伴い、書き込み
             // マスクから IME_CMODE_ROMAN を外した（ユーザーの明示決定。romaji/JISかな
             // の区別自体は ADR-091 決定3 §D3.4 により別軸として残るが、この

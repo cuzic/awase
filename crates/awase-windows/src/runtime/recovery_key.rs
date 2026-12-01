@@ -172,9 +172,13 @@ impl Runtime {
 
     /// トレイの「状態をリセット」の計画（ADR-294 決定4）。IMM の書き込み（メニューを開く前の対象の窓へ、`set_ime_mode_for_target`）は
     /// 呼び出し元（`message_handlers.rs`）が `ime_write` のときだけ行い、その後で [`Self::recovery_from_tray`] を呼ぶ。
-    /// 続けて押したかの追跡（決定6）ではトレイも回復キーとして数える。
-    pub(crate) fn recovery_tray_plan(&mut self) -> RecoveryPlan {
-        let consecutive = self.platform_state.gate.recovery_repeat.note_tray_reset();
+    /// 続けて押したかの追跡（決定6）では、トレイ同士・同じ対象の窓（`target`）だけを続きとみなす。
+    pub(crate) fn recovery_tray_plan(&mut self, target: isize) -> RecoveryPlan {
+        let consecutive = self
+            .platform_state
+            .gate
+            .recovery_repeat
+            .note_tray_reset(target);
         let (plan, evidence) = self.recovery_plan(RecoveryTrigger::TrayReset, consecutive);
         tracing::info!(
             "[recovery-key] tray-reset plan={plan:?} composing={} consecutive={consecutive} evidence={evidence:?}",

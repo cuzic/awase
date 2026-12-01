@@ -114,23 +114,34 @@ pub const fn plan_recovery(
     }
 }
 
+/// 回復キーを押した窓(ADR-294 決定6)。キーは前面の窓(`ForegroundScope::hwnd`)、トレイの「状態をリセット」はメニューを開く前の
+/// フォーカスの窓(`tray::menu_target_hwnd`)で、取り方が違うので別の種類として比べる(キーとトレイは続きにしない)。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RepeatWindow {
+    /// 回復キーを押したときの前面の窓。
+    Foreground(isize),
+    /// トレイの「状態をリセット」の対象の窓。
+    TrayTarget(isize),
+}
+
 /// 回復キーを続けて押したかの追跡(ADR-294 決定6、所有者の決定 U4(a))。
 ///
-/// 「続けて」は間に他のキーの押下が無いこと。時間の上限は設けない(実測が無く、既存の定数にこの意味のものが無いため)。
-/// 自動リピートは数えない(状態を変えない)。修飾キー単独の押下(Ctrl・Shift の押し直し)は他のキーに数えない。
-/// 回復キーの種類が違っても続けて押したとみなす。物理のひらがなキーは awase から書かないので回復キーとして数えず、
-/// 他のキーとして続きを切る。
+/// 「続けて」は、(1) 間に他のキーの押下が無く、(2) 直前の回復キーと同じ窓([`RepeatWindow`])で押したこと。窓は回復キーを押した
+/// 時点で比べるので、同じプロセスの別の窓・タブ(前面の窓が変わる)への移動でも切れる。時間の上限は設けない(実測が無く、既存の
+/// 定数にこの意味のものが無いため)。自動リピートは数えない(状態を変えない)。修飾キー単独の押下(Ctrl・Shift の押し直し)は
+/// 他のキーに数えない。回復キーの種類が違っても(エンジン ON キーと Ctrl+変換)同じ窓なら続けて押したとみなす。物理のひらがなキーは
+/// awase から書かないので回復キーとして数えず、他のキーとして続きを切る。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct RecoveryRepeat {
-    /// 直前の(リピート・修飾キー単独を除く)押下が awase の回復キーだったか。
-    last_was_recovery: bool,
+    /// 直前の(リピート・修飾キー単独を除く)押下が awase の回復キーだったなら、その窓。
+    last_recovery_window: Option<RepeatWindow>,
 }
 
 /// [`RecoveryRepeat::note_key_down`] に渡す、打鍵の事実。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RepeatKeyFacts {
-    /// awase が持つ回復キー(エンジン ON キー・修飾付きの `keys.ime_on`)の押下か。
-    pub recovery_key: bool,
+    /// awase が持つ回復キー(エンジン ON キー・修飾付きの `keys.ime_on`)の押下なら、押した窓。他のキーは `None`。
+    pub recovery_window: Option<RepeatWindow>,
     /// 自動リピートの Down か。
     pub auto_repeat: bool,
     /// 修飾キー単独の押下か。
@@ -138,13 +149,14 @@ pub struct RepeatKeyFacts {
 }
 
 impl RecoveryRepeat {
-    /// 物理キーの Down ごとに呼ぶ。戻り値: この押下が回復キーの 2 回目以降(続けて押した)か。
+    /// 物理キーの Down ごとに呼ぶ。戻り値: この押下が回復キーの 2 回目以降(同じ窓で続けて押した)か。
     pub fn note_key_down(&mut self, f: RepeatKeyFacts) -> bool {
         if f.auto_repeat || f.modifier_only {
             return false;
         }
-        let consecutive = f.recovery_key && self.last_was_recovery;
-        self.last_was_recovery = f.recovery_key;
+        let consecutive =
+            f.recovery_window.is_some() && f.recovery_window == self.last_recovery_window;
+        self.last_recovery_window = f.recovery_window;
         consecutive
     }
 
@@ -152,22 +164,26 @@ impl RecoveryRepeat {
     /// `[[post_bypass]]` のキー・入れ子の再注入)。回復キーではないので続きを切る。自動リピート・修飾キー単独は数えない。
     pub fn note_other_key_down(&mut self, auto_repeat: bool, modifier_only: bool) {
         let _ = self.note_key_down(RepeatKeyFacts {
-            recovery_key: false,
+            recovery_window: None,
             auto_repeat,
             modifier_only,
         });
     }
 
-    /// フォーカスの変化(窓の切り替え)で続きを切る。別の窓での 1 回目を「2 回目」にしない。
+    /// フォーカスの変化(別のプロセスへの切り替え、`ir_notify_focus_changed`)で続きを切る。同じプロセスの中の窓の移動は
+    /// [`Self::note_key_down`] の窓の比較が切る(この入口は保険)。
     pub fn reset_on_focus_change(&mut self) {
-        self.last_was_recovery = false;
+        self.last_recovery_window = None;
     }
 
-    /// キー以外の回復(トレイの「状態をリセット」)。戻り値は [`Self::note_key_down`] と同じ。
-    pub fn note_tray_reset(&mut self) -> bool {
-        let consecutive = self.last_was_recovery;
-        self.last_was_recovery = true;
-        consecutive
+    /// キー以外の回復(トレイの「状態をリセット」、`target` はメニューを開く前のフォーカスの窓)。トレイ同士で、同じ対象の窓の
+    /// ときだけ続きとみなす。戻り値は [`Self::note_key_down`] と同じ。
+    pub fn note_tray_reset(&mut self, target: isize) -> bool {
+        self.note_key_down(RepeatKeyFacts {
+            recovery_window: Some(RepeatWindow::TrayTarget(target)),
+            auto_repeat: false,
+            modifier_only: false,
+        })
     }
 }
 
@@ -378,35 +394,49 @@ mod tests {
             tracked_stage: Stage::Typing,
             ..ev()
         };
-        let key = |recovery_key, auto_repeat, modifier_only| RepeatKeyFacts {
-            recovery_key,
+        const A: RepeatWindow = RepeatWindow::Foreground(0xA);
+        const B: RepeatWindow = RepeatWindow::Foreground(0xB);
+        let key = |window: Option<RepeatWindow>, auto_repeat, modifier_only| RepeatKeyFacts {
+            recovery_window: window,
             auto_repeat,
             modifier_only,
         };
         let mut r = RecoveryRepeat::default();
-        let first = r.note_key_down(key(true, false, false));
+        let first = r.note_key_down(key(Some(A), false, false));
         assert!(!first);
         assert!(!plan_recovery(RecoveryTrigger::EngineOnKey, &composing, first).ime_write);
         // リピートと修飾キー単独の押し直しは数えない。
-        assert!(!r.note_key_down(key(true, true, false)));
-        assert!(!r.note_key_down(key(false, false, true)));
-        let second = r.note_key_down(key(true, false, false));
-        assert!(second, "種類の違う回復キーでも 2 回目");
+        assert!(!r.note_key_down(key(Some(A), true, false)));
+        assert!(!r.note_key_down(key(None, false, true)));
+        let second = r.note_key_down(key(Some(A), false, false));
+        assert!(second, "種類の違う回復キーでも同じ窓なら 2 回目");
         assert!(plan_recovery(RecoveryTrigger::ImeOnCombo, &composing, second).ime_write);
         // 間に文字キーを挟むと切れる。
-        assert!(!r.note_key_down(key(false, false, false)));
-        assert!(!r.note_key_down(key(true, false, false)));
-        // トレイも回復として数える。
-        assert!(r.note_tray_reset());
-        // 窓の切り替えで切れる(別の窓での 1 回目は 1 回目)。
+        assert!(!r.note_key_down(key(None, false, false)));
+        assert!(!r.note_key_down(key(Some(A), false, false)));
+        // 別の窓(同じプロセスの別の窓・タブを含む)で押すと切れる。
+        assert!(
+            !r.note_key_down(key(Some(B), false, false)),
+            "窓 B の 1 回目"
+        );
+        assert!(
+            r.note_key_down(key(Some(B), false, false)),
+            "窓 B で続けて 2 回目"
+        );
+        // フォーカスの変化の入口でも切れる。
         r.reset_on_focus_change();
-        assert!(!r.note_key_down(key(true, false, false)));
+        assert!(!r.note_key_down(key(Some(B), false, false)));
         // エンジンより前に返ったキー(NonText の窓等)も他のキーとして切る。リピート・修飾キー単独は切らない。
         r.note_other_key_down(true, false);
         r.note_other_key_down(false, true);
-        assert!(r.note_key_down(key(true, false, false)));
+        assert!(r.note_key_down(key(Some(B), false, false)));
         r.note_other_key_down(false, false);
-        assert!(!r.note_key_down(key(true, false, false)));
+        assert!(!r.note_key_down(key(Some(B), false, false)));
+        // トレイはトレイ同士・同じ対象の窓だけ続きとみなす(キーの後のトレイは 1 回目)。
+        assert!(!r.note_tray_reset(0xB));
+        assert!(r.note_tray_reset(0xB));
+        assert!(!r.note_tray_reset(0xC));
+        assert!(!r.note_key_down(key(Some(RepeatWindow::Foreground(0xC)), false, false)));
         // ひらがなキーは続けて押しても書かない。
         assert!(!plan_recovery(RecoveryTrigger::HiraganaKey, &ev(), true).ime_write);
     }

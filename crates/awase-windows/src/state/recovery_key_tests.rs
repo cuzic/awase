@@ -17,6 +17,7 @@ use super::ime_event::{
 use super::key_effect_predictor::{KeyTrack, PredictedEffect, Prediction, Stage};
 use super::recovery_key::{
     overwrites_input_mode, plan_recovery, CompositionEvidence, RecoveryTrigger, RepeatKeyFacts,
+    RepeatWindow,
 };
 use super::scope_belief::{kana_on, WindowFacts};
 use super::{PlatformState, TickMs};
@@ -495,14 +496,15 @@ fn second_consecutive_recovery_key_writes_while_composing() {
         evidence.may_be_composing(),
         "前提: 古い Typing の追跡で入力中とみなされる"
     );
-    let key = |recovery_key, auto_repeat, modifier_only| RepeatKeyFacts {
-        recovery_key,
+    const A: RepeatWindow = RepeatWindow::Foreground(0xA);
+    let key = |recovery_key: bool, auto_repeat, modifier_only| RepeatKeyFacts {
+        recovery_window: recovery_key.then_some(A),
         auto_repeat,
         modifier_only,
     };
     let push = |ps: &mut PlatformState, engine: &mut Engine, f: RepeatKeyFacts| -> bool {
         let consecutive = ps.gate.recovery_repeat.note_key_down(f);
-        if f.recovery_key && !f.auto_repeat {
+        if f.recovery_window.is_some() && !f.auto_repeat {
             press(
                 ps,
                 engine,
@@ -543,6 +545,20 @@ fn second_consecutive_recovery_key_writes_while_composing() {
     assert!(
         !push(&mut ps, &mut engine, key(true, false, false)),
         "窓を切り替えた後の 1 回目は書かない"
+    );
+    // PR #965 3 回目のレビュー: 同じプロセスの別の窓・タブ（前面の窓が違う）で押した 1 回目も書かない。
+    assert!(
+        push(&mut ps, &mut engine, key(true, false, false)),
+        "前提: 窓 A で続けて 2 回目"
+    );
+    let other_window = RepeatKeyFacts {
+        recovery_window: Some(RepeatWindow::Foreground(0xB)),
+        auto_repeat: false,
+        modifier_only: false,
+    };
+    assert!(
+        !push(&mut ps, &mut engine, other_window),
+        "別の窓での 1 回目は書かない"
     );
     // エンジンより前に返ったキー（NonText の窓・`[[keymap]]`・`[[post_bypass]]`）も続きを切る。
     ps.gate.recovery_repeat.note_other_key_down(false, false);
