@@ -8428,6 +8428,22 @@ fn raw_key_event_reinject_builds_input_from_reinject_key_spec() {
         !code.contains("reinject_scan_code(") && !code.contains("KEYEVENTF_KEYUP"),
         "reinject 本体に wScan/KEYUP の直書きを戻さないこと（reinject_key_spec に集約）"
     );
+    // BUG-238（issue #943）: 拡張キーの印（フックの LLKHF_EXTENDED）を reinject_key_spec へ渡す。落とすと矢印・Del が
+    // scan 0・EXTENDEDKEY 無しで送り直され、Tera Term などでテンキーとして届く。
+    assert!(
+        code.contains("self.extended"),
+        "RawKeyEvent::reinject は self.extended を reinject_key_spec へ渡すこと（BUG-238）"
+    );
+    let hook = read_crate_file("src/hook.rs");
+    let build = extract_fn_body(&hook, "fn build_raw_key_event(");
+    assert!(
+        non_comment_lines(build).contains("extended,"),
+        "build_raw_key_event は RawKeyEvent.extended を埋めること（BUG-238）"
+    );
+    assert!(
+        non_comment_lines(&hook).contains("(kb.flags.0 & LLKHF_EXTENDED) != 0,\n    );"),
+        "hook_callback は build_raw_key_event に LLKHF_EXTENDED を渡すこと（BUG-238）"
+    );
 }
 
 /// ADR-261 段階 1・ADR-283 G2(観測のみ): 入力インジケーターの字形の影の取り込みは、**belief には一切書かない**

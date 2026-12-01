@@ -360,8 +360,10 @@ pub const fn is_ime_mode_key_for_ime(vk_code: VkCode) -> bool {
 /// IMEモードキー（`is_ime_mode_key_for_ime`: 全角/半角・英数・かな・カタカナ・変換・無変換など）は元の
 /// スキャンコードを保つ。**`wScan=0`で再注入すると、実機のGJI（MS-IMEプリセット）で、awase無しなら
 /// IMEを開くひらがな（0xF2）が開かなくなった**（BUG-154、ADR-191 実機検証: awase経由の閉→開が0/6、
-/// スキャンコードを保つと4/4）。それ以外のキー（矢印などの拡張キー）は`KEYEVENTF_EXTENDEDKEY`無しの
-/// scan付き再注入が別のキー（テンキー）に化けうるので、従来どおり0のままにする。
+/// スキャンコードを保つと4/4）。それ以外の通常キーは従来どおり0のままにする。
+/// 拡張キー（矢印・Del など）はここを通らず、`reinject_key_spec` が元のscanと`KEYEVENTF_EXTENDEDKEY`で送る
+/// （BUG-238。以前は「EXTENDEDKEY 無しで scan を付けるとテンキーに化ける」ので0にしていたが、scan=0・印無しの
+/// VK_UP も scan と拡張ビットで判別するアプリ〈Tera Term〉ではテンキー8と区別できなかった）。
 /// なお判定は**拡張フラグではなくVKの集合**（`is_ime_mode_key_for_ime`）で行う。IMEモードキー
 /// （0x15-0x1A・0x1C・0x1D・0xF0-0xF6）はJIS配列で拡張キーにならないので、VK集合で代用できている。
 #[must_use]
@@ -377,6 +379,8 @@ pub const fn reinject_scan_code(vk_code: VkCode, scan_code: u32) -> u16 {
 pub const REINJECT_FLAG_KEYUP: u32 = 0x0002;
 /// `KEYEVENTF_UNICODE`（`KEYBDINPUT::dwFlags`）。
 pub const REINJECT_FLAG_UNICODE: u32 = 0x0004;
+/// `KEYEVENTF_EXTENDEDKEY`（`KEYBDINPUT::dwFlags`）。
+pub const REINJECT_FLAG_EXTENDEDKEY: u32 = 0x0001;
 /// `VK_PACKET`。他アプリの `KEYEVENTF_UNICODE` 注入は、フックでは`vkCode=0xE7`・`scanCode`=文字（UTF-16 の1単位）で届く。
 const VK_PACKET_CODE: u16 = 0xE7;
 
@@ -385,12 +389,23 @@ const VK_PACKET_CODE: u16 = 0xE7;
 /// `VK_PACKET`は文字が`wScan`に載るので、`wVk=0`・`wScan`=文字・`KEYEVENTF_UNICODE`で送り直す。
 /// 通常キーのように`wScan=0`・UNICODE無しで送ると文字が失われる（保留→再注入された注入文が丸ごと消えた）。
 /// サロゲートペアは2つの`VK_PACKET`で届くので、1イベントずつ同じ規則で送れば並びが保たれる。
+///
+/// 拡張キー（フックの`LLKHF_EXTENDED`、`extended`）は、元の`wScan`と`KEYEVENTF_EXTENDEDKEY`で送り直す（BUG-238、issue #943）。
+/// 印を落とした`wScan=0`の矢印は、scan と拡張ビットでキーを判別するアプリ（Tera Term・keycode.exe）でテンキー
+/// （↑→「8」）と区別できなかった。IMEモードキーは`extended`に関わらず従来どおり（scan を保ち、印は付けない。BUG-154）。
 /// それ以外は従来どおり（`wVk`=元のVK、`wScan`=`reinject_scan_code`）。
 #[must_use]
-pub const fn reinject_key_spec(vk_code: VkCode, scan_code: u32, is_keyup: bool) -> (u16, u16, u32) {
+pub const fn reinject_key_spec(
+    vk_code: VkCode,
+    scan_code: u32,
+    extended: bool,
+    is_keyup: bool,
+) -> (u16, u16, u32) {
     let up = if is_keyup { REINJECT_FLAG_KEYUP } else { 0 };
     if vk_code.0 == VK_PACKET_CODE {
         (0, scan_code as u16, REINJECT_FLAG_UNICODE | up)
+    } else if extended && !is_ime_mode_key_for_ime(vk_code) {
+        (vk_code.0, scan_code as u16, REINJECT_FLAG_EXTENDEDKEY | up)
     } else {
         (vk_code.0, reinject_scan_code(vk_code, scan_code), up)
     }
@@ -1065,28 +1080,88 @@ mod tests {
     fn reinject_key_spec_sends_vk_packet_as_unicode_and_others_unchanged() {
         // VK_PACKET(0xE7): 文字は wScan、wVk=0、UNICODE(+KEYUP)。「音」=U+97F3。
         assert_eq!(
-            reinject_key_spec(VkCode(0xE7), 0x97F3, false),
+            reinject_key_spec(VkCode(0xE7), 0x97F3, false, false),
             (0, 0x97F3, 0x0004)
         );
         assert_eq!(
-            reinject_key_spec(VkCode(0xE7), 0x97F3, true),
+            reinject_key_spec(VkCode(0xE7), 0x97F3, false, true),
             (0, 0x97F3, 0x0006)
         );
         // サロゲートの片方も wScan にそのまま載せる。
         assert_eq!(
-            reinject_key_spec(VkCode(0xE7), 0xD83D, false),
+            reinject_key_spec(VkCode(0xE7), 0xD83D, false, false),
             (0, 0xD83D, 0x0004)
         );
         // 通常キーは従来どおり（wScan=0・UNICODE無し）。
-        assert_eq!(reinject_key_spec(VkCode(0x41), 0x1E, false), (0x41, 0, 0));
         assert_eq!(
-            reinject_key_spec(VkCode(0x41), 0x1E, true),
+            reinject_key_spec(VkCode(0x41), 0x1E, false, false),
+            (0x41, 0, 0)
+        );
+        assert_eq!(
+            reinject_key_spec(VkCode(0x41), 0x1E, false, true),
             (0x41, 0, 0x0002)
         );
         // IMEモードキーは scan を保つ。
         assert_eq!(
-            reinject_key_spec(VkCode(0xF2), 0x70, true),
+            reinject_key_spec(VkCode(0xF2), 0x70, false, true),
             (0xF2, 0x70, 0x0002)
+        );
+    }
+
+    /// BUG-238（issue #943）: 拡張キーは元の scan と `KEYEVENTF_EXTENDEDKEY`(0x0001) で送り直す。
+    /// report 01M8994SDTG1AX2T7QJZKJ1WER の seq 3817/3818 では物理 ↑（vk 0x26・scan 0x48・拡張）が
+    /// `vk 0x26, scan 0` で送り直され、Tera Term でテンキー8として届いた。
+    #[test]
+    fn reinject_key_spec_keeps_extended_key_scan_and_flag() {
+        // ↑（VK_UP・scan 0x48・拡張）: scan を保ち EXTENDEDKEY を付ける。
+        assert_eq!(
+            reinject_key_spec(VkCode(0x26), 0x48, true, false),
+            (0x26, 0x48, 0x0001)
+        );
+        assert_eq!(
+            reinject_key_spec(VkCode(0x26), 0x48, true, true),
+            (0x26, 0x48, 0x0003)
+        );
+        // ←→↓ と Del（VK_DELETE・scan 0x53・拡張）。
+        assert_eq!(
+            reinject_key_spec(VkCode(0x25), 0x4B, true, false),
+            (0x25, 0x4B, 0x0001)
+        );
+        assert_eq!(
+            reinject_key_spec(VkCode(0x27), 0x4D, true, false),
+            (0x27, 0x4D, 0x0001)
+        );
+        assert_eq!(
+            reinject_key_spec(VkCode(0x28), 0x50, true, false),
+            (0x28, 0x50, 0x0001)
+        );
+        assert_eq!(
+            reinject_key_spec(VkCode(0x2E), 0x53, true, true),
+            (0x2E, 0x53, 0x0003)
+        );
+        // テンキー8（NumLock ON: VK_NUMPAD8、NumLock OFF: VK_UP。どちらも scan 0x48・非拡張）は従来どおり
+        // scan 0・印無し（拡張の印を付けない＝矢印に化けさせない）。
+        assert_eq!(
+            reinject_key_spec(VkCode(0x68), 0x48, false, false),
+            (0x68, 0, 0)
+        );
+        assert_eq!(
+            reinject_key_spec(VkCode(0x26), 0x48, false, false),
+            (0x26, 0, 0)
+        );
+        // IME モードキーは拡張の印に関わらず従来どおり（scan を保ち、EXTENDEDKEY は付けない。BUG-154）。
+        assert_eq!(
+            reinject_key_spec(VkCode(0xF2), 0x70, true, false),
+            (0xF2, 0x70, 0)
+        );
+        assert_eq!(
+            reinject_key_spec(VkCode(0x1C), 0x79, true, true),
+            (0x1C, 0x79, 0x0002)
+        );
+        // VK_PACKET は拡張の印に関わらず UNICODE（ADR-253）。
+        assert_eq!(
+            reinject_key_spec(VkCode(0xE7), 0x97F3, true, false),
+            (0, 0x97F3, 0x0004)
         );
     }
 

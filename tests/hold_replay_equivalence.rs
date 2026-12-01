@@ -114,6 +114,7 @@ fn raw(ev: &Ev) -> RawKeyEvent {
         injected: false,
         foreign_ctrl: false,
         impersonated: false,
+        extended: false,
     }
 }
 
