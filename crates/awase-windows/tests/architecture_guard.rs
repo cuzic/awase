@@ -9855,3 +9855,40 @@ fn mozc_shm_abandon_writes_z_reachable_strategy_and_notifies_engine() {
          書いてからEngineへ再評価させる順序が入れ替わっている)"
     );
 }
+
+/// トレイの「起動時の警告を見る」（issue #953）のダイアログは、メインスレッドで `MessageBoxW` を
+/// 呼ばず、別スレッドに出す `spawn_ok_dialog` を使う。メインスレッドのモーダルループの間は
+/// スレッドタイマー（`TIMER_PENDING`/`TIMER_SPECULATIVE` の同時打鍵の判定期限など）と
+/// `WM_HOTKEY` が処理されず、ダイアログを開いたままの打鍵で保留中の文字が確定しない
+/// （PR #956 レビュー指摘1）。共有する `spawn_message_box` は `MessageBoxW` を
+/// `std::thread::spawn` の中で呼ぶ。
+#[test]
+fn startup_warnings_dialog_shows_message_box_off_the_main_thread() {
+    let tray = read_crate_file("src/tray.rs");
+    let tray_prod = production_code_only(&tray);
+    let body = extract_fn_body(tray_prod, "pub fn show_startup_warnings_dialog(");
+    assert!(
+        !body.contains("MessageBoxW"),
+        "show_startup_warnings_dialog はメインスレッドで MessageBoxW を呼ばないこと:\n{body}"
+    );
+    assert!(
+        body.contains("spawn_ok_dialog("),
+        "show_startup_warnings_dialog は spawn_ok_dialog（別スレッドの MessageBox）を使うこと:\n{body}"
+    );
+
+    let msime = read_crate_file("src/msime_key_assignment.rs");
+    let msime_prod = production_code_only(&msime);
+    let ok = extract_fn_body(msime_prod, "pub(crate) fn spawn_ok_dialog(");
+    assert!(ok.contains("spawn_message_box("), "{ok}");
+    let shared = extract_fn_body(msime_prod, "fn spawn_message_box(");
+    let spawn_at = shared
+        .find("std::thread::spawn(")
+        .unwrap_or_else(|| panic!("spawn_message_box は std::thread::spawn を使うこと:\n{shared}"));
+    let box_at = shared
+        .find("MessageBoxW(")
+        .unwrap_or_else(|| panic!("spawn_message_box に MessageBoxW の呼び出しが無い:\n{shared}"));
+    assert!(
+        spawn_at < box_at,
+        "MessageBoxW は std::thread::spawn の中で呼ぶこと:\n{shared}"
+    );
+}

@@ -147,13 +147,22 @@ impl StartupDiagnostics {
             tracing::info!("同じ警告を前回すでに通知したため、トレイ通知は省略します");
             return;
         }
+        // 件数だけでなく警告そのものを出す（issue #953）。全文はトレイメニューの「起動時の警告を見る」。
+        let text = crate::startup_warning_text::balloon_text(&self.warnings);
         let _ = with_app(|app| {
-            app.show_tray_balloon(
-                "awase",
-                &format!("{}件の警告があります", self.warnings.len()),
-            );
+            app.show_tray_balloon("awase", &text);
         });
     }
+}
+
+/// 直近の起動時（または設定の再読み込み時）の警告の一覧。トレイメニューの
+/// 「起動時の警告を見る」が使う（issue #953）。`LAST_BALLOON_WARNINGS` は `report` のたびに
+/// 今回の警告で置き換わる（警告が無くなれば空になる）ので、これが「いまの警告」になる。
+pub(crate) fn startup_warnings() -> Vec<String> {
+    LAST_BALLOON_WARNINGS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone()
 }
 
 /// `RegisterHotKey` の RAII ガード。Drop 時に `UnregisterHotKey` を呼ぶ。
