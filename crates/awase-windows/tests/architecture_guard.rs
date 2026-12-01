@@ -6066,6 +6066,33 @@ fn post_bypass_rules_are_compiled_at_bootstrap_and_reload() {
     );
 }
 
+/// BUG-239（issue #944）: `kp_stage_shift_conv_guard` は、偽の Shift（`SCANCODE_SIMULATED`、
+/// NumLock ON の Shift+矢印でキーボードが挟む `scan 0x22A`）を、単独タップ候補に触れる
+/// どの呼び出し（`note_physical_key_down`・`kp_shift_conv_guard_key_down`/`_key_up`）よりも
+/// 前で除くこと。判定そのものと、偽の Shift で入切しないことは
+/// `awase-hook-core` の `half_width_alnum::simulated_shift_tests` が固定する。
+#[test]
+fn shift_conv_guard_skips_simulated_shift_before_touching_tap_candidates() {
+    let src = read_crate_file("src/runtime/key_pipeline.rs");
+    let body = extract_fn_body(&src, "fn kp_stage_shift_conv_guard(");
+    let skip = body
+        .find("is_simulated_shift_scan(event.scan_code)")
+        .expect("kp_stage_shift_conv_guard は偽の Shift を is_simulated_shift_scan で除くこと");
+    for callee in [
+        "note_physical_key_down(",
+        "kp_shift_conv_guard_key_down(",
+        "kp_shift_conv_guard_key_up(",
+    ] {
+        let pos = body
+            .find(callee)
+            .unwrap_or_else(|| panic!("kp_stage_shift_conv_guard に {callee} が無い"));
+        assert!(
+            skip < pos,
+            "偽の Shift の除外は {callee} より前に置くこと（BUG-239）"
+        );
+    }
+}
+
 /// `config.general.half_width_alnum_toggle` の反映（`Runtime::
 /// set_half_width_alnum_toggle_policy`）が、起動時（`app/bootstrap.rs`）と
 /// 設定リロード時（`Runtime::apply_config_update`）の**両方**から呼ばれて
