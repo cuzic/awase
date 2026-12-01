@@ -7483,6 +7483,7 @@ const PLATFORM_STATE_PUB_FNS: &[&str] = &[
     "apply_key_effect_prediction",
     "arm_external_change_watch_in_scope",
     "clock",
+    "closed_reads_held",
     "dispatch_event",
     "effective_open_at",
     // ADR-282 V2: Engine の入力に渡す belief の唯一の切替点(ハーネスの `ctx()` も同じ口で読む)。
@@ -7503,6 +7504,7 @@ const PLATFORM_STATE_PUB_FNS: &[&str] = &[
     "set_is_japanese_ime",
     "warrant_context",
     "with_clock",
+    "with_composition_source",
 ];
 
 /// `pub` の直後の修飾子（`const`・`async`・`unsafe`・`extern "..."`）を読み飛ばして、`fn ` の後ろを返す。

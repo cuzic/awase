@@ -297,6 +297,40 @@ pub struct DriftFollowWouldRecord {
     pub profile: &'static str,
 }
 
+/// ADR-295: 入力中・変換中なので belief(旧・候補 Z)に入れずに捨てた IMM 系の「閉」の読み(1 件ごと)。
+///
+/// 読みの源・窓・IME・入力中と判断した証拠(どれが立ったか)・conv を残す(所有者の判断 U3)。偽の閉の出どころ(BUG-219・BUG-223)を
+/// 実ジャーナルで後から確かめるため。打鍵の内容・窓のタイトルは含めない。
+#[derive(Debug, Clone, Serialize)]
+pub struct ClosedReadHeldRecord {
+    /// 経路(`observed` = 観測の書き込み口 / `direct-follow` = ADR-188/244 の直接観測の窓 / `external-change` = ADR-205 の監視窓)
+    pub via: &'static str,
+    /// 読みの源(`ObservationSource` の `Debug` 表記)
+    pub source: String,
+    /// 読みの信頼度(`Low` / `Medium` / `High`。監視窓・直接観測の窓は書き込む予定だった `ObserverPoll` の `Medium`)
+    pub confidence: String,
+    /// 窓のハンドル(観測が持つ hwnd、無ければ今のフォーカス。どちらも無ければ `None`)
+    pub hwnd: Option<u64>,
+    /// 窓のクラス名(取れたときだけ)
+    pub class: Option<String>,
+    /// 窓のスレッドの ID(取れたときだけ)
+    pub thread_id: Option<u32>,
+    /// IME(保留するのは GJI 系だけなので常に `gji-family`。Google 版と Mozc 系は区別しない)
+    pub ime: &'static str,
+    /// 証拠: 観測の composing
+    pub observed_composing: bool,
+    /// 証拠: 旧の belief の追跡の段階(`none` / `typing` / `conv-*` / `indeterminate`)
+    pub tracked_stage: &'static str,
+    /// 証拠: 候補 Z の追跡の段階
+    pub z_tracked_stage: &'static str,
+    /// 証拠: GJI の候補窓の可視
+    pub gji_candidate_visible: bool,
+    /// 証拠: 直近の GJI の書き込み
+    pub gji_recent_write: bool,
+    /// この読み自身の conv(直接観測の窓の読みだけが持つ。ほかは `None`。直前に観測した conv は ADR-239 の固定で読まない)
+    pub conv: Option<u32>,
+}
+
 /// ADR-282 V1(shadow、観測のみ): 旧の belief(`effective_open`・`input_mode`)と、並走させた候補 Z(`state::scope_belief`)の
 /// 読み出しの比較。**挙動を変えない**(Z は Engine・IME への書き込み・意図に何も入れない)。
 ///
@@ -774,6 +808,8 @@ pub enum JournalEntry {
     MozcShm { record: MozcShmRecord },
     /// ADR-279 案 P の段階 P0: 明示 OFF の意図の間の IMM の読みの開の連続の節目(挙動を変えない観測)。
     DriftFollowWould { record: DriftFollowWouldRecord },
+    /// ADR-295: 入力中なので belief に入れずに捨てた IMM 系の「閉」の読み。
+    ClosedReadHeld { record: ClosedReadHeldRecord },
     /// ADR-282 V1: 旧の belief と候補 Z の比較(shadow、観測のみ)
     BeliefV2 { record: BeliefV2Record },
     /// ADR-132 Phase 1: hook の IME-mode 診断ログを journal にも残す。
@@ -1147,6 +1183,7 @@ impl JournalEntry {
             | Self::IndicatorGlyph { .. }
             | Self::MozcShm { .. }
             | Self::DriftFollowWould { .. }
+            | Self::ClosedReadHeld { .. }
             | Self::BeliefV2 { .. }
             | Self::DriftGiveUpIntervalEnded { .. }
             | Self::GiveUpFollow { .. }
@@ -1168,6 +1205,7 @@ impl JournalEntry {
             | Self::IndicatorGlyph { .. }
             | Self::MozcShm { .. }
             | Self::DriftFollowWould { .. }
+            | Self::ClosedReadHeld { .. }
             | Self::BeliefV2 { .. }
             | Self::TsfProbeStarted { .. }
             | Self::TsfProbeCompleted { .. }
@@ -1614,6 +1652,28 @@ impl JournalEntry {
                     thread_id = record.thread_id,
                     process_id = record.process_id,
                     "[mozc-shm]"
+                );
+            }
+            Self::ClosedReadHeld { record } => {
+                // debug（既定の app log には出さない。殻が `[hold-closed-composing]` として info でも出す）。
+                tracing::debug!(
+                    target: "awase::journal",
+                    seq,
+                    elapsed_ms,
+                    via = record.via,
+                    source = record.source.as_str(),
+                    confidence = record.confidence.as_str(),
+                    hwnd = record.hwnd,
+                    class = record.class.as_deref(),
+                    thread_id = record.thread_id,
+                    ime = record.ime,
+                    observed_composing = record.observed_composing,
+                    tracked_stage = record.tracked_stage,
+                    z_tracked_stage = record.z_tracked_stage,
+                    gji_candidate_visible = record.gji_candidate_visible,
+                    gji_recent_write = record.gji_recent_write,
+                    conv = record.conv,
+                    "[closed-read-held]"
                 );
             }
             Self::DriftFollowWould { record } => {

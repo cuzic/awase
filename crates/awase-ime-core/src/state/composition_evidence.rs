@@ -1,4 +1,5 @@
-//! ADR-295: 入力中・変換中に届いた IMM 系の「閉」の読みを、1 回だけでは belief(旧・候補 Z の両方)に入れない判断の核(純粋)。
+//! ADR-295: 入力中・変換中に届いた IMM 系の「閉」の読みを belief(旧・候補 Z の両方)に入れない判断の核(純粋)。入力中とみなす
+//! 間は回数の上限なく保留する(所有者の判断 U1。当初の文言「1 回で倒さない」から意図して「入力中は倒さない」を選んだ)。
 //!
 //! 実機の事故(BUG-219: Mozc × Chrome の `[direct-follow]` が入力中に「閉、conv=0x19」と読み約 1 秒 Engine OFF、
 //! BUG-223(a): GJI で IMM の閉の読み〈`DeriveMedium{ObserverPoll}` 1 区間・`DeriveHigh(ImmCrossProbe)` 4 区間〉が勝って Engine OFF)と、
@@ -7,11 +8,15 @@
 //!
 //! - 「入力中かもしれない」の証拠([`CompositionEvidence`]・[`CompositionEvidence::may_be_composing`])は ADR-294(回復キー、PR #965)が
 //!   IME への書き込みを止める判定と同じ(観測の composing・旧と Z の追跡の段階・GJI の候補窓・直近の GJI の書き込みのどれか 1 つ)。
-//!   閉の読みの保留([`CompositionEvidence::holds_closed_read`])だけは、追跡の段階 `Indeterminate` を証拠に数えない
-//!   (決定1′。[`stage_holds_closed_read`] の doc)。
+//!   閉の読みの保留([`CompositionEvidence::holds_closed_read`])だけは、追跡の段階 `Indeterminate`(決定1′)と観測の
+//!   composing(決定1″)を証拠に数えない。Z の段階は、殻が「今のフォーカスへ移ってから打鍵で書かれたもの」だけを渡す
+//!   (`ScopeBelief::focused_stage_since_focus`、決定1‴)。
 //!   ADR-294 の `recovery_key.rs` にも同じ形の型があり、後からマージされた側がこのモジュールを使う形に寄せる(PR 本文に記載)。
-//! - 保留する読み([`holds_closed_read`]): IMM 系の源([`is_held_imm_source`])の「閉」だけ。信頼度は問わない(High の
-//!   `ImmCrossProbe` も含む。ADR-295 決定2)。「開」の読み・共有メモリ(`MozcShm`)・TSF・字形は保留しない。
+//!   **統合するときは 2 つの述語を両方残すこと**: 書き込みの止め(`may_be_composing`、`Indeterminate` を数える)と閉の保留
+//!   (`holds_closed_read`、数えない)は倒す向きが逆。
+//! - 保留する読み([`holds_closed_read`]): GJI 系(Google 版・Mozc 系)の IME のときの、IMM 系の源([`is_held_imm_source`])の
+//!   「閉」だけ。信頼度は問わない(High の `ImmCrossProbe` も含む。ADR-295 決定2)。MS-IME 本体・その他・同定前(不明)の IME、
+//!   「開」の読み・共有メモリ(`MozcShm`)・TSF・字形は保留しない(決定2′、所有者の判断 U4)。
 //! - 保留した読みは捨てる(後で採らない)。入力の終了後の次の読みで決める(ADR-295 決定3。新しいタイミング定数は足さない)。
 //! - 明示操作(開閉キー等)の閉はここを通らない(観測ではないので、今までどおりすぐ効く)。
 
@@ -90,28 +95,59 @@ pub const fn stage_holds_closed_read(stage: Stage) -> bool {
 }
 
 impl CompositionEvidence {
-    /// 閉の読みを保留するほど入力中らしいか(ADR-295 決定1′)。[`Self::may_be_composing`] と同じ証拠で、追跡の段階
-    /// `Indeterminate` だけを証拠に数えない([`stage_holds_closed_read`])。
+    /// 閉の読みを保留するほど入力中らしいか(ADR-295 決定1′・1″)。[`Self::may_be_composing`] と同じ証拠から 2 つを除く:
+    /// 追跡の段階 `Indeterminate`([`stage_holds_closed_read`])と、観測の composing(`observed_composing`)。
+    ///
+    /// 観測の composing は TSF の観測の全体で 1 つのフラグ(`ime_composition_active`)で、フォーカスの変化で戻らない。`HIDE` を
+    /// 取りこぼすと真のまま残り、保留が無期限に続く。実機の awase.log 97 件では `composing=true` が 0 件(`IME_SHOW` も 0 件)で、
+    /// 保留の証拠としての益が確認できないので数えない(Opus レビュー要修正2)。
+    ///
+    /// **ADR-294 との統合時の注意:** 書き込みの止め([`Self::may_be_composing`]、分からなければ書かない)と閉の保留(これ、
+    /// 分からなければ観測を採る)は倒す向きが逆なので、述語を 1 つにまとめず両方残すこと。
     #[must_use]
     pub const fn holds_closed_read(&self) -> bool {
-        self.observed_composing
-            || stage_holds_closed_read(self.tracked_stage)
+        stage_holds_closed_read(self.tracked_stage)
             || stage_holds_closed_read(self.z_tracked_stage)
             || self.gji_candidate_visible
             || self.gji_recent_write
     }
 }
 
-/// この開閉の読みを、入力中なので belief に入れず保留するか(ADR-295 決定1・2)。信頼度は問わない。
+/// 閉の読みの保留の判断に OS 側から渡す事実(ADR-295)。追跡の段階(旧・Z)はハブが `evidence` に埋める。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct OsCompositionFacts {
+    /// 使用中の IME が GJI 系(Google 日本語入力・Mozc 系。`ImeKindId::Gji`)と同定されているか。
+    /// 同定前・不明・MS-IME 本体・その他の IME は偽(保留しない、決定2′)。
+    pub gji_family: bool,
+    /// 入力中かもしれない証拠のうち OS 側のもの(観測の composing・GJI の候補窓・直近の GJI の書き込み)。
+    pub evidence: CompositionEvidence,
+}
+
+/// この開閉の読みを、入力中なので belief に入れず保留するか(ADR-295 決定1・2・2′)。信頼度は問わない。
 ///
+/// `gji_family`: 使用中の IME が GJI 系と同定されているか。偽(MS-IME 本体・その他・不明)なら保留しない(今までどおり)。
 /// 保留した読みは捨てる(呼び出し側は観測として記録しない)。入力の終了後の次の読みで決める(決定3)。
 #[must_use]
 pub const fn holds_closed_read(
     source: ObservationSource,
     open: bool,
+    gji_family: bool,
     evidence: &CompositionEvidence,
 ) -> bool {
-    !open && is_held_imm_source(source) && evidence.holds_closed_read()
+    gji_family && !open && is_held_imm_source(source) && evidence.holds_closed_read()
+}
+
+/// 追跡の段階の短い名前(journal 用)。
+#[must_use]
+pub const fn stage_label(stage: Stage) -> &'static str {
+    match stage {
+        Stage::None => "none",
+        Stage::Typing => "typing",
+        Stage::ConvSpace => "conv-space",
+        Stage::ConvHenkan => "conv-henkan",
+        Stage::ConvMuhenkan => "conv-muhenkan",
+        Stage::Indeterminate => "indeterminate",
+    }
 }
 
 #[cfg(test)]
@@ -203,17 +239,24 @@ mod tests {
             ] {
                 assert_eq!(e.holds_closed_read(), want, "{e:?}");
                 assert!(
-                    !holds_closed_read(ObservationSource::ObserverPoll, false, &e) || want,
+                    !holds_closed_read(ObservationSource::ObserverPoll, false, true, &e) || want,
                     "{e:?}"
                 );
             }
         }
         let with_os = CompositionEvidence {
             tracked_stage: Stage::Indeterminate,
-            observed_composing: true,
+            gji_candidate_visible: true,
             ..CompositionEvidence::default()
         };
         assert!(with_os.holds_closed_read(), "OS 側の証拠があれば保留する");
+        // 観測の composing は閉の保留には数えない(決定1″)。書き込みの止めには数える。
+        let composing_only = CompositionEvidence {
+            observed_composing: true,
+            ..CompositionEvidence::default()
+        };
+        assert!(!composing_only.holds_closed_read());
+        assert!(composing_only.may_be_composing());
     }
 
     #[test]
@@ -242,14 +285,20 @@ mod tests {
         assert!(is_held_imm_source(ObservationSource::ImmCrossProbe));
     }
 
-    /// 表: 閉 × IMM 系 × 入力中 だけを保留する。開・IMM 系でない源・入力中でないときは今までどおり。
+    /// 表: GJI 系 × 閉 × IMM 系 × 入力中 だけを保留する。MS-IME 本体・不明の IME、開・IMM 系でない源・入力中でないときは今までどおり。
     #[test]
     fn only_closed_imm_read_while_composing_is_held() {
         for s in ALL_SOURCES {
             for open in [false, true] {
                 for e in [CompositionEvidence::default(), typing()] {
-                    let want = !open && is_held_imm_source(s) && e.holds_closed_read();
-                    assert_eq!(holds_closed_read(s, open, &e), want, "{s:?} {open} {e:?}");
+                    for gji in [false, true] {
+                        let want = gji && !open && is_held_imm_source(s) && e.holds_closed_read();
+                        assert_eq!(
+                            holds_closed_read(s, open, gji, &e),
+                            want,
+                            "{s:?} {open} {gji} {e:?}"
+                        );
+                    }
                 }
             }
         }
@@ -267,6 +316,7 @@ mod tests {
         assert!(holds_closed_read(
             ObservationSource::ObserverPoll,
             false,
+            true,
             &converting
         ));
         let gji_typing = CompositionEvidence {
@@ -277,17 +327,27 @@ mod tests {
         assert!(holds_closed_read(
             ObservationSource::ObserverPoll,
             false,
+            true,
             &gji_typing
         ));
         assert!(holds_closed_read(
             ObservationSource::ImmCrossProbe,
             false,
+            true,
             &gji_typing
+        ));
+        // MS-IME 本体・不明の IME では保留しない(決定2′)。
+        assert!(!holds_closed_read(
+            ObservationSource::ImmCrossProbe,
+            false,
+            false,
+            &converting
         ));
         // 共有メモリの閉は保留しない(IMM 系でない)。
         assert!(!holds_closed_read(
             ObservationSource::MozcShm,
             false,
+            true,
             &converting
         ));
     }

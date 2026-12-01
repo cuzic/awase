@@ -195,6 +195,9 @@ pub struct ScopeBelief {
     new_thread_prior: bool,
     /// ADR-283: 字形を入れる方針(`None` は入れない)。
     glyph: Option<GlyphPolicy>,
+    /// ADR-295(レビュー要修正1): 今のフォーカスへ移ってから、フォーカス中のスコープの追跡が打鍵で書かれたか。
+    /// スコープの行の段階は窓切替で捨てない(§4.5)ので、戻った窓の古い段階を「入力中」の証拠に数えないために使う。
+    track_since_focus: bool,
 }
 
 impl ScopeBelief {
@@ -207,6 +210,7 @@ impl ScopeBelief {
             settle_ms,
             new_thread_prior: false,
             glyph: None,
+            track_since_focus: false,
         }
     }
 
@@ -220,6 +224,7 @@ impl ScopeBelief {
             settle_ms,
             new_thread_prior: true,
             glyph: None,
+            track_since_focus: false,
         }
     }
 
@@ -263,6 +268,7 @@ impl ScopeBelief {
             ScopeEvent::Track { track } => {
                 if let Some((scope, _)) = self.focused {
                     self.row_mut(scope).track = track;
+                    self.track_since_focus = true;
                 }
             }
             ScopeEvent::Glyph {
@@ -317,6 +323,7 @@ impl ScopeBelief {
     fn on_focus(&mut self, scope: ScopeKey, facts: WindowFacts, at_ms: u64) {
         let prev = self.focused.map(|(k, _)| k);
         self.focused = Some((scope, facts));
+        self.track_since_focus = false;
         if prev != Some(scope) {
             self.note_state_event(scope, at_ms);
         }
@@ -364,6 +371,9 @@ impl ScopeBelief {
             self.reset_glyph_eisu_on_open(scope);
         }
         let fence_ms = at_ms.saturating_add(self.settle_ms);
+        if track.is_some() {
+            self.track_since_focus = true;
+        }
         let row = self.row_mut(scope);
         if let Some(t) = track {
             row.track = t;
@@ -542,6 +552,18 @@ impl ScopeBelief {
                 row.track.conv = None;
             }
         }
+    }
+
+    /// ADR-295(レビュー要修正1): フォーカス中のスコープの追跡の段階のうち、**今のフォーカスへ移ってから打鍵で書かれたもの**。
+    /// 移ってから打鍵が無ければ `Stage::None`(戻った窓に残る古い段階は入力中の証拠にしない)。`view().track` は変えない
+    /// (予測の入力は今までどおりスコープの行の段階)。
+    #[must_use]
+    pub fn focused_stage_since_focus(&self) -> Stage {
+        if !self.track_since_focus {
+            return Stage::None;
+        }
+        self.focused
+            .map_or(Stage::None, |(k, _)| self.row(k).track.stage)
     }
 
     /// フォーカス中のスコープに渡した窓の事実(まだ窓切替を受けていなければ `None`)。
@@ -1396,6 +1418,36 @@ mod tests {
     }
 
     /// `track: None` の明示操作は追跡を変えない(`Some` は置き換える)。
+    /// ADR-295(レビュー要修正1): スコープの行の段階は窓切替で残るが、入力中の証拠(`focused_stage_since_focus`)は、
+    /// 戻ってから打鍵が来るまで None。打鍵(`Track`・追跡つきの明示操作)が来れば行の段階を返す。
+    #[test]
+    fn stage_since_focus_ignores_stale_stage_left_in_a_scope_row() {
+        let typing = KeyTrack {
+            conv: None,
+            stage: Stage::Typing,
+        };
+        let mut z = ScopeBelief::new(170);
+        focus(&mut z, 1, READABLE, 0);
+        assert_eq!(z.focused_stage_since_focus(), Stage::None);
+        z.evolve(ScopeEvent::Track { track: typing });
+        assert_eq!(z.focused_stage_since_focus(), Stage::Typing);
+        focus(&mut z, 2, READABLE, 10);
+        focus(&mut z, 1, READABLE, 60_000);
+        assert_eq!(z.view().track.stage, Stage::Typing, "行の段階は残る(§4.5)");
+        assert_eq!(
+            z.focused_stage_since_focus(),
+            Stage::None,
+            "戻っただけでは入力中でない"
+        );
+        z.evolve(ScopeEvent::Explicit {
+            open: None,
+            mode: None,
+            track: Some(typing),
+            at_ms: 60_010,
+        });
+        assert_eq!(z.focused_stage_since_focus(), Stage::Typing);
+    }
+
     #[test]
     fn explicit_with_no_track_keeps_the_track() {
         use crate::state::key_effect_predictor::Conv;

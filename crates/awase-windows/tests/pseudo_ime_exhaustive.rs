@@ -211,7 +211,7 @@ const TRIAGE: &[(&str, Category, &str)] = &[
     (
         HELD_CLOSED_READ,
         Category::P,
-        "ADR-295 の代償: 入力中(追跡の段階が Typing・変換系)に予測しなかった打鍵で IME が実際に閉じると、その後の IMM 系の閉の読みを入力中とみなして保留し、段階が None に戻る(Enter・Esc・窓切替・明示操作)まで belief が開のまま。段階は belief が開である前提で進むので、閉じたことに気付く手段が保留した読みしか無い(循環)。所有者に問う: この循環を受け入れるか、OS 側の証拠(composing の観測)がある窓では段階を証拠に数えない等で断つか(ADR-295 の未決 U1)",
+        "ADR-295 の代償(所有者の判断 U1、2026-12-01 で受け入れた): GJI 系の IME で、入力中(追跡の段階が Typing・変換系)に予測しなかった打鍵で IME が実際に閉じると、その後の IMM 系の閉の読みを入力中とみなして保留し、段階が None に戻る(Enter・Esc・窓切替・明示操作・回復キー)まで belief が開のまま。このラベルはハブが直前の打鍵からその打鍵までに実際に閉の読みを保留したときだけ付く(closed_reads_held の増加)",
     ),
     (
         "変換モード 0x13 を予測器が表せない",
@@ -292,12 +292,11 @@ fn mechanism(records: &[PredictionRecord], i: usize, composing_visible: bool) ->
         }
         return "閉→開で入力モードを予測しない（閉じる前・閉の間のモードの持ち越し）".to_owned();
     }
-    // ADR-295: belief は開・真値は閉で、追跡の段階が入力中(閉の読みを保留する段階)のまま = 予測しなかった閉じる打鍵の後の
-    // 閉の読みを、入力中とみなして保留した(入力の終わりまで追随しない、所有者が受け入れた代償)。
-    if r.input_open
-        && !before.open
-        && !matches!(r.input_track.stage, Stage::None | Stage::Indeterminate)
-    {
+    // ADR-295: belief は開・真値は閉で、直前の打鍵からこの打鍵までの間にハブが実際に閉の読みを保留した = 予測しなかった
+    // 閉じる打鍵の後の閉の読みを、入力中とみなして保留した(入力の終わりまで追随しない、所有者が受け入れた代償)。
+    let held_since_prev =
+        r.closed_reads_held > i.checked_sub(1).map_or(0, |k| records[k].closed_reads_held);
+    if r.input_open && !before.open && held_since_prev {
         return HELD_CLOSED_READ.to_owned();
     }
     if r.input_open != before.open
