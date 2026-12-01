@@ -405,7 +405,14 @@ pub const fn reinject_key_spec(
     if vk_code.0 == VK_PACKET_CODE {
         (0, scan_code as u16, REINJECT_FLAG_UNICODE | up)
     } else if extended && !is_ime_mode_key_for_ime(vk_code) {
-        (vk_code.0, scan_code as u16, REINJECT_FLAG_EXTENDEDKEY | up)
+        // 下位 8 ビットだけを送る。キーボードが挟む偽の Shift は scan に 0x200（SCANCODE_SIMULATED）が
+        // 立って届く（例: 0x22A）ので、上位ビットを wScan に持ち込まない。`RawKeyEvent::scan_code` 自体は変えない
+        // （偽の Shift の判定が 0x200 を読む）。
+        (
+            vk_code.0,
+            (scan_code & 0xFF) as u16,
+            REINJECT_FLAG_EXTENDEDKEY | up,
+        )
     } else {
         (vk_code.0, reinject_scan_code(vk_code, scan_code), up)
     }
@@ -1157,6 +1164,12 @@ mod tests {
         assert_eq!(
             reinject_key_spec(VkCode(0x1C), 0x79, true, true),
             (0x1C, 0x79, 0x0002)
+        );
+        // 拡張の印付きで scan に SCANCODE_SIMULATED(0x200) が立っていても、wScan は下位 8 ビットだけ
+        // （報告 01M8MZC363ZJZGM7NANT4704EV の偽の Shift: vk 160・scan 0x22A）。
+        assert_eq!(
+            reinject_key_spec(VkCode(0xA0), 0x22A, true, false),
+            (0xA0, 0x2A, 0x0001)
         );
         // VK_PACKET は拡張の印に関わらず UNICODE（ADR-253）。
         assert_eq!(
