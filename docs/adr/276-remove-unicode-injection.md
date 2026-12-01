@@ -5,10 +5,10 @@ title: |-
 summary: |-
   Win32/UWP の既定の注入モード `InjectionMode::Unicode` と、Tsf モード内の eager かな送信(`PendingGjiConfirm`)を撤去し、`force_tsf` に無い窓は Vk(IME composition 経由のローマ字)で送る。コードの削減が目的(約 800 行)。
   根拠: (1) 既定になった理由は歴史的で(初期の二分岐「Chrome は VK、他は Unicode」)、Unicode でなければならない積極的な理由の記録が無い(ADR-0004・006・023・083 を調べた)。(2) 実測(2026-10-21、GitHub の Windows ランナー、`sc-preedit-edit-gji`・`-msime`・`rich`): Unicode 注入されたかなは IME に入力として受け取られ、composition になる。つまり撤去しても漢字変換できる範囲は変わらない(ADR-0004 の「IME を経由しない」は IMM32/TSF の標準の入力欄では実際と違った)。(3) 所有者の判断: GJI が応答しない異常時はローマ字が残ってよい。
-  残すもの: `.yab` の `\u`・クォートの直接指定と、表に無い文字(`－` など)の `KEYEVENTF_UNICODE`(BUG-066)、他アプリが注入した `VK_PACKET` の再注入(ADR-253)。
+  残すもの: 表に無い文字(`－` など。`.yab` の `\u`・クォートの直接指定でも、表にある文字は IME 経由になる。追補 3)の `KEYEVENTF_UNICODE`(BUG-066)、他アプリが注入した `VK_PACKET` の再注入(ADR-253)。
   A1・G1(GjiFsm への ImeOn 通知 2 か所)は、VK 注入だけの世界では G2 と二重であることをモデル検証(`tsf/gji_sync_model.rs`)で厳密に示した。Unicode 撤去と同時に外せる。
 status: |-
-  実装済み(2026-10-21)。追補(2026-10-22): `force_vk` の退役と `[injection_mode]` の読み込みの撤去(末尾の追補)。追補 2(2026-10-22): Tsf 注入経路と `force_tsf` の撤去(ADR-0004 の追補)。P1〜P2 は PR #767、P3〜P4 は PR #768 で develop にマージ。コードは 25+15 ファイルで約 916 行の純減(挿入 116・削除 1,032)。e2e は標準フォーム・Java・LibreOffice・Qt・WinForms・WPF・wx の typing が全て PASS、sc-reopen は期待どおり。未確認は WinUI3・Notepad++・Flutter・Electron の入力先と、実機(dragonflyg4)での LINE・Word・Excel。
+  実装済み(2026-10-21)。追補(2026-10-22): `force_vk` の退役と `[injection_mode]` の読み込みの撤去(末尾の追補)。追補 2(2026-10-22): Tsf 注入経路と `force_tsf` の撤去(ADR-0004 の追補)。P1〜P2 は PR #767、P3〜P4 は PR #768 で develop にマージ。コードは 25+15 ファイルで約 916 行の純減(挿入 116・削除 1,032)。e2e は標準フォーム・Java・LibreOffice・Qt・WinForms・WPF・wx の typing が全て PASS、sc-reopen は期待どおり。未確認は WinUI3・Notepad++・Flutter・Electron の入力先と、実機(dragonflyg4)での LINE・Word・Excel。 追補 3(2026-12-01): 「残すもの」の記述を訂正し、「／」を表から外した(BUG-236)。
 related_adr:
   - "ADR-0004"
   - "ADR-006"
@@ -101,3 +101,7 @@ ADR-083 の「やってはいけないこと」(`InjectionMode::Unicode` の廃�
 ## 追補 2(2026-10-22): Tsf 注入経路(`force_tsf`)の撤去
 
 上の追補の「困る場合は `force_tsf` に足す」は無効になった。所有者判断(2026-10-22)で Tsf 注入経路と `force_tsf` も撤去し、注入は Batched VK だけになった(`InjectionMode`・`InjectionHint` は型ごと削除)。根拠(CI の測定)・消したもの・挙動の変化・確かめていないことは [ADR-0004](0004-injection-mode-design.md) の追補にまとめた。
+
+## 追補 3(2026-12-01): 「残すもの」の記述の訂正(BUG-236)
+
+冒頭の「残すもの: `.yab` の `\u`・クォートの直接指定」は実装と違っていた。`\u` やクォートで書いた文字も `KeyAction::Char` になり、`resolve_char` が `build_symbol_to_vk` を先に引くので、表にある記号は IME 経由で送られる。Unicode 直接注入になるのは表に無い文字だけ。この撤去で、表の中で同じ VK_OEM_2 を共有していた「・」と「／」が、Win32 アプリでも IME の設定でどちらか一方に揃うようになった([BUG-236](../known-bugs/BUG-236.md))。「／」を表から外して打ち分けられるようにした。
