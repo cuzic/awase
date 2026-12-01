@@ -369,6 +369,9 @@ pub enum RecoveryKey {
     EngineOn,
     /// `keys.ime_on` のうち修飾（Ctrl・Shift・Alt）付きのコンボ（既定 Ctrl+変換）。修飾なしの単独キー（ADR-206 の役割）は含めない。
     ImeOnCombo,
+    /// `keys.ime_off` のうち修飾（Ctrl・Shift・Alt）付きのコンボ（既定 Ctrl+無変換）。閉じる方向の回復キー（ADR-294 決定9）。
+    /// 修飾なしの単独キー（無変換単独など、ADR-206 の役割）は含めない。
+    ImeOffCombo,
 }
 
 #[cfg(test)]
