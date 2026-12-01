@@ -545,6 +545,11 @@ pub(crate) unsafe fn handle_wm_timer(
                 app.ir_observe_first_literal(first);
             }
         }
+        Some(id) if id == crate::TIMER_TRAY_RESET_FOREGROUND => {
+            // 一発タイマー(ADR-294 決定8)。冒頭で自ら kill する。
+            app.platform.timer.kill(crate::TIMER_TRAY_RESET_FOREGROUND);
+            app.tray_reset_pending_on_timer();
+        }
         Some(id) if id == crate::TIMER_FOCUS_SWITCH_HOLD => {
             // 一発タイマー(PR #809 の M1)。冒頭で自ら kill する。
             app.platform.timer.kill(crate::TIMER_FOCUS_SWITCH_HOLD);
@@ -1171,6 +1176,27 @@ pub(crate) fn handle_wm_reload_config() {
     reload_config();
 }
 
+/// WM_TRAY_RESTART_RECOVERY ハンドラ（ADR-294 段階2）: トレイの「再起動」「管理者として再起動」の後の新しいプロセスで、
+/// トレイの「状態をリセット」と同じ単一の入口 `Runtime::reset_all_for_recovery` を呼ぶ（Caps Lock の解除もそこで共有する）。
+/// 宛先は古いプロセスがメニューを開く前に控えた窓（`wparam` = その窓のプロセス ID、`lparam` = 窓のハンドル。`0` は無し）で、
+/// もう無い窓（`IsWindow` が偽）・別のプロセスの窓（ハンドルの使い回し。UAC で数分待つことがある）なら宛先なし（ADR-294
+/// 決定8 の「窓が無いとき」）。起動の時点の前面では代えない（`tray_recovery::restart_recovery_target`）。
+pub(crate) fn handle_wm_tray_restart_recovery(app: &mut Runtime, pid: u32, hwnd: isize) {
+    let passed =
+        (hwnd != 0 && pid != 0).then_some(crate::tray_recovery::RestartTarget { hwnd, pid });
+    let live_pid = passed.and_then(|t| {
+        let h = HWND(t.hwnd as *mut core::ffi::c_void);
+        // SAFETY: `IsWindow` は任意の値のハンドルを受け付ける問い合わせで、副作用は無い。
+        let alive = unsafe { windows::Win32::UI::WindowsAndMessaging::IsWindow(Some(h)).as_bool() };
+        alive.then(|| crate::focus::classify::get_window_process_id(h))
+    });
+    let target = crate::tray_recovery::restart_recovery_target(passed, live_pid);
+    tracing::info!(
+        "[recovery-key] tray-restart: 控えた窓={passed:?} 今の持ち主={live_pid:?} → 宛先={target:?}"
+    );
+    app.reset_all_for_recovery(target.map(|raw| HWND(raw as *mut core::ffi::c_void)));
+}
+
 /// WM_COMMAND ハンドラ
 pub(crate) unsafe fn handle_wm_command(wparam: WPARAM) {
     // トレイメニューの IME コマンド（状態をリセット）は、メニュー表示前に捕捉したウィンドウ（`tray::menu_target_hwnd()`）
@@ -1266,14 +1292,13 @@ pub(crate) unsafe fn handle_wm_command(wparam: WPARAM) {
             crate::ime::toggle_caps_lock();
         }
         Some(tray::TrayCommand::ResetState) => {
-            let caps_lock_on = crate::ime::is_caps_lock_on();
-            if caps_lock_on {
-                crate::ime::toggle_caps_lock();
-            }
             // ADR-294 決定8（最後の手段）: 入力中でも書き込み、入力中なら先に未確定の文字を取り消す。panic_reset と後始末を
-            // 共有し、belief は ADR-294 の回復で書く（`Runtime::recovery_from_tray`）。
+            // 共有し、belief は ADR-294 の回復で書く（`Runtime::recovery_from_tray`）。Caps Lock の解除は入口の中
+            // （トレイの再起動の後の新しいプロセスと共有する）。
             // 宛先はメニューを開く前に控えた窓だけ（代わりの前面〈GetForegroundWindow〉はトレイ自身なので使わない。
             // 控えた窓が無ければ IME へは書かない。PR #965 の 5 回目のレビュー）。
+            // belief の明示操作と読めない窓の SetOpen は、控えた窓を前面に戻し、スコープがその窓になってから書く
+            // （`Runtime::tray_reset_pending_on_refresh`。メニューの後は前面・スコープがトレイの窓のまま、PR #968 の 3 回目のレビュー）。
             let _ = with_app(|app| app.reset_all_for_recovery(tray::menu_target_hwnd()));
         }
         Some(tray::TrayCommand::KanaLockHelp) => tray::show_kana_lock_help_dialog(),

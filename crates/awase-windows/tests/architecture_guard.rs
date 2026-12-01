@@ -10130,7 +10130,7 @@ fn adr294_tray_reset_shares_the_panic_reset_cleanup() {
     assert!(tray.contains("ResetCaller::TrayReset,ime_target.map(|h|h.0asisize),"));
     assert!(tray.contains("self.reset_input_state_head(target,plan.cancel_composition);"));
     // 控えた窓が無いときは IME へ書かない(Engine の SetOpen も積まない、PR #965 の 5 回目のレビュー)。
-    assert!(tray.contains("ifime_target.is_none(){"));
+    assert!(tray.contains("crate::tray_recovery::TrayWritePlan::Nothing=>{"));
     // リセットの経路に代わりの前面(GetForegroundWindow)を入れない: 入口は控えた窓だけを渡す。
     let mh_src = read_crate_file("src/runtime/message_handlers.rs");
     let mh = squash(&non_comment_lines(production_code_only(&mh_src)));
@@ -10141,7 +10141,7 @@ fn adr294_tray_reset_shares_the_panic_reset_cleanup() {
         .find("Some(tray::TrayCommand::")
         .map_or(reset_arm.len(), |i| i + 1)];
     assert!(
-        reset_arm.contains("app.reset_all_for_recovery(tray::menu_target_hwnd())"),
+        reset_arm.contains("app.reset_all_for_recovery(tray::menu_target_hwnd()));"),
         "状態をリセットには控えた窓だけを渡す(代わりの前面を入れない)"
     );
     assert!(!reset_arm.contains("ime_target"));
@@ -10185,4 +10185,235 @@ fn adr294_tray_reset_shares_the_panic_reset_cleanup() {
     );
     assert!(panic.contains("self.reset_input_state_tail();"));
     assert!(panic.contains("apply_panic_reset(tick_ms);"));
+}
+
+/// ADR-294 段階2: トレイの「再起動」「管理者として再起動」は、新しいプロセスへ元の起動の引数と「トレイから再起動された」組
+/// (控えた窓とそのプロセス ID)を渡し、起動に成功した後・終了の直前に押しっぱなしの修飾キーを離す(UAC のキャンセルでは
+/// 離さない)。新しいプロセスは引数のあるときだけ、メッセージループの開始後にトレイの「状態をリセット」と同じ単一の入口
+/// `reset_all_for_recovery` を呼ぶ。
+#[test]
+fn adr294_tray_restart_hands_off_reset_to_the_new_process() {
+    let squash = |s: &str| s.split_whitespace().collect::<String>();
+    let tray_src = read_crate_file("src/tray.rs");
+    let tray = production_code_only(&tray_src);
+    for (fn_name, launch, args_expr) in [
+        (
+            "fn restart_self(",
+            "matchcmd.spawn(){",
+            "crate::tray_recovery::restart_args(&current_args(),restart_target())",
+        ),
+        (
+            "fn restart_as_admin(",
+            "letresult=ShellExecuteW(",
+            "crate::tray_recovery::restart_parameters(&current_args(),restart_target())",
+        ),
+    ] {
+        let body = squash(&non_comment_lines(extract_fn_body(tray, fn_name)));
+        assert!(
+            body.contains(args_expr),
+            "{fn_name} が元の引数と控えた窓を付けて起動していない"
+        );
+        let launch_at = body.find(launch).expect("起動の呼び出し");
+        let release_at = body
+            .find("release_before_exit_for_restart();")
+            .unwrap_or_else(|| panic!("{fn_name} が終了前に修飾キーを離していない"));
+        let exit_at = body.find("std::process::exit(0);").expect("終了");
+        assert!(
+            launch_at < release_at && release_at < exit_at,
+            "{fn_name}: 修飾キーを離すのは起動に成功した後・終了の直前"
+        );
+        assert_eq!(
+            body.matches("release_before_exit_for_restart();").count(),
+            1
+        );
+    }
+    let admin = squash(&non_comment_lines(extract_fn_body(
+        tray,
+        "fn restart_as_admin(",
+    )));
+    assert!(
+        admin.contains("PCWSTR(params_wide.as_ptr()),dir_wide"),
+        "管理者として再起動は引数を lpParameters で渡し、作業ディレクトリを引き継ぐ"
+    );
+    let release = squash(&non_comment_lines(extract_fn_body(
+        tray,
+        "fn release_before_exit_for_restart(",
+    )));
+    assert!(release.contains("crate::runtime::send_all_modifier_key_ups();"));
+    let target = squash(&non_comment_lines(extract_fn_body(
+        tray,
+        "fn restart_target(",
+    )));
+    assert!(
+        target.contains("menu_target_hwnd()") && target.contains("get_window_process_id(h)"),
+        "控えた窓(前面ではない)とそのプロセス ID を渡す"
+    );
+    let current = squash(&non_comment_lines(extract_fn_body(
+        tray,
+        "fn current_args(",
+    )));
+    assert!(current.contains("std::env::args().skip(1)"));
+
+    // 新しいプロセス: 引数のあるときだけ、フックとループの準備の後に投函し(失敗はログに出す)、ループが単一の入口を呼ぶ。
+    let boot_src = read_crate_file("src/app/bootstrap.rs");
+    let boot = squash(&non_comment_lines(extract_fn_body(
+        production_code_only(&boot_src),
+        "fn run_all(",
+    )));
+    assert!(boot.contains("crate::tray_recovery::parse_startup_recovery(&args)"));
+    let post_at = boot
+        .find("ifletcrate::tray_recovery::StartupRecovery::ResetAfterTrayRestart{target}=startup_recovery")
+        .expect("引数のあるときだけ投函する");
+    assert!(boot[post_at..]
+        .contains("if!crate::win32::post_to_main_thread_with(crate::WM_TRAY_RESTART_RECOVERY,"));
+    let hook_at = boot
+        .find("install_hooks_and_hotkeys_validated(")
+        .expect("フック");
+    let loop_at = boot.find("run_message_loop();").expect("ループ");
+    assert!(
+        hook_at < post_at && post_at < loop_at,
+        "フックの後・ループの前に投函する"
+    );
+    assert_eq!(boot.matches("WM_TRAY_RESTART_RECOVERY").count(), 1);
+
+    let app_src = read_crate_file("src/app/mod.rs");
+    let app = squash(&non_comment_lines(production_code_only(&app_src)));
+    assert!(app.contains("message_handlers::handle_wm_tray_restart_recovery(app,pidasu32,hwnd);"));
+    // 設定ファイルのパスは値を持つオプションを区別して読む(`--debug config.toml` の回帰)。
+    let cfg = squash(&non_comment_lines(extract_fn_body(
+        production_code_only(&app_src),
+        "fn cli_arg_config_path(",
+    )));
+    assert!(cfg.contains("crate::cli_args::config_path_arg(&args)"));
+    let mh_src = read_crate_file("src/runtime/message_handlers.rs");
+    let handler = squash(&non_comment_lines(extract_fn_body(
+        production_code_only(&mh_src),
+        "fn handle_wm_tray_restart_recovery(",
+    )));
+    assert!(handler.contains("crate::tray_recovery::restart_recovery_target(passed,live_pid)"));
+    assert!(handler.contains("get_window_process_id(h)"));
+    assert!(handler.contains("app.reset_all_for_recovery(target.map("));
+    assert!(
+        !handler.contains("GetForegroundWindow"),
+        "起動の時点の前面で宛先を代えない"
+    );
+}
+
+/// ADR-294 決定8(PR #968 の 3 回目のレビュー・所有者の決定): Caps Lock の解除は単一の入口 `reset_all_for_recovery` の中で
+/// 2 つの入口(トレイの「状態をリセット」・再起動の後の新しいプロセス)が共有する。belief の明示操作と読めない窓の Engine の
+/// `SetOpen` は、書き込み先がその時点のスコープ・前面なので、控えた窓を前面に戻し、スコープがその窓になってから
+/// (`tray_reset_write` の 1 か所、WriteNow か待ちの Write からだけ)出す。
+#[test]
+fn adr294_tray_reset_writes_belief_only_after_the_target_is_in_front() {
+    let squash = |s: &str| s.split_whitespace().collect::<String>();
+    let rk_src = read_crate_file("src/runtime/recovery_key.rs");
+    let rk = production_code_only(&rk_src);
+    let entry = squash(&non_comment_lines(extract_fn_body(
+        rk,
+        "fn reset_all_for_recovery(",
+    )));
+    assert!(
+        entry.contains("ifcrate::ime::is_caps_lock_on(){crate::ime::toggle_caps_lock();}"),
+        "Caps Lock の解除は入口の中"
+    );
+    let mh_src = read_crate_file("src/runtime/message_handlers.rs");
+    let mh = squash(&non_comment_lines(production_code_only(&mh_src)));
+    let reset_arm = &mh[mh
+        .find("Some(tray::TrayCommand::ResetState)=>{")
+        .expect("ResetState の分岐")..];
+    let reset_arm = &reset_arm[..reset_arm[1..]
+        .find("Some(tray::TrayCommand::")
+        .map_or(reset_arm.len(), |i| i + 1)];
+    assert!(
+        !reset_arm.contains("toggle_caps_lock"),
+        "Caps Lock の解除を分岐に戻さない(再起動の経路で解除されなくなる)"
+    );
+
+    // 即時の部分: 同期の後始末と内側の回復(belief は書かない)→ 計画 → 前面に戻す / すぐ書く。
+    let tray = squash(&non_comment_lines(extract_fn_body(
+        rk,
+        "fn recovery_from_tray(",
+    )));
+    assert!(
+        tray.contains("self.recovery_inner(RecoveryTrigger::TrayReset,true,None);"),
+        "WM_COMMAND の時点では belief を書かない(スコープはトレイの窓)"
+    );
+    assert!(tray.contains("crate::tray_recovery::plan_tray_write(target_root,current)"));
+    assert!(tray.contains(
+        "crate::tray_recovery::TrayWritePlan::WriteNow=>self.tray_reset_write(pending),"
+    ));
+    assert!(tray.contains("self.tray_reset_bring_to_front(pending);"));
+    let head_at = tray
+        .find("self.reset_input_state_head(target,plan.cancel_composition);")
+        .expect("同期の後始末");
+    let plan_at = tray.find("plan_tray_write(").expect("計画");
+    assert!(head_at < plan_at, "同期の後始末の後に前面へ戻す");
+    assert!(
+        !tray.contains("force_engine_on") && !tray.contains("apply_recovery_inner"),
+        "recovery_from_tray は belief・SetOpen を直接出さない(tray_reset_write だけ)"
+    );
+
+    // belief と SetOpen は tray_reset_write の 1 か所だけで、そこへ来るのは「今のスコープが控えた窓」(WriteNow)か、
+    // 待ちの状態機械の Write(refresh の完了でスコープが控えた窓になった)だけ。
+    let write = squash(&non_comment_lines(extract_fn_body(
+        rk,
+        "fn tray_reset_write(",
+    )));
+    assert!(write.contains(".apply_recovery_inner(tick,Some(pending.write));"));
+    assert!(write.contains("ifpending.queues_engine_set_open(){self.force_engine_on();}"));
+    assert_eq!(rk.matches("self.tray_reset_write(").count(), 2);
+    let step = squash(&non_comment_lines(extract_fn_body(
+        rk,
+        "fn tray_reset_pending_step(",
+    )));
+    assert!(step.contains("matchpending.step(event){"));
+    let write_arm = &step[step
+        .find("crate::tray_recovery::PendingStep::Write=>{")
+        .expect("Write の分岐")..];
+    let write_arm = &write_arm[..write_arm
+        .find("crate::tray_recovery::PendingStep::GiveUp")
+        .expect("GiveUp の分岐")];
+    assert!(write_arm.contains("self.tray_reset_write(pending);"));
+    let give_up = &step[step
+        .find("crate::tray_recovery::PendingStep::GiveUp=>{")
+        .expect("GiveUp の分岐")..];
+    assert!(
+        !give_up.contains("tray_reset_write") && give_up.contains("pending.balloon_on_give_up()")
+    );
+    let refresh = squash(&non_comment_lines(extract_fn_body(
+        rk,
+        "fn tray_reset_pending_on_refresh(",
+    )));
+    assert!(
+        refresh.contains("PendingEvent::RefreshSettled(scope)")
+            && refresh.contains("self.current_scope_root()")
+    );
+    let front = squash(&non_comment_lines(extract_fn_body(
+        rk,
+        "fn tray_reset_bring_to_front(",
+    )));
+    assert!(front.contains("SetForegroundWindow(root)"));
+    assert!(
+        front.contains("crate::tuning::FOCUS_SWITCH_HOLD_MAX_MS"),
+        "期限は既存の定数を流用する"
+    );
+    assert!(front.contains("PendingEvent::ForegroundRefused"));
+    let current_scope = squash(&non_comment_lines(extract_fn_body(
+        rk,
+        "fn current_scope_root(",
+    )));
+    assert!(current_scope
+        .contains("crate::tray_recovery::ScopeRoot::of(root,current.pid,std::process::id())"));
+
+    // 待ちの契機: refresh の完了(同期・prefetched の両方)と期限のタイマー。
+    let ir_src = read_crate_file("src/runtime/ime_refresh.rs");
+    let ir = production_code_only(&ir_src);
+    for f in ["fn run_ime_refresh(", "fn run_ime_refresh_with_prefetched("] {
+        let body = squash(&non_comment_lines(extract_fn_body(ir, f)));
+        assert!(
+            body.contains("self.tray_reset_pending_on_refresh();"),
+            "{f}"
+        );
+    }
+    assert!(mh.contains("Some(id)ifid==crate::TIMER_TRAY_RESET_FOREGROUND=>{app.platform.timer.kill(crate::TIMER_TRAY_RESET_FOREGROUND);app.tray_reset_pending_on_timer();}"));
 }
