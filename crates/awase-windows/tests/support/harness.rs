@@ -47,6 +47,7 @@ use awase::yab::YabLayout;
 use awase_windows::focus::class_names::AppImeProfile;
 use awase_windows::focus::learning_store::{apply_learned_imm_capability, ImmCapability};
 use awase_windows::state::app_ime_policy::{app_profile_follow_event, AppImePolicy};
+use awase_windows::state::composition_evidence::OsCompositionFacts;
 use awase_windows::state::conv_classify::ConvSyncReason;
 use awase_windows::state::drift_correction::{check_drift_correction, DriftCorrection};
 use awase_windows::state::drift_plan::{decide_drift_plan, DriftFacts, DriftPlan, DriftStep};
@@ -143,6 +144,9 @@ pub struct PredictionRecord {
     pub prediction: Option<Prediction>,
     pub truth_before: TrueState,
     pub truth_after: TrueState,
+    /// ADR-295: 打鍵の時点までにハブが保留した閉の読みの累計(`ImeStateHub::closed_reads_held`)。直前の打鍵との差で、
+    /// その間に実際に保留が起きたかが分かる。
+    pub closed_reads_held: u64,
 }
 
 /// ステップ1回の後の状態（検査用）。
@@ -410,7 +414,17 @@ impl Harness {
             hub: ImeStateHub::with_clock(
                 HubClock::manual(TICK_BASE, Instant::now()),
                 quanta::Clock::new(),
-            ),
+            )
+            // ADR-295 決定2′(所有者の判断 U4): 入力中の閉の読みを保留するのは GJI 系の IME だけ。格子の IME を渡す
+            // (OS 側の入力中の証拠は無い。追跡の段階だけが証拠になる)。
+            // `Grid::Atok` は ATOK 本体ではなく **GJI の ATOK プリセット**(`pseudo_ime.rs::Grid` の doc)なので GJI 系。
+            .with_composition_source(match setup.grid {
+                Grid::Atok | Grid::GjiMsime => |_| OsCompositionFacts {
+                    gji_family: true,
+                    ..OsCompositionFacts::default()
+                },
+                Grid::MsimeNative => |_| OsCompositionFacts::default(),
+            }),
             engine: make_engine(),
             keymap: match setup.grid {
                 Grid::Atok => KeyEffectKeymap::from_config(Some(1), None, &[]),
@@ -519,6 +533,7 @@ impl Harness {
                 prediction: None,
                 truth_before: press.before,
                 truth_after: press.after,
+                closed_reads_held: self.hub.closed_reads_held(),
             });
             self.settle(format!("key_ctrl(0x{vk:02X})"), None);
             return self;
@@ -552,6 +567,7 @@ impl Harness {
             prediction,
             truth_before: press.before,
             truth_after: press.after,
+            closed_reads_held: self.hub.closed_reads_held(),
         });
         self.settle(format!("key(0x{vk:02X})"), None);
         self

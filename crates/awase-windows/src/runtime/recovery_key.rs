@@ -12,31 +12,20 @@
 use super::Runtime;
 use crate::hook;
 use crate::state::recovery_key::{
-    gji_wrote_recently, plan_mode_write, plan_recovery, CompositionEvidence, ModeWriteFacts,
-    RecoveryPlan, RecoveryTrigger,
+    plan_mode_write, plan_recovery, CompositionEvidence, ModeWriteFacts, RecoveryPlan,
+    RecoveryTrigger,
 };
 
 impl Runtime {
-    /// 「入力中かもしれない」証拠を集める（ADR-294 決定2）。GJI の直近の書き込みの窓は既存の `GJI_CONFIRM_WINDOW_MS`
-    /// （GJI の I/O を IME が開いている証拠とみなす窓）を流用する（新しい定数は足さない。実測が無いため）。
+    /// 「入力中かもしれない」証拠を集める（ADR-294 決定2）。ADR-295 の閉の保留と同じ収集（`ImeStateHub::composition_evidence_at`）を使う:
+    /// OS 側の事実は `tsf/observer.rs::composition_facts_now`（GJI の直近の書き込みの窓は既存の `GJI_CONFIRM_WINDOW_MS`）、
+    /// Z の段階と GJI の候補窓の可視は「今のフォーカスへ移った後」のものだけ（PR #967 で統合。窓を移った後に残った古い段階・
+    /// 候補窓では書き込みを止めないので、窓を移った後の回復キーは 1 回で書ける）。
     pub(super) fn recovery_composition_evidence(&self) -> CompositionEvidence {
-        use crate::tsf::observer::{
-            gji_candidate_visible_now, gji_last_write_ms, ime_composition_active_now, tsf_obs,
-            ActiveImeKind,
-        };
-        let gji = tsf_obs().active_ime_kind() == ActiveImeKind::GoogleJapaneseInput;
-        CompositionEvidence {
-            observed_composing: ime_composition_active_now(),
-            tracked_stage: self.platform_state.ime.model().key_track().stage,
-            z_tracked_stage: self.platform_state.ime.scope_shadow_view().track.stage,
-            gji_candidate_visible: gji && gji_candidate_visible_now(),
-            gji_recent_write: gji
-                && gji_wrote_recently(
-                    gji_last_write_ms(),
-                    hook::current_tick_ms(),
-                    crate::tuning::GJI_CONFIRM_WINDOW_MS,
-                ),
-        }
+        self.platform_state
+            .ime
+            .composition_evidence_at(hook::current_tick_ms())
+            .1
     }
 
     /// 回復の計画（証拠を集めて核を呼ぶだけ）。`consecutive` は回復キーを続けて押した 2 回目以降か（決定6）。

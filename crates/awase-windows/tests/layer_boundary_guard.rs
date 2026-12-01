@@ -524,6 +524,7 @@ const CORE_MODULES: &[&str] = &[
     "app_suppression",
     "applied_mirror_plan",
     "belief",
+    "composition_evidence",
     "conv_after_open",
     "conv_classify",
     "conv_mode",

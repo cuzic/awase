@@ -75,6 +75,19 @@ pub fn get_class_name_string(hwnd: HWND) -> String {
     }
 }
 
+/// ADR-295 U3: 保留した閉の読みの journal に添える窓のクラス名とスレッドの ID(取れなければ `None`)。
+#[must_use]
+pub(crate) fn window_identity(hwnd: usize) -> (Option<String>, Option<u32>) {
+    let hwnd = HWND(hwnd as *mut core::ffi::c_void);
+    let class = get_class_name_string(hwnd);
+    // SAFETY: GetWindowThreadProcessId は無効な hwnd でも 0 を返すだけの Win32 API(プロセス ID は要らないので None)。
+    let tid = unsafe { GetWindowThreadProcessId(hwnd, None) };
+    (
+        (!class.is_empty()).then_some(class),
+        (tid != 0).then_some(tid),
+    )
+}
+
 /// ウィンドウハンドルからプロセス ID を取得する
 #[must_use]
 pub fn get_window_process_id(hwnd: HWND) -> u32 {

@@ -4,7 +4,9 @@
 # P=所有者の判断待ち。ラベルと根拠は TRIAGE。「閉の間の持ち越し←X」は X の分類に従う）:
 # [B] 種類=34 件=52
 # [C] 種類=27 件=141
-# [P] 種類=27 件=141
+# [P] 種類=29 件=143
+# [P] 入力中とみなして閉の読みを保留した（追跡の段階が入力中のまま。ADR-295）: 種類=2 件=2
+#     根拠: ADR-295 の代償(所有者の判断 U1、2026-12-01 で受け入れた): GJI 系の IME で、入力中(追跡の段階が Typing・変換系)に予測しなかった打鍵で IME が実際に閉じると、その後の IMM 系の閉の読みを入力中とみなして保留し、段階が None に戻る(Enter・Esc・窓切替・明示操作・回復キー)まで belief が開のまま。このラベルはハブが直前の打鍵からその打鍵までに実際に閉の読みを保留したときだけ付く(closed_reads_held の増加)
 # [P] 段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できない窓］: 種類=6 件=36
 #     根拠: BUG-211 は修正済み(見えない窓では、入力中の BS の後を「不明」にして予測しない。所有者の判断 2026-10-22)。ここに残る分は、最短の開始がすべて on-c13-none(半角カタカナ 0x13)で、予測器が 0x13 に入ったことを知らない別原因(BUG-212 の残り)が、起点の BS に帰属して数えられている
 # [C] 段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できる窓］: 種類=6 件=36
@@ -49,8 +51,14 @@
   1 件 [B] atok 観測可能=true 押す前=off-c10-none キー=0xF3 機序=閉→開で入力モードを予測しない（起動時の初期値）
     最短 開始=off-c10-none mode=AssumedRomaji { reason: Startup } 列=[F3]
     step#8 vk=0xF3: 予測 open=true かな=true (effect=PredictedEffect { open: Some(true), mode: None } track=KeyTrack { conv: None, stage: None }) ／ 真値 open=true conv=0x10 None
-[msime 観測可能=false] 抽象状態=158 食い違い=0 種類=0
-[msime 観測可能=true] 抽象状態=124 食い違い=0 種類=0
+[msime 観測可能=false] 抽象状態=158 食い違い=1 種類=1
+  1 件 [P] msime 観測可能=false 押す前=off-c13-none キー=0x41 機序=入力中とみなして閉の読みを保留した（追跡の段階が入力中のまま。ADR-295）
+    最短 開始=on-c13-none mode=ObservedRomaji 列=[41 08 F1 1D F3 41]
+    step#28 vk=0x41: 予測 open=true かな=true (effect=PredictedEffect { open: None, mode: None } track=KeyTrack { conv: None, stage: Typing }) ／ 真値 open=false conv=0x13 None
+[msime 観測可能=true] 抽象状態=124 食い違い=1 種類=1
+  1 件 [P] msime 観測可能=true 押す前=off-c13-none キー=0x41 機序=入力中とみなして閉の読みを保留した（追跡の段階が入力中のまま。ADR-295）
+    最短 開始=on-c13-none mode=ObservedRomaji 列=[41 08 F1 1D F3 41]
+    step#28 vk=0x41: 予測 open=true かな=true (effect=PredictedEffect { open: None, mode: None } track=KeyTrack { conv: None, stage: Typing }) ／ 真値 open=false conv=0x13 None
 [msime-native 観測可能=false] 抽象状態=99 食い違い=183 種類=51
   5 件 [P] msime-native 観測可能=false 押す前=off-c10-none キー=0x16 機序=閉の間の持ち越し←段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できない窓］
     最短 開始=on-c13-none mode=ObservedEisu 列=[41 08 F2 F0 16]
