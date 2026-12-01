@@ -117,6 +117,7 @@ pub fn late_keymap_reinject_events(
             was_down: false,
             press_id: None,
             impersonated: false,
+            extended: false,
             ..*template
         })
         .collect()
@@ -215,6 +216,7 @@ mod tests {
             press_id: None,
             foreign_ctrl: false,
             impersonated: false,
+            extended: false,
         };
         let space = VkCode(0x20);
         let f7 = VkCode(0x76);

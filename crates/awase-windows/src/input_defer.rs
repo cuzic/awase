@@ -143,6 +143,7 @@ mod tests {
             injected: false,
             foreign_ctrl: false,
             impersonated: false,
+            extended: false,
         }
     }
 

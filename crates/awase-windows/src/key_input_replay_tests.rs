@@ -302,6 +302,7 @@ impl Replay {
             press_id: None,
             foreign_ctrl: key.foreign_ctrl,
             impersonated: false,
+            extended: false,
         }
     }
 

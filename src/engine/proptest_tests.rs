@@ -230,6 +230,7 @@ fn build_event(vk: VkCode, event_type: KeyEventType, timestamp: u64) -> RawKeyEv
         injected: false,
         foreign_ctrl: false,
         impersonated: false,
+        extended: false,
     }
 }
 

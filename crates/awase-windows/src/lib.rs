@@ -401,7 +401,10 @@ pub trait RawKeyEventExt {
 // Win32 の定義とずれていないことをコンパイル時に固定する（ADR-253）。
 #[cfg(windows)]
 const _: () = {
-    use windows::Win32::UI::Input::KeyboardAndMouse::{KEYEVENTF_KEYUP, KEYEVENTF_UNICODE};
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE,
+    };
+    assert!(vk::REINJECT_FLAG_EXTENDEDKEY == KEYEVENTF_EXTENDEDKEY.0);
     assert!(vk::REINJECT_FLAG_KEYUP == KEYEVENTF_KEYUP.0);
     assert!(vk::REINJECT_FLAG_UNICODE == KEYEVENTF_UNICODE.0);
 };
@@ -418,7 +421,11 @@ impl RawKeyEventExt for RawKeyEvent {
 
         let is_keyup = matches!(self.event_type, KeyEventType::KeyUp);
         // VK_PACKET は文字が wScan に載るので UNICODE で送り直す（ADR-253、BUG-198）。
-        let (w_vk, w_scan, flags) = vk::reinject_key_spec(self.vk_code, self.scan_code.0, is_keyup);
+        // 拡張キー（矢印・Del など）は元の scan と EXTENDEDKEY で送り直す（BUG-238、issue #943）。Alt なりすまし
+        // （ADR-255）は vk を親指キーへ書き換えているので、右 Alt の拡張の印をその vk に付けない。
+        let extended = self.extended && !self.impersonated;
+        let (w_vk, w_scan, flags) =
+            vk::reinject_key_spec(self.vk_code, self.scan_code.0, extended, is_keyup);
 
         let input = INPUT {
             r#type: INPUT_KEYBOARD,

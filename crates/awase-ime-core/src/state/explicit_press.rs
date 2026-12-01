@@ -427,6 +427,7 @@ impl ExplicitKey {
             injected: false,
             foreign_ctrl: false,
             impersonated: false,
+            extended: false,
         })
     }
 
