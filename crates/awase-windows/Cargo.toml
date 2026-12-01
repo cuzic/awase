@@ -71,6 +71,8 @@ version = "0.62"
 awase-ime-core = { path = "../awase-ime-core", features = ["testing"] }
 # journal 再生 fixture のハーネス(ADR-229)。非公開の dev 専用 crate。
 awase-replay = { path = "../awase-replay" }
+# ADR-294: 回復キーの性質テスト（`state/recovery_key_tests.rs`）。
+proptest = "1.11.0"
 
 [target.'cfg(windows)'.dependencies.windows]
 version = "0.62"

@@ -503,6 +503,23 @@ impl HalfWidthAlnumState {
         std::mem::replace(&mut self.toggle_held, false)
     }
 
+    /// ADR-294（回復キー）の内側の回復: 持続トグル・戻り待ち（ADR-245）・言語検出の由来をすべて OS 書き込みなしで解く。
+    ///
+    /// 回復キーの後の実 IME のかなは、awase が持つキーなら入力中でないときの書き込み（開・ひらがな）が、ひらがなキーなら
+    /// IME 自身が決める（ここでは送らない）。`abandon_on_observed_follow` と同じ形でトグルを手放し、戻り待ちを全部捨てる
+    /// （戻った窓で英数を復元しない）。タップ候補・Shift の保留（`conv_guard_pending`）は今の Shift の押下に属するので触らない。
+    pub fn clear_for_recovery(&mut self) -> RecoveryClear {
+        let lang_detect = self.entered_by_lang_detect;
+        let toggle_was_held = self.abandon_on_observed_follow();
+        let dropped_return_pending = self.return_pending.len();
+        self.return_pending = ReturnPending::default();
+        RecoveryClear {
+            toggle_was_held,
+            lang_detect,
+            dropped_return_pending,
+        }
+    }
+
     /// BUG-242: MS-IME（IMC 書き込み）経路でトグルに入った 150ms 後の確かめ（entry verify）の計画。
     ///
     /// `entry_tick` は確かめを仕掛けた入りの tick（`mark_entered_tick` に渡した値）、`scope_now` は確かめの時点の
@@ -784,6 +801,17 @@ pub struct ReturnPendingEntry {
     pub uses_imc_conv_write: bool,
     /// 積んだ時刻。寿命の判定に使う。
     pub at: TickMs,
+}
+
+/// [`HalfWidthAlnumState::clear_for_recovery`] が解いたもの（ログ・テスト用）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RecoveryClear {
+    /// 持続トグルが立っていたか。
+    pub toggle_was_held: bool,
+    /// そのトグルが言語検出（ADR-263）で入ったものか。
+    pub lang_detect: bool,
+    /// 捨てた戻り待ちの件数。
+    pub dropped_return_pending: usize,
 }
 
 /// 戻り待ちの集合（容量 [`RETURN_PENDING_CAPACITY`]、古い順）。
@@ -1717,6 +1745,42 @@ mod tests {
         let mut half = HalfWidthAlnumState::default();
         half.commit_enter_imc(scope(0, 2));
         assert_eq!(half.plan_leave(), LeavePlan::SuspendWithoutReturn);
+    }
+
+    /// ADR-294: 回復キーの内側の回復は、トグル・言語検出の由来・戻り待ちを全部解く（報告 01M5ZZY7 型: トグル中のリセット）。
+    #[test]
+    fn clear_for_recovery_releases_toggle_lang_detect_and_return_pending() {
+        let mut state = HalfWidthAlnumState::default();
+        // 窓 A で入って離れ（戻り待ち）、窓 B で言語検出が入った。
+        state.commit_enter_imc(scope(10, 0x100));
+        let _ = state.suspend_toggle_for_return(TickMs(5));
+        state.commit_enter_gji(scope(11, 0x200));
+        state.mark_entered_by_lang_detect();
+        state.mark_entered_tick(TickMs(9));
+        assert!(state.is_toggle_active() && state.has_return_pending());
+        let cleared = state.clear_for_recovery();
+        assert_eq!(
+            cleared,
+            super::RecoveryClear {
+                toggle_was_held: true,
+                lang_detect: true,
+                dropped_return_pending: 1,
+            }
+        );
+        assert!(!state.is_toggle_active());
+        assert!(!state.is_entered_by_lang_detect());
+        assert!(!state.has_return_pending());
+        assert_eq!(state.entered_at_tick_ms(), None);
+        assert_eq!(state.plan_leave(), LeavePlan::Nothing, "控えも消える");
+        // 冪等: 2 回目は何も解かない。
+        assert_eq!(
+            state.clear_for_recovery(),
+            super::RecoveryClear {
+                toggle_was_held: false,
+                lang_detect: false,
+                dropped_return_pending: 0,
+            }
+        );
     }
 
     /// 離脱=SuspendAndQueue: toggle_held が下りて Enter 時の控えが戻り待ちへ積まれる（状態遷移のみ。IME へは何も送らない）。

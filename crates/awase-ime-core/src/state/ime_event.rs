@@ -355,6 +355,10 @@ pub enum InputModeApplyStrategy {
     /// の対象外（SetOpenを経由しないため、対になる eisu 救済の配線は不要）。
     /// 判定・発火箇所は `runtime/key_pipeline.rs::kp_stage_shift_conv_guard`。
     UserHalfWidthAlnumToggle,
+    /// 回復キー（ADR-294）の内側の回復: 入力モードを開・かなへ戻す明示操作。IME へは何も送らない
+    /// （IME への書き込みは入力中でないときだけ別に行う）。候補 Z にも明示操作として写す
+    /// （`scope_belief::scope_event_of`。`UserTurnOnEisuReset` 等が Z に届かなかった BUG-231 の穴を作らない）。
+    RecoveryKey,
 }
 
 /// `InputModeApplied` event における適用結果。

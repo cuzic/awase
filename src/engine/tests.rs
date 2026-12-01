@@ -6158,8 +6158,8 @@ mod engine_integration_tests {
     use super::*;
     use crate::config::{ConfirmMode, ParsedKeyCombo};
     use crate::engine::decision::{
-        Decision, Effect, EngineCommand, ImeEffect, InputContext, InputEffect, SpecialKeyCombos,
-        UiEffect,
+        Decision, Effect, EngineCommand, ImeEffect, InputContext, InputEffect, RecoveryKey,
+        SpecialKeyCombos, UiEffect,
     };
     use crate::engine::engine::Engine;
     use crate::engine::nicola_fsm::NicolaFsm;
@@ -6454,11 +6454,11 @@ mod engine_integration_tests {
         )));
     }
 
-    /// ADR-214 決定0 P1: belief が OFF のとき、`ForceEngineOn`(トレイの「状態をリセット」)は押下 ID を持たない
-    /// `SetOpen{true}` を出す。逆に belief が ON で既に active なら `SetOpen` を出さない。
-    /// 打鍵起点の `SetOpen` は `stamp_set_open_press` で `press` が載るが、コマンド起点には載らない。
+    /// ADR-214 決定0 P1: `ForceEngineOn`(トレイの「状態をリセット」)は押下 ID を持たない `SetOpen{true}` を出す
+    /// (押下 ID は殻が `stamp_set_open_press` で載せる)。ADR-294(回復キー): belief が ON で既に active でも
+    /// `SetOpen{true}` を 1 つ出す(belief と実 IME がずれていても実 IME へ開を書き直す。入力中は殻が取り除く)。
     #[test]
-    fn on_command_force_engine_on_emits_set_open_without_press_only_when_belief_is_off() {
+    fn on_command_force_engine_on_always_emits_one_set_open_true() {
         let mut engine = make_test_engine();
         let d = engine.on_command(EngineCommand::ForceEngineOn, &ime_off_ctx());
         assert!(
@@ -6474,10 +6474,260 @@ mod engine_integration_tests {
 
         let mut engine = make_test_engine();
         let d = engine.on_command(EngineCommand::ForceEngineOn, &ime_on_ctx());
-        assert!(
-            !has_effect(&d, |e| matches!(e, Effect::Ime(ImeEffect::SetOpen { .. }))),
-            "belief ON で既に active: SetOpen は出ない(書き込みの省略以前に、そもそも送らない)"
+        let set_opens = d_effects(&d)
+            .iter()
+            .filter(|e| matches!(e, Effect::Ime(ImeEffect::SetOpen { .. })))
+            .count();
+        assert_eq!(
+            set_opens, 1,
+            "belief ON で既に active でも SetOpen{{true}} を 1 つ出す(ADR-294)"
         );
+        assert!(has_effect(&d, |e| matches!(
+            e,
+            Effect::Ime(ImeEffect::SetOpen {
+                open: true,
+                press: None
+            })
+        )));
+    }
+
+    fn d_effects(d: &Decision) -> Vec<Effect> {
+        match d {
+            Decision::Consume { effects } | Decision::PassThroughWith { effects } => {
+                effects.iter().cloned().collect()
+            }
+            Decision::PassThrough => Vec::new(),
+        }
+    }
+
+    // ── ADR-294: 回復キー ──
+
+    fn ctrl_shift_convert() -> ParsedKeyCombo {
+        ParsedKeyCombo {
+            ctrl: true,
+            shift: true,
+            alt: false,
+            vk: VK_CONVERT,
+        }
+    }
+
+    fn ctrl_convert() -> ParsedKeyCombo {
+        ParsedKeyCombo {
+            ctrl: true,
+            shift: false,
+            alt: false,
+            vk: VK_CONVERT,
+        }
+    }
+
+    fn recovery_special() -> SpecialKeyCombos {
+        SpecialKeyCombos {
+            engine_on: vec![ctrl_shift_convert()],
+            engine_off: vec![],
+            ime_on: vec![ctrl_convert()],
+            ime_off: vec![],
+            ime_toggle: vec![],
+        }
+    }
+
+    fn with_mods(ctx: InputContext, ctrl: bool, shift: bool) -> InputContext {
+        InputContext {
+            modifiers: ModifierState {
+                ctrl,
+                shift,
+                ..ctx.modifiers
+            },
+            ..ctx
+        }
+    }
+
+    fn eisu_ctx() -> InputContext {
+        InputContext {
+            input_mode: InputModeState::ObservedEisu,
+            ..ime_on_ctx()
+        }
+    }
+
+    /// ADR-294: 回復キーの照合は `on_input` の前に副作用なしで答える。自動リピート・KeyUp・修飾なしの `keys.ime_on` は対象外。
+    #[test]
+    fn recovery_key_of_matches_engine_on_and_modified_ime_on_only() {
+        let mut special = recovery_special();
+        special.ime_on.push(ParsedKeyCombo {
+            ctrl: false,
+            shift: false,
+            alt: false,
+            vk: VK_A,
+        });
+        let engine = make_engine_with_special(special);
+        let down = |vk| Ev::down(vk).at(100).build();
+        assert_eq!(
+            engine.recovery_key_of(&with_mods(ime_on_ctx(), true, true), &down(VK_CONVERT)),
+            Some(RecoveryKey::EngineOn),
+            "active でもエンジン ON キーは回復キー"
+        );
+        assert_eq!(
+            engine.recovery_key_of(&with_mods(eisu_ctx(), true, false), &down(VK_CONVERT)),
+            Some(RecoveryKey::ImeOnCombo)
+        );
+        assert_eq!(
+            engine.recovery_key_of(&ime_off_ctx(), &down(VK_A)),
+            None,
+            "修飾なしの keys.ime_on は回復キーではない(ADR-206)"
+        );
+        let mut repeat = down(VK_CONVERT);
+        repeat.was_down = true;
+        assert_eq!(
+            engine.recovery_key_of(&with_mods(ime_on_ctx(), true, true), &repeat),
+            None,
+            "自動リピートは対象外"
+        );
+        assert_eq!(
+            engine.recovery_key_of(
+                &with_mods(ime_on_ctx(), true, true),
+                &Ev::up(VK_CONVERT).at(120).build()
+            ),
+            None
+        );
+    }
+
+    /// ADR-294 / 報告 01M69DKE 型: belief が英数のままエンジン ON キーを押すと、`user_enabled` が ON になり、
+    /// `SetOpen{true}` が出る(入力モードの belief は殻の内側の回復が直す。直った文脈で RefreshState すれば活性になる)。
+    #[test]
+    fn engine_on_key_with_eisu_belief_enables_and_emits_set_open() {
+        let mut engine = make_engine_with_special(recovery_special());
+        engine.on_command(EngineCommand::ToggleEngine, &eisu_ctx());
+        assert!(!engine.is_user_enabled());
+        let ctx = with_mods(eisu_ctx(), true, true);
+        let d = engine.on_input(Ev::down(VK_CONVERT).at(100).build(), &ctx);
+        assert!(engine.is_user_enabled());
+        assert!(d.is_consumed());
+        assert!(has_effect(&d, |e| matches!(
+            e,
+            Effect::Ime(ImeEffect::SetOpen { open: true, .. })
+        )));
+        // 殻の内側の回復で belief がかなになった文脈では、RefreshState で活性になる。
+        let d = engine.on_command(EngineCommand::RefreshState, &ime_on_ctx());
+        assert!(engine.compute_active(&ime_on_ctx()));
+        assert!(has_effect(&d, |e| matches!(
+            e,
+            Effect::Ui(UiEffect::EngineStateChanged { enabled: true })
+        )));
+    }
+
+    /// ADR-294: エンジンが既に enabled かつ active でも、修飾付きのエンジン ON キーは一致し、`SetOpen{true}` を出す。
+    #[test]
+    fn engine_on_key_matches_while_active_and_writes_open() {
+        let mut engine = make_engine_with_special(recovery_special());
+        let ctx = with_mods(ime_on_ctx(), true, true);
+        assert!(engine.compute_active(&ctx));
+        let mut ev = Ev::down(VK_CONVERT).at(100).build();
+        ev.press_id = Some(crate::types::PressId::new(7));
+        let d = engine.on_input(ev, &ctx);
+        assert!(d.is_consumed());
+        assert_eq!(d.find_ime_set_open(), Some(true));
+        assert_eq!(
+            d.find_ime_set_open_press(),
+            Some(crate::types::PressId::new(7)),
+            "押下 ID が載る(applied の already-matched 省略を受けない)"
+        );
+    }
+
+    /// ADR-294: 同じコンボが engine_off にもあるとき、enabled かつ active なら従来どおり EngineOff を優先する。
+    #[test]
+    fn engine_off_still_wins_over_same_engine_on_combo_while_active() {
+        let mut special = recovery_special();
+        special.engine_off = vec![ctrl_shift_convert()];
+        let mut engine = make_engine_with_special(special);
+        let ctx = with_mods(ime_on_ctx(), true, true);
+        let _ = engine.on_input(Ev::down(VK_CONVERT).at(100).build(), &ctx);
+        assert!(!engine.is_user_enabled());
+    }
+
+    /// ADR-294 決定1(d): 修飾付きの `keys.ime_on` は `user_enabled` も ON にする。修飾なしは変えない。
+    #[test]
+    fn modified_ime_on_combo_enables_user_but_bare_does_not() {
+        let mut engine = make_engine_with_special(recovery_special());
+        engine.on_command(EngineCommand::ToggleEngine, &ime_on_ctx());
+        assert!(!engine.is_user_enabled());
+        let d = engine.on_input(
+            Ev::down(VK_CONVERT).at(100).build(),
+            &with_mods(ime_off_ctx(), true, false),
+        );
+        assert!(engine.is_user_enabled());
+        assert_eq!(d.find_ime_set_open(), Some(true));
+
+        let mut special = recovery_special();
+        special.ime_on = vec![ParsedKeyCombo {
+            ctrl: false,
+            shift: false,
+            alt: false,
+            vk: VK_A,
+        }];
+        let mut engine = make_engine_with_special(special);
+        engine.on_command(EngineCommand::ToggleEngine, &ime_on_ctx());
+        let _ = engine.on_input(Ev::down(VK_A).at(100).build(), &ime_off_ctx());
+        assert!(
+            !engine.is_user_enabled(),
+            "修飾なしの keys.ime_on は user_enabled を変えない"
+        );
+    }
+
+    /// ADR-294: 活性の同期（`prev_activation`）が古い活性のまま英数の文脈で Ctrl+変換 を押しても、回復キーは
+    /// `SetOpen{true}` を必ず出す（`ime_set_open_effects` は遷移先が `NotRomajiInput` だと出さない）。
+    #[test]
+    fn ime_on_combo_always_emits_set_open_even_with_stale_activation() {
+        let mut engine = make_engine_with_special(recovery_special());
+        assert!(!engine.compute_active(&eisu_ctx()));
+        let d = engine.on_input(
+            Ev::down(VK_CONVERT).at(100).build(),
+            &with_mods(eisu_ctx(), true, false),
+        );
+        assert_eq!(d.find_ime_set_open(), Some(true));
+    }
+
+    /// ADR-294（PR #965 レビュー 3）: 回復キーの自動リピートの Down は消費だけで、開の指令（入力中の止めを素通りする）も
+    /// `user_enabled` の変更も作らない。
+    #[test]
+    fn recovery_key_auto_repeat_is_consumed_without_set_open() {
+        for (ctrl, shift) in [(true, true), (true, false)] {
+            let mut engine = make_engine_with_special(recovery_special());
+            engine.on_command(EngineCommand::ToggleEngine, &eisu_ctx());
+            let mut repeat = Ev::down(VK_CONVERT).at(100).build();
+            repeat.was_down = true;
+            let d = engine.on_input(repeat, &with_mods(eisu_ctx(), ctrl, shift));
+            assert!(d.is_consumed());
+            assert_eq!(d.find_ime_set_open(), None, "ctrl={ctrl} shift={shift}");
+            assert!(!engine.is_user_enabled());
+        }
+    }
+
+    /// ADR-294: `EnableForRecovery` は `user_enabled` を ON にするだけで `SetOpen` を出さない(ひらがなキー・入力中の回復)。
+    #[test]
+    fn enable_for_recovery_does_not_write_ime() {
+        let mut engine = make_test_engine();
+        engine.on_command(EngineCommand::ToggleEngine, &ime_on_ctx());
+        assert!(!engine.is_user_enabled());
+        let d = engine.on_command(EngineCommand::EnableForRecovery, &ime_on_ctx());
+        assert!(engine.is_user_enabled());
+        assert!(!has_effect(&d, |e| matches!(
+            e,
+            Effect::Ime(ImeEffect::SetOpen { .. })
+        )));
+        assert!(engine.compute_active(&ime_on_ctx()));
+    }
+
+    /// ADR-294: 入力中の回復キーでは殻が `SetOpen` を取り除く。
+    #[test]
+    fn remove_ime_set_open_strips_only_set_open() {
+        let mut engine = make_engine_with_special(recovery_special());
+        let mut d = engine.on_input(
+            Ev::down(VK_CONVERT).at(100).build(),
+            &with_mods(ime_on_ctx(), true, true),
+        );
+        assert!(d.remove_ime_set_open());
+        assert_eq!(d.find_ime_set_open(), None);
+        assert!(d.is_consumed(), "消費は変えない");
+        assert!(!d.remove_ime_set_open());
     }
 
     #[test]

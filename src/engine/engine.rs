@@ -18,7 +18,7 @@ use crate::types::{
 
 use super::decision::{
     ActivationState, Decision, Effect, EffectVec, EngineCommand, ImeEffect, InactiveReason,
-    InputContext, InputEffect, SpecialKeyCombos, UiEffect,
+    InputContext, InputEffect, RecoveryKey, SpecialKeyCombos, UiEffect,
 };
 use super::fsm_adapter::FsmAdapter;
 use super::fsm_types::{ModeKeyConfig, ModifierState, TextKeyConfig, ThumbRawVkEmission};
@@ -751,6 +751,15 @@ impl Engine {
             }
             EngineCommand::FocusChanged => self.handle_focus_changed(ctx),
             EngineCommand::ForceEngineOn => self.force_enable_and_activate(ctx, "force"),
+            EngineCommand::EnableForRecovery => {
+                let (_, mut decision) = self.adapter.set_enabled(true);
+                tracing::info!("Engine user_enabled ON (recovery, no IME write)");
+                let effects = self.check_active_transition(ctx);
+                for e in effects {
+                    decision.push_effect(e);
+                }
+                decision
+            }
         }
     }
 
@@ -1100,6 +1109,10 @@ impl Engine {
     /// `SpecialKeyMatch::EngineOn`（`Ctrl+Shift+変換` キーコンボ経由）と
     /// `EngineCommand::ForceEngineOn`（トレイの「状態をリセット」等、外部コマンド経由）の
     /// 両方から呼ばれる共通ロジック。`trigger` はログ表示用のラベル。
+    ///
+    /// ADR-294（回復キー）: 状態の遷移の有無に関わらず `SetOpen{true}` を必ず 1 つ含める。押下 ID が載るので
+    /// `applied` の already-matched 省略を受けず、実 IME へ開を書く（エンジンが既に active でも、belief と実 IME が
+    /// ずれていれば書き直す）。入力中に押されたときは殻がこの `SetOpen` を取り除く（`Decision::remove_ime_set_open`）。
     fn force_enable_and_activate(&mut self, ctx: &InputContext, trigger: &str) -> Decision {
         let old_active = self.compute_active(ctx);
         let (_, mut decision) = self.adapter.set_enabled(true);
@@ -1111,13 +1124,49 @@ impl Engine {
             // ime_on=false 等で active になれない → pseudo_ctx で IME 強制 ON
             self.apply_engine_on_with_ime_recovery(ctx, &mut decision);
         }
+        if decision.find_ime_set_open().is_none() {
+            decision.push_effect(Effect::Ime(ImeEffect::SetOpen {
+                open: true,
+                press: None,
+            }));
+        }
         decision
+    }
+
+    /// ADR-294: この打鍵が awase の回復キー（`keys.engine_on`、`keys.ime_on` の修飾付きコンボ）か（副作用なし）。
+    ///
+    /// Platform 層が `on_input` の**前**に呼ぶ（`on_input` が `user_enabled`・active を変えると照合の条件が変わるため）。
+    /// 自動リピートの Down（`was_down`）・KeyUp は対象外。修飾なしの `keys.ime_on`（無変換/変換の単独キー、ADR-206 の
+    /// 役割を含む）は対象外（単独タップの開は ADR-206 決定5 の GJI の英数の保持を守る）。
+    #[must_use]
+    pub fn recovery_key_of(&self, ctx: &InputContext, event: &RawKeyEvent) -> Option<RecoveryKey> {
+        if !matches!(event.event_type, KeyEventType::KeyDown) || event.was_down {
+            return None;
+        }
+        match self.match_special_keys(ctx, event)? {
+            SpecialKeyMatch::EngineOn => Some(RecoveryKey::EngineOn),
+            SpecialKeyMatch::ImeOn if Self::has_combo_modifier(ctx.modifiers) => {
+                Some(RecoveryKey::ImeOnCombo)
+            }
+            _ => None,
+        }
+    }
+
+    /// コンボの修飾（Ctrl・Shift・Alt）のどれかが押されているか（`matches_key_combo` が比べる 3 つ）。
+    const fn has_combo_modifier(m: ModifierState) -> bool {
+        m.ctrl || m.shift || m.alt
     }
 
     /// `SpecialKeyMatch` に応じた状態変更と `Decision` 生成を行う副作用適用メソッド。
     fn apply_special_key_match(&mut self, m: &SpecialKeyMatch, ctx: &InputContext) -> Decision {
         match m {
-            SpecialKeyMatch::EngineOn => self.force_enable_and_activate(ctx, "key combo"),
+            SpecialKeyMatch::EngineOn => {
+                // ADR-294: 回復キーは awase が消費する（`keys.ime_on` のコンボ〈`consumed_with`〉と揃える。
+                // 以前は `user_enabled` が既に真のとき素通しになり、アプリ・IME にもコンボが届いていた）。
+                let mut decision = self.force_enable_and_activate(ctx, "key combo");
+                decision.force_consume();
+                decision
+            }
             SpecialKeyMatch::EngineOff => {
                 let old_active = self.compute_active(ctx);
                 let (_, mut decision) = self.adapter.set_enabled(false);
@@ -1128,7 +1177,28 @@ impl Engine {
             }
             SpecialKeyMatch::ImeOn => {
                 tracing::info!("IME ON (key combo)");
-                self.build_ime_set_open_decision(ctx, true)
+                // ADR-294 決定1(d): 修飾付きの `keys.ime_on` は回復キー。`user_enabled` も ON にする
+                // （修飾なしの単独キー〈ADR-206 の役割〉は従来どおり変えない）。
+                let prefix =
+                    if Self::has_combo_modifier(ctx.modifiers) && !self.adapter.is_enabled() {
+                        let (_, mut d) = self.adapter.set_enabled(true);
+                        tracing::info!("Engine user_enabled ON (ime-on combo, ADR-294)");
+                        std::mem::take(d.effects_mut())
+                    } else {
+                        EffectVec::new()
+                    };
+                let recovery = Self::has_combo_modifier(ctx.modifiers);
+                let mut decision = self.build_ime_set_open_decision(ctx, true);
+                decision.prepend_effects(prefix);
+                // ADR-294: 回復キーは `SetOpen{true}` を必ず含める（`ime_set_open_effects` は遷移先が `NotRomajiInput` の
+                // 非活性だと出さないことがある。`prev_activation` が古い活性のままのとき）。
+                if recovery && decision.find_ime_set_open().is_none() {
+                    decision.push_effect(Effect::Ime(ImeEffect::SetOpen {
+                        open: true,
+                        press: None,
+                    }));
+                }
+                decision
             }
             SpecialKeyMatch::ImeOff => {
                 tracing::info!("IME OFF (key combo)");
@@ -1153,6 +1223,15 @@ impl Engine {
             return Some(Decision::consumed());
         }
         let m = self.match_special_keys(ctx, event)?;
+        // ADR-294（PR #965 レビュー 3）: 回復キー（エンジン ON キー・修飾付きの `keys.ime_on`）の自動リピートの Down は消費だけ
+        // （開の指令も `user_enabled` の変更も作らない）。回復は最初の Down が行い、殻の入力中の止め（`recovery_key_of` は
+        // リピートで `None`）を素通りして IME へ書かないようにする。
+        if event.was_down
+            && (matches!(m, SpecialKeyMatch::EngineOn)
+                || (matches!(m, SpecialKeyMatch::ImeOn) && Self::has_combo_modifier(ctx.modifiers)))
+        {
+            return Some(Decision::consumed());
+        }
         let mut decision = self.apply_special_key_match(&m, ctx);
         // ADR-208 決定2 D1: コンボ（Ctrl+変換等）・`keys.ime_*` の `SetOpen` に、その打鍵の押下 ID を載せる。
         // 自動リピートの Down は `event.press_id` が `None` なので載らない（特殊キー照合はリピートでも一致するが、
@@ -1214,12 +1293,16 @@ impl SpecialKeyCombos {
         // されるだけ）、実測ログで「IME ON だが Engine Off から何をしても
         // 復旧できない」事象の一因になっていた（`force_enable_and_activate` の
         // recovery ロジック自体は存在するのに、この経路からは到達不能だった）。
-        if (!engine_enabled || !engine_active)
-            && self
-                .engine_on
-                .iter()
-                .any(|k| matches_key_combo(*k, event, modifiers))
-        {
+        //
+        // ADR-294（回復キー）: エンジンが enabled かつ active のときも、エンジン ON キーは回復キーとして一致させる
+        // （belief と実 IME・持ち越し状態がずれていても active に見えることがある）。ただし (1) engine 活性中の修飾なし
+        // 親指キー（`suppress_ime_combos`）は従来どおり一致させない（同時打鍵の判定へ渡す）、(2) 同じコンボが
+        // `engine_off` にもあるときは、enabled かつ active なら従来どおり EngineOff を優先する。
+        let engine_on_hit = self
+            .engine_on
+            .iter()
+            .any(|k| matches_key_combo(*k, event, modifiers));
+        if engine_on_hit && (!engine_enabled || !engine_active) {
             return Some(SpecialKeyMatch::EngineOn);
         }
         if engine_enabled
@@ -1229,6 +1312,9 @@ impl SpecialKeyCombos {
                 .any(|k| matches_key_combo(*k, event, modifiers))
         {
             return Some(SpecialKeyMatch::EngineOff);
+        }
+        if engine_on_hit && !suppress_ime_combos {
+            return Some(SpecialKeyMatch::EngineOn);
         }
 
         // IME 制御キー（エンジン状態に関わらずチェック）
