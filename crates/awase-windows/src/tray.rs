@@ -344,10 +344,11 @@ impl SystemTray {
 
     /// バルーン通知を表示する
     pub fn show_balloon(&mut self, title: &str, message: &str) {
-        // szInfoTitle に UTF-16 タイトルをコピー
+        // szInfoTitle に UTF-16 タイトルをコピー（長すぎれば切り詰め、必ず NUL で終える）
         let title_wide = crate::win32::to_wide(title);
         let title_len = title_wide.len().min(self.nid.szInfoTitle.len());
         self.nid.szInfoTitle[..title_len].copy_from_slice(&title_wide[..title_len]);
+        self.nid.szInfoTitle[title_len - 1] = 0;
 
         // szInfo に UTF-16 メッセージをコピー
         // 長すぎる本文は切り詰め、必ず NUL で終える（256 要素ちょうどで切ると終端が無くなる）。
@@ -765,22 +766,13 @@ pub fn handle_tray_command(wparam: WPARAM) -> Option<TrayCommand> {
 }
 
 /// 起動時（または直近の設定の再読み込み時）の警告の一覧を表示する（issue #953）。
+///
+/// 本文はここ（メインスレッド）で組み立て、`MessageBoxW` は別スレッドで出す
+/// （`spawn_ok_dialog`）。メインスレッドのモーダルループはスレッドタイマー（同時打鍵の
+/// 判定期限など）と `WM_HOTKEY` を止めるため。`architecture_guard` が固定している。
 pub fn show_startup_warnings_dialog() {
-    use windows::core::w;
-    use windows::Win32::UI::WindowsAndMessaging::{
-        MessageBoxW, MB_ICONWARNING, MB_OK, MB_SETFOREGROUND, MB_TOPMOST,
-    };
     let text = crate::startup_warning_text::dialog_text(&crate::app::startup_warnings());
-    let text_wide = crate::win32::to_wide(&text);
-    // SAFETY: text_wide は NUL 終端済み UTF-16 で呼び出し中有効。タイトルは静的リテラル。
-    unsafe {
-        let _ = MessageBoxW(
-            None,
-            PCWSTR(text_wide.as_ptr()),
-            w!("awase: 起動時の警告"),
-            MB_OK | MB_ICONWARNING | MB_TOPMOST | MB_SETFOREGROUND,
-        );
-    }
+    crate::msime_key_assignment::spawn_ok_dialog("awase: 起動時の警告", text);
 }
 
 /// かな入力ロックの解除案内ダイアログを表示する。
