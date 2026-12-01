@@ -587,6 +587,26 @@ pub(crate) fn ime_composition_active_now() -> bool {
     TSF_OBS.ime_composition_active.load(Ordering::Relaxed)
 }
 
+/// ADR-295: 「入力中かもしれない」証拠のうち OS 側のもの(観測の composing・GJI の候補窓・直近の GJI の書き込み)。
+/// ADR-294 の回復キーと同じ証拠。GJI の直近の書き込みの窓は既存の `GJI_CONFIRM_WINDOW_MS` を流用する(新しい定数は足さない)。
+/// 追跡の段階(旧・Z)はハブ(`ImeStateHub::composition_evidence_at`)が埋める。殻(`state/platform_state/shell.rs`)がハブへ渡す。
+pub(crate) fn composition_evidence_now(
+    now_ms: u64,
+) -> crate::state::composition_evidence::CompositionEvidence {
+    let gji = tsf_obs().active_ime_kind() == ActiveImeKind::GoogleJapaneseInput;
+    crate::state::composition_evidence::CompositionEvidence {
+        observed_composing: ime_composition_active_now(),
+        gji_candidate_visible: gji && gji_candidate_visible_now(),
+        gji_recent_write: gji
+            && crate::state::composition_evidence::gji_wrote_recently(
+                gji_last_write_ms(),
+                now_ms,
+                crate::tuning::GJI_CONFIRM_WINDOW_MS,
+            ),
+        ..Default::default()
+    }
+}
+
 /// `apply_ime_open` 後に `candidate_was_seen` フラグをリセットする。
 pub(crate) fn reset_candidate_was_seen() {
     TSF_OBS.candidate_was_seen.store(false, Ordering::Relaxed);

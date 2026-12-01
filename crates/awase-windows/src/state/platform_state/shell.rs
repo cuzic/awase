@@ -26,6 +26,7 @@ impl ImeStateHub {
             quanta::Clock::new(),
         )
         .with_foreground_scope_source(crate::win32::foreground_scope)
+        .with_composition_source(crate::tsf::observer::composition_evidence_now)
     }
 }
 

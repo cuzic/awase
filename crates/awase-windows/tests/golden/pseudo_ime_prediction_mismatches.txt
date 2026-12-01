@@ -3,19 +3,21 @@
 # 仕分け（A=ハーネス・B=既知の制限・C=製品のバグの疑い・D=実害なし・E=予測器が意図して違う/実 IME の方が望ましくない・
 # P=所有者の判断待ち。ラベルと根拠は TRIAGE。「閉の間の持ち越し←X」は X の分類に従う）:
 # [B] 種類=34 件=52
-# [C] 種類=27 件=141
-# [P] 種類=27 件=141
-# [P] 段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できない窓］: 種類=6 件=36
+# [C] 種類=27 件=123
+# [P] 種類=49 件=183
+# [P] 入力中とみなして閉の読みを保留した（追跡の段階が入力中のまま。ADR-295）: 種類=22 件=60
+#     根拠: ADR-295 の代償: 入力中(追跡の段階が Typing・変換系)に予測しなかった打鍵で IME が実際に閉じると、その後の IMM 系の閉の読みを入力中とみなして保留し、段階が None に戻る(Enter・Esc・窓切替・明示操作)まで belief が開のまま。段階は belief が開である前提で進むので、閉じたことに気付く手段が保留した読みしか無い(循環)。所有者に問う: この循環を受け入れるか、OS 側の証拠(composing の観測)がある窓では段階を証拠に数えない等で断つか(ADR-295 の未決 U1)
+# [P] 段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できない窓］: 種類=6 件=60
 #     根拠: BUG-211 は修正済み(見えない窓では、入力中の BS の後を「不明」にして予測しない。所有者の判断 2026-10-22)。ここに残る分は、最短の開始がすべて on-c13-none(半角カタカナ 0x13)で、予測器が 0x13 に入ったことを知らない別原因(BUG-212 の残り)が、起点の BS に帰属して数えられている
-# [C] 段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できる窓］: 種類=6 件=36
+# [C] 段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できる窓］: 種類=6 件=60
 #     根拠: BUG-211 は修正済み(入力中の BS の後は段階を「不明」にして次のモードキーを予測しない。観測できる窓は composing で Typing に戻る)。ここに残る分は、最短の開始がすべて on-c13-none(半角カタカナ 0x13)で、予測器が 0x13 に入ったことを知らない別原因(BUG-212 の残り)が、起点の BS に帰属して数えられている。BUG-212 の追跡の印の変更で解消する想定
 # [B] 段階のずれ 起点=0x1B（押す前=Typing・予測あり）: 種類=24 件=42
 #     根拠: BUG-162 の残る限界: MS-IME 本体の入力中の Esc は予測なし（候補窓依存）で段階を None に捨てるが、格子は保持（入力中のまま）。入力中を観測できる窓は composing で直り、観測できない窓だけに残る（key_effect_predictor.rs の msime_native_henkan_none_and_typing_esc_are_not_predicted の注記）
 # [B] 閉→開で入力モードを予測しない（起動時の初期値）: 種類=10 件=10
 #     根拠: BUG-204: 閉の間は入力モードを観測せず（is_eisu_evidence が ime_on=false で None）、閉のセルは after_conv=None で mode を予測しないので、起動時の AssumedRomaji{Startup} が開くまで残る
-# [P] 閉の間の持ち越し←段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できない窓］: 種類=21 件=105
+# [P] 閉の間の持ち越し←段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できない窓］: 種類=21 件=63
 #     根拠: BUG-211 は修正済み(見えない窓では、入力中の BS の後を「不明」にして予測しない。所有者の判断 2026-10-22)。ここに残る分は、最短の開始がすべて on-c13-none(半角カタカナ 0x13)で、予測器が 0x13 に入ったことを知らない別原因(BUG-212 の残り)が、起点の BS に帰属して数えられている
-# [C] 閉の間の持ち越し←段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できる窓］: 種類=21 件=105
+# [C] 閉の間の持ち越し←段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できる窓］: 種類=21 件=63
 #     根拠: BUG-211 は修正済み(入力中の BS の後は段階を「不明」にして次のモードキーを予測しない。観測できる窓は composing で Typing に戻る)。ここに残る分は、最短の開始がすべて on-c13-none(半角カタカナ 0x13)で、予測器が 0x13 に入ったことを知らない別原因(BUG-212 の残り)が、起点の BS に帰属して数えられている。BUG-212 の追跡の印の変更で解消する想定
 [atok 観測可能=false] 抽象状態=31 食い違い=5 種類=5
   1 件 [B] atok 観測可能=false 押す前=off-c10-none キー=0x16 機序=閉→開で入力モードを予測しない（起動時の初期値）
@@ -49,72 +51,108 @@
   1 件 [B] atok 観測可能=true 押す前=off-c10-none キー=0xF3 機序=閉→開で入力モードを予測しない（起動時の初期値）
     最短 開始=off-c10-none mode=AssumedRomaji { reason: Startup } 列=[F3]
     step#8 vk=0xF3: 予測 open=true かな=true (effect=PredictedEffect { open: Some(true), mode: None } track=KeyTrack { conv: None, stage: None }) ／ 真値 open=true conv=0x10 None
-[msime 観測可能=false] 抽象状態=158 食い違い=0 種類=0
-[msime 観測可能=true] 抽象状態=124 食い違い=0 種類=0
-[msime-native 観測可能=false] 抽象状態=99 食い違い=183 種類=51
-  5 件 [P] msime-native 観測可能=false 押す前=off-c10-none キー=0x16 機序=閉の間の持ち越し←段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できない窓］
-    最短 開始=on-c13-none mode=ObservedEisu 列=[41 08 F2 F0 16]
-    step#24 vk=0x16: 予測 open=true かな=false (effect=PredictedEffect { open: Some(true), mode: None } track=KeyTrack { conv: None, stage: None }) ／ 真値 open=true conv=0x19 None
-  5 件 [P] msime-native 観測可能=false 押す前=off-c10-none キー=0x19 機序=閉の間の持ち越し←段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できない窓］
-    最短 開始=on-c13-none mode=ObservedEisu 列=[41 08 F2 F0 19]
-    step#24 vk=0x19: 予測 open=true かな=false (effect=PredictedEffect { open: Some(true), mode: None } track=KeyTrack { conv: None, stage: None }) ／ 真値 open=true conv=0x19 None
-  5 件 [P] msime-native 観測可能=false 押す前=off-c10-none キー=0x1C 機序=閉の間の持ち越し←段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できない窓］
-    最短 開始=on-c13-none mode=ObservedEisu 列=[41 08 F2 F0 1C]
-    step#24 vk=0x1C: 予測 open=true かな=false (effect=PredictedEffect { open: Some(true), mode: None } track=KeyTrack { conv: None, stage: None }) ／ 真値 open=true conv=0x19 None
-  5 件 [P] msime-native 観測可能=false 押す前=off-c10-none キー=0xF0 機序=閉の間の持ち越し←段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できない窓］
-    最短 開始=on-c13-none mode=ObservedEisu 列=[41 08 F2 F0 F0]
-    step#24 vk=0xF0: 予測 open=true かな=false (effect=PredictedEffect { open: Some(true), mode: None } track=KeyTrack { conv: None, stage: None }) ／ 真値 open=true conv=0x19 None
-  5 件 [P] msime-native 観測可能=false 押す前=off-c10-none キー=0xF1 機序=閉の間の持ち越し←段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できない窓］
-    最短 開始=on-c13-none mode=ObservedEisu 列=[41 08 F2 F0 F1]
-    step#24 vk=0xF1: 予測 open=true かな=false (effect=PredictedEffect { open: Some(true), mode: None } track=KeyTrack { conv: None, stage: None }) ／ 真値 open=true conv=0x19 None
-  5 件 [P] msime-native 観測可能=false 押す前=off-c10-none キー=0xF2 機序=閉の間の持ち越し←段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できない窓］
-    最短 開始=on-c13-none mode=ObservedEisu 列=[41 08 F2 F0 F2]
-    step#24 vk=0xF2: 予測 open=true かな=false (effect=PredictedEffect { open: Some(true), mode: None } track=KeyTrack { conv: None, stage: None }) ／ 真値 open=true conv=0x19 None
-  5 件 [P] msime-native 観測可能=false 押す前=off-c10-none キー=0xF3 機序=閉の間の持ち越し←段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できない窓］
-    最短 開始=on-c13-none mode=ObservedEisu 列=[41 08 F2 F0 F3]
-    step#24 vk=0xF3: 予測 open=true かな=false (effect=PredictedEffect { open: Some(true), mode: None } track=KeyTrack { conv: None, stage: None }) ／ 真値 open=true conv=0x19 None
-  5 件 [P] msime-native 観測可能=false 押す前=off-c19-none キー=0x16 機序=閉の間の持ち越し←段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できない窓］
-    最短 開始=on-c13-none mode=ObservedEisu 列=[41 08 F2 F3 16]
-    step#24 vk=0x16: 予測 open=true かな=false (effect=PredictedEffect { open: Some(true), mode: None } track=KeyTrack { conv: None, stage: None }) ／ 真値 open=true conv=0x19 None
-  5 件 [P] msime-native 観測可能=false 押す前=off-c19-none キー=0x19 機序=閉の間の持ち越し←段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できない窓］
-    最短 開始=on-c13-none mode=ObservedEisu 列=[41 08 F2 F3 19]
-    step#24 vk=0x19: 予測 open=true かな=false (effect=PredictedEffect { open: Some(true), mode: None } track=KeyTrack { conv: None, stage: None }) ／ 真値 open=true conv=0x19 None
-  5 件 [P] msime-native 観測可能=false 押す前=off-c19-none キー=0x1C 機序=閉の間の持ち越し←段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できない窓］
-    最短 開始=on-c13-none mode=ObservedEisu 列=[41 08 F2 F3 1C]
-    step#24 vk=0x1C: 予測 open=true かな=false (effect=PredictedEffect { open: Some(true), mode: None } track=KeyTrack { conv: None, stage: None }) ／ 真値 open=true conv=0x19 None
-  5 件 [P] msime-native 観測可能=false 押す前=off-c19-none キー=0xF0 機序=閉の間の持ち越し←段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できない窓］
-    最短 開始=on-c13-none mode=ObservedEisu 列=[41 08 F2 F3 F0]
-    step#24 vk=0xF0: 予測 open=true かな=false (effect=PredictedEffect { open: Some(true), mode: None } track=KeyTrack { conv: None, stage: None }) ／ 真値 open=true conv=0x19 None
-  5 件 [P] msime-native 観測可能=false 押す前=off-c19-none キー=0xF1 機序=閉の間の持ち越し←段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できない窓］
-    最短 開始=on-c13-none mode=ObservedEisu 列=[41 08 F2 F3 F1]
-    step#24 vk=0xF1: 予測 open=true かな=false (effect=PredictedEffect { open: Some(true), mode: None } track=KeyTrack { conv: None, stage: None }) ／ 真値 open=true conv=0x19 None
-  5 件 [P] msime-native 観測可能=false 押す前=off-c19-none キー=0xF2 機序=閉の間の持ち越し←段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できない窓］
-    最短 開始=on-c13-none mode=ObservedEisu 列=[41 08 F2 F3 F2]
-    step#24 vk=0xF2: 予測 open=true かな=false (effect=PredictedEffect { open: Some(true), mode: None } track=KeyTrack { conv: None, stage: None }) ／ 真値 open=true conv=0x19 None
-  5 件 [P] msime-native 観測可能=false 押す前=off-c19-none キー=0xF3 機序=閉の間の持ち越し←段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できない窓］
-    最短 開始=on-c13-none mode=ObservedEisu 列=[41 08 F2 F3 F3]
-    step#24 vk=0xF3: 予測 open=true かな=false (effect=PredictedEffect { open: Some(true), mode: None } track=KeyTrack { conv: None, stage: None }) ／ 真値 open=true conv=0x19 None
-  5 件 [P] msime-native 観測可能=false 押す前=off-c1B-none キー=0x16 機序=閉の間の持ち越し←段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できない窓］
-    最短 開始=on-c13-none mode=ObservedEisu 列=[41 08 F2 1D F3 16]
+[msime 観測可能=false] 抽象状態=158 食い違い=1 種類=1
+  1 件 [P] msime 観測可能=false 押す前=off-c13-none キー=0x41 機序=入力中とみなして閉の読みを保留した（追跡の段階が入力中のまま。ADR-295）
+    最短 開始=on-c13-none mode=ObservedRomaji 列=[41 08 F1 1D F3 41]
+    step#28 vk=0x41: 予測 open=true かな=true (effect=PredictedEffect { open: None, mode: None } track=KeyTrack { conv: None, stage: Typing }) ／ 真値 open=false conv=0x13 None
+[msime 観測可能=true] 抽象状態=124 食い違い=1 種類=1
+  1 件 [P] msime 観測可能=true 押す前=off-c13-none キー=0x41 機序=入力中とみなして閉の読みを保留した（追跡の段階が入力中のまま。ADR-295）
+    最短 開始=on-c13-none mode=ObservedRomaji 列=[41 08 F1 1D F3 41]
+    step#28 vk=0x41: 予測 open=true かな=true (effect=PredictedEffect { open: None, mode: None } track=KeyTrack { conv: None, stage: Typing }) ／ 真値 open=false conv=0x13 None
+[msime-native 観測可能=false] 抽象状態=113 食い違い=194 種類=61
+  2 件 [P] msime-native 観測可能=false 押す前=off-c10-none キー=0x08 機序=入力中とみなして閉の読みを保留した（追跡の段階が入力中のまま。ADR-295）
+    最短 開始=on-c13-none mode=ObservedRomaji 列=[41 08 F0 08]
+    step#20 vk=0x08: 予測 open=true かな=true (effect=PredictedEffect { open: None, mode: None } track=KeyTrack { conv: None, stage: Indeterminate }) ／ 真値 open=false conv=0x10 None
+  3 件 [P] msime-native 観測可能=false 押す前=off-c10-none キー=0x16 機序=閉の間の持ち越し←段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できない窓］
+    最短 開始=on-c13-none mode=ObservedEisu 列=[41 08 F2 F0 08 16]
     step#28 vk=0x16: 予測 open=true かな=false (effect=PredictedEffect { open: Some(true), mode: None } track=KeyTrack { conv: None, stage: None }) ／ 真値 open=true conv=0x19 None
-  5 件 [P] msime-native 観測可能=false 押す前=off-c1B-none キー=0x19 機序=閉の間の持ち越し←段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できない窓］
-    最短 開始=on-c13-none mode=ObservedEisu 列=[41 08 F2 1D F3 19]
-    step#28 vk=0x19: 予測 open=true かな=false (effect=PredictedEffect { open: Some(true), mode: None } track=KeyTrack { conv: None, stage: None }) ／ 真値 open=true conv=0x1B None
-  5 件 [P] msime-native 観測可能=false 押す前=off-c1B-none キー=0x1C 機序=閉の間の持ち越し←段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できない窓］
-    最短 開始=on-c13-none mode=ObservedEisu 列=[41 08 F2 1D F3 1C]
-    step#28 vk=0x1C: 予測 open=true かな=false (effect=PredictedEffect { open: Some(true), mode: None } track=KeyTrack { conv: None, stage: None }) ／ 真値 open=true conv=0x1B None
-  5 件 [P] msime-native 観測可能=false 押す前=off-c1B-none キー=0xF0 機序=閉の間の持ち越し←段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できない窓］
-    最短 開始=on-c13-none mode=ObservedEisu 列=[41 08 F2 1D F3 F0]
-    step#28 vk=0xF0: 予測 open=true かな=false (effect=PredictedEffect { open: Some(true), mode: None } track=KeyTrack { conv: None, stage: None }) ／ 真値 open=true conv=0x1B None
-  5 件 [P] msime-native 観測可能=false 押す前=off-c1B-none キー=0xF1 機序=閉の間の持ち越し←段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できない窓］
-    最短 開始=on-c13-none mode=ObservedEisu 列=[41 08 F2 1D F3 F1]
-    step#28 vk=0xF1: 予測 open=true かな=false (effect=PredictedEffect { open: Some(true), mode: None } track=KeyTrack { conv: None, stage: None }) ／ 真値 open=true conv=0x1B None
-  5 件 [P] msime-native 観測可能=false 押す前=off-c1B-none キー=0xF2 機序=閉の間の持ち越し←段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できない窓］
-    最短 開始=on-c13-none mode=ObservedEisu 列=[41 08 F2 1D F3 F2]
-    step#28 vk=0xF2: 予測 open=true かな=false (effect=PredictedEffect { open: Some(true), mode: None } track=KeyTrack { conv: None, stage: None }) ／ 真値 open=true conv=0x1B None
-  5 件 [P] msime-native 観測可能=false 押す前=off-c1B-none キー=0xF3 機序=閉の間の持ち越し←段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できない窓］
-    最短 開始=on-c13-none mode=ObservedEisu 列=[41 08 F2 1D F3 F3]
-    step#28 vk=0xF3: 予測 open=true かな=false (effect=PredictedEffect { open: Some(true), mode: None } track=KeyTrack { conv: None, stage: None }) ／ 真値 open=true conv=0x1B None
+  3 件 [P] msime-native 観測可能=false 押す前=off-c10-none キー=0x19 機序=閉の間の持ち越し←段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できない窓］
+    最短 開始=on-c13-none mode=ObservedEisu 列=[41 08 F2 F0 08 19]
+    step#28 vk=0x19: 予測 open=true かな=false (effect=PredictedEffect { open: Some(true), mode: None } track=KeyTrack { conv: None, stage: None }) ／ 真値 open=true conv=0x19 None
+  6 件 [P] msime-native 観測可能=false 押す前=off-c10-none キー=0x1B 機序=入力中とみなして閉の読みを保留した（追跡の段階が入力中のまま。ADR-295）
+    最短 開始=on-c13-none mode=ObservedRomaji 列=[41 08 F0 1B]
+    step#20 vk=0x1B: 予測 open=true かな=true (effect=PredictedEffect { open: None, mode: None } track=KeyTrack { conv: None, stage: None }) ／ 真値 open=false conv=0x10 None
+  3 件 [P] msime-native 観測可能=false 押す前=off-c10-none キー=0x1C 機序=閉の間の持ち越し←段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できない窓］
+    最短 開始=on-c13-none mode=ObservedEisu 列=[41 08 F2 F0 08 1C]
+    step#28 vk=0x1C: 予測 open=true かな=false (effect=PredictedEffect { open: Some(true), mode: None } track=KeyTrack { conv: None, stage: None }) ／ 真値 open=true conv=0x19 None
+  4 件 [P] msime-native 観測可能=false 押す前=off-c10-none キー=0x41 機序=入力中とみなして閉の読みを保留した（追跡の段階が入力中のまま。ADR-295）
+    最短 開始=on-c13-none mode=ObservedEisu 列=[41 08 F2 1C F0 41]
+    step#28 vk=0x41: 予測 open=true かな=false (effect=PredictedEffect { open: None, mode: None } track=KeyTrack { conv: Some(C10), stage: Typing }) ／ 真値 open=false conv=0x10 None
+  3 件 [P] msime-native 観測可能=false 押す前=off-c10-none キー=0xF0 機序=閉の間の持ち越し←段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できない窓］
+    最短 開始=on-c13-none mode=ObservedEisu 列=[41 08 F2 F0 08 F0]
+    step#28 vk=0xF0: 予測 open=true かな=false (effect=PredictedEffect { open: Some(true), mode: None } track=KeyTrack { conv: None, stage: None }) ／ 真値 open=true conv=0x19 None
+  3 件 [P] msime-native 観測可能=false 押す前=off-c10-none キー=0xF1 機序=閉の間の持ち越し←段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できない窓］
+    最短 開始=on-c13-none mode=ObservedEisu 列=[41 08 F2 F0 08 F1]
+    step#28 vk=0xF1: 予測 open=true かな=false (effect=PredictedEffect { open: Some(true), mode: None } track=KeyTrack { conv: None, stage: None }) ／ 真値 open=true conv=0x19 None
+  3 件 [P] msime-native 観測可能=false 押す前=off-c10-none キー=0xF2 機序=閉の間の持ち越し←段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できない窓］
+    最短 開始=on-c13-none mode=ObservedEisu 列=[41 08 F2 F0 08 F2]
+    step#28 vk=0xF2: 予測 open=true かな=false (effect=PredictedEffect { open: Some(true), mode: None } track=KeyTrack { conv: None, stage: None }) ／ 真値 open=true conv=0x19 None
+  3 件 [P] msime-native 観測可能=false 押す前=off-c10-none キー=0xF3 機序=閉の間の持ち越し←段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できない窓］
+    最短 開始=on-c13-none mode=ObservedEisu 列=[41 08 F2 F0 08 F3]
+    step#28 vk=0xF3: 予測 open=true かな=false (effect=PredictedEffect { open: Some(true), mode: None } track=KeyTrack { conv: None, stage: None }) ／ 真値 open=true conv=0x19 None
+  1 件 [P] msime-native 観測可能=false 押す前=off-c13-none キー=0x41 機序=入力中とみなして閉の読みを保留した（追跡の段階が入力中のまま。ADR-295）
+    最短 開始=on-c13-none mode=ObservedRomaji 列=[41 08 F2 F1 1D F3 41]
+    step#32 vk=0x41: 予測 open=true かな=true (effect=PredictedEffect { open: None, mode: None } track=KeyTrack { conv: None, stage: Typing }) ／ 真値 open=false conv=0x13 None
+  1 件 [P] msime-native 観測可能=false 押す前=off-c19-none キー=0x08 機序=入力中とみなして閉の読みを保留した（追跡の段階が入力中のまま。ADR-295）
+    最短 開始=on-c13-none mode=ObservedEisu 列=[41 08 F2 F3 08]
+    step#24 vk=0x08: 予測 open=true かな=false (effect=PredictedEffect { open: None, mode: None } track=KeyTrack { conv: Some(C10), stage: Indeterminate }) ／ 真値 open=false conv=0x19 None
+  3 件 [P] msime-native 観測可能=false 押す前=off-c19-none キー=0x16 機序=閉の間の持ち越し←段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できない窓］
+    最短 開始=on-c13-none mode=ObservedEisu 列=[41 08 F2 F3 08 16]
+    step#28 vk=0x16: 予測 open=true かな=false (effect=PredictedEffect { open: Some(true), mode: None } track=KeyTrack { conv: None, stage: None }) ／ 真値 open=true conv=0x19 None
+  3 件 [P] msime-native 観測可能=false 押す前=off-c19-none キー=0x19 機序=閉の間の持ち越し←段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できない窓］
+    最短 開始=on-c13-none mode=ObservedEisu 列=[41 08 F2 F3 08 19]
+    step#28 vk=0x19: 予測 open=true かな=false (effect=PredictedEffect { open: Some(true), mode: None } track=KeyTrack { conv: None, stage: None }) ／ 真値 open=true conv=0x19 None
+  4 件 [P] msime-native 観測可能=false 押す前=off-c19-none キー=0x1B 機序=入力中とみなして閉の読みを保留した（追跡の段階が入力中のまま。ADR-295）
+    最短 開始=on-c13-none mode=ObservedEisu 列=[41 08 F2 F3 1B]
+    step#24 vk=0x1B: 予測 open=true かな=false (effect=PredictedEffect { open: None, mode: None } track=KeyTrack { conv: Some(C10), stage: None }) ／ 真値 open=false conv=0x19 None
+  3 件 [P] msime-native 観測可能=false 押す前=off-c19-none キー=0x1C 機序=閉の間の持ち越し←段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できない窓］
+    最短 開始=on-c13-none mode=ObservedEisu 列=[41 08 F2 F3 08 1C]
+    step#28 vk=0x1C: 予測 open=true かな=false (effect=PredictedEffect { open: Some(true), mode: None } track=KeyTrack { conv: None, stage: None }) ／ 真値 open=true conv=0x19 None
+  3 件 [P] msime-native 観測可能=false 押す前=off-c19-none キー=0x41 機序=入力中とみなして閉の読みを保留した（追跡の段階が入力中のまま。ADR-295）
+    最短 開始=on-c13-none mode=ObservedEisu 列=[41 08 F2 1C F3 41]
+    step#28 vk=0x41: 予測 open=true かな=false (effect=PredictedEffect { open: None, mode: None } track=KeyTrack { conv: Some(C10), stage: Typing }) ／ 真値 open=false conv=0x19 None
+  3 件 [P] msime-native 観測可能=false 押す前=off-c19-none キー=0xF0 機序=閉の間の持ち越し←段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できない窓］
+    最短 開始=on-c13-none mode=ObservedEisu 列=[41 08 F2 F3 08 F0]
+    step#28 vk=0xF0: 予測 open=true かな=false (effect=PredictedEffect { open: Some(true), mode: None } track=KeyTrack { conv: None, stage: None }) ／ 真値 open=true conv=0x19 None
+  3 件 [P] msime-native 観測可能=false 押す前=off-c19-none キー=0xF1 機序=閉の間の持ち越し←段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できない窓］
+    最短 開始=on-c13-none mode=ObservedEisu 列=[41 08 F2 F3 08 F1]
+    step#28 vk=0xF1: 予測 open=true かな=false (effect=PredictedEffect { open: Some(true), mode: None } track=KeyTrack { conv: None, stage: None }) ／ 真値 open=true conv=0x19 None
+  3 件 [P] msime-native 観測可能=false 押す前=off-c19-none キー=0xF2 機序=閉の間の持ち越し←段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できない窓］
+    最短 開始=on-c13-none mode=ObservedEisu 列=[41 08 F2 F3 08 F2]
+    step#28 vk=0xF2: 予測 open=true かな=false (effect=PredictedEffect { open: Some(true), mode: None } track=KeyTrack { conv: None, stage: None }) ／ 真値 open=true conv=0x19 None
+  3 件 [P] msime-native 観測可能=false 押す前=off-c19-none キー=0xF3 機序=閉の間の持ち越し←段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できない窓］
+    最短 開始=on-c13-none mode=ObservedEisu 列=[41 08 F2 F3 08 F3]
+    step#28 vk=0xF3: 予測 open=true かな=false (effect=PredictedEffect { open: Some(true), mode: None } track=KeyTrack { conv: None, stage: None }) ／ 真値 open=true conv=0x19 None
+  1 件 [P] msime-native 観測可能=false 押す前=off-c1B-none キー=0x08 機序=入力中とみなして閉の読みを保留した（追跡の段階が入力中のまま。ADR-295）
+    最短 開始=on-c13-none mode=ObservedEisu 列=[41 08 F2 F1 F3 08]
+    step#28 vk=0x08: 予測 open=true かな=false (effect=PredictedEffect { open: None, mode: None } track=KeyTrack { conv: Some(C10), stage: Indeterminate }) ／ 真値 open=false conv=0x1B None
+  3 件 [P] msime-native 観測可能=false 押す前=off-c1B-none キー=0x16 機序=閉の間の持ち越し←段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できない窓］
+    最短 開始=on-c13-none mode=ObservedEisu 列=[41 08 F2 F1 F3 08 16]
+    step#32 vk=0x16: 予測 open=true かな=false (effect=PredictedEffect { open: Some(true), mode: None } track=KeyTrack { conv: None, stage: None }) ／ 真値 open=true conv=0x19 None
+  3 件 [P] msime-native 観測可能=false 押す前=off-c1B-none キー=0x19 機序=閉の間の持ち越し←段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できない窓］
+    最短 開始=on-c13-none mode=ObservedEisu 列=[41 08 F2 F1 F3 08 19]
+    step#32 vk=0x19: 予測 open=true かな=false (effect=PredictedEffect { open: Some(true), mode: None } track=KeyTrack { conv: None, stage: None }) ／ 真値 open=true conv=0x1B None
+  4 件 [P] msime-native 観測可能=false 押す前=off-c1B-none キー=0x1B 機序=入力中とみなして閉の読みを保留した（追跡の段階が入力中のまま。ADR-295）
+    最短 開始=on-c13-none mode=ObservedEisu 列=[41 08 F2 1D F3 1B]
+    step#28 vk=0x1B: 予測 open=true かな=false (effect=PredictedEffect { open: None, mode: None } track=KeyTrack { conv: Some(C10), stage: None }) ／ 真値 open=false conv=0x1B None
+  3 件 [P] msime-native 観測可能=false 押す前=off-c1B-none キー=0x1C 機序=閉の間の持ち越し←段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できない窓］
+    最短 開始=on-c13-none mode=ObservedEisu 列=[41 08 F2 F1 F3 08 1C]
+    step#32 vk=0x1C: 予測 open=true かな=false (effect=PredictedEffect { open: Some(true), mode: None } track=KeyTrack { conv: None, stage: None }) ／ 真値 open=true conv=0x1B None
+  3 件 [P] msime-native 観測可能=false 押す前=off-c1B-none キー=0x41 機序=入力中とみなして閉の読みを保留した（追跡の段階が入力中のまま。ADR-295）
+    最短 開始=on-c13-none mode=ObservedEisu 列=[41 08 F2 1D F3 41]
+    step#28 vk=0x41: 予測 open=true かな=false (effect=PredictedEffect { open: None, mode: None } track=KeyTrack { conv: Some(C10), stage: Typing }) ／ 真値 open=false conv=0x1B None
+  3 件 [P] msime-native 観測可能=false 押す前=off-c1B-none キー=0xF0 機序=閉の間の持ち越し←段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できない窓］
+    最短 開始=on-c13-none mode=ObservedEisu 列=[41 08 F2 F1 F3 08 F0]
+    step#32 vk=0xF0: 予測 open=true かな=false (effect=PredictedEffect { open: Some(true), mode: None } track=KeyTrack { conv: None, stage: None }) ／ 真値 open=true conv=0x1B None
+  3 件 [P] msime-native 観測可能=false 押す前=off-c1B-none キー=0xF1 機序=閉の間の持ち越し←段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できない窓］
+    最短 開始=on-c13-none mode=ObservedEisu 列=[41 08 F2 F1 F3 08 F1]
+    step#32 vk=0xF1: 予測 open=true かな=false (effect=PredictedEffect { open: Some(true), mode: None } track=KeyTrack { conv: None, stage: None }) ／ 真値 open=true conv=0x1B None
+  3 件 [P] msime-native 観測可能=false 押す前=off-c1B-none キー=0xF2 機序=閉の間の持ち越し←段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できない窓］
+    最短 開始=on-c13-none mode=ObservedEisu 列=[41 08 F2 F1 F3 08 F2]
+    step#32 vk=0xF2: 予測 open=true かな=false (effect=PredictedEffect { open: Some(true), mode: None } track=KeyTrack { conv: None, stage: None }) ／ 真値 open=true conv=0x1B None
+  3 件 [P] msime-native 観測可能=false 押す前=off-c1B-none キー=0xF3 機序=閉の間の持ち越し←段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できない窓］
+    最短 開始=on-c13-none mode=ObservedEisu 列=[41 08 F2 F1 F3 08 F3]
+    step#32 vk=0xF3: 予測 open=true かな=false (effect=PredictedEffect { open: Some(true), mode: None } track=KeyTrack { conv: None, stage: None }) ／ 真値 open=true conv=0x1B None
   2 件 [B] msime-native 観測可能=false 押す前=on-c19-conv-henkan キー=0x1A 機序=段階のずれ 起点=0x1B（押す前=Typing・予測あり）
     最短 開始=on-c19-none mode=ObservedRomaji 列=[41 1B 1C 1A]
     step#20 vk=0x1A: 予測 open=false かな=true (effect=PredictedEffect { open: Some(false), mode: None } track=KeyTrack { conv: None, stage: None }) ／ 真値 open=true conv=0x10 ConvHenkan
@@ -142,13 +180,13 @@
   1 件 [B] msime-native 観測可能=false 押す前=on-c19-conv-space キー=0xF3 機序=段階のずれ 起点=0x1B（押す前=Typing・予測あり）
     最短 開始=on-c19-none mode=ObservedRomaji 列=[41 1B 20 F3]
     step#20 vk=0xF3: 予測 open=false かな=true (effect=PredictedEffect { open: Some(false), mode: None } track=KeyTrack { conv: None, stage: None }) ／ 真値 open=true conv=0x10 ConvSpace
-  6 件 [P] msime-native 観測可能=false 押す前=on-c19-none キー=0x1A 機序=段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できない窓］
+ 10 件 [P] msime-native 観測可能=false 押す前=on-c19-none キー=0x1A 機序=段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できない窓］
     最短 開始=on-c13-none mode=ObservedRomaji 列=[41 08 F2 1A]
     step#20 vk=0x1A: 予測 open=true かな=false (effect=PredictedEffect { open: None, mode: Some(ObservedEisu) } track=KeyTrack { conv: Some(C10), stage: Typing }) ／ 真値 open=false conv=0x19 None
-  6 件 [P] msime-native 観測可能=false 押す前=on-c19-none キー=0xF0 機序=段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できない窓］
+ 10 件 [P] msime-native 観測可能=false 押す前=on-c19-none キー=0xF0 機序=段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できない窓］
     最短 開始=on-c13-none mode=ObservedRomaji 列=[41 08 F2 F0]
     step#20 vk=0xF0: 予測 open=true かな=false (effect=PredictedEffect { open: None, mode: Some(ObservedEisu) } track=KeyTrack { conv: Some(C10), stage: Typing }) ／ 真値 open=false conv=0x10 None
-  6 件 [P] msime-native 観測可能=false 押す前=on-c19-none キー=0xF3 機序=段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できない窓］
+ 10 件 [P] msime-native 観測可能=false 押す前=on-c19-none キー=0xF3 機序=段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できない窓］
     最短 開始=on-c13-none mode=ObservedRomaji 列=[41 08 F2 F3]
     step#20 vk=0xF3: 予測 open=true かな=false (effect=PredictedEffect { open: None, mode: Some(ObservedEisu) } track=KeyTrack { conv: Some(C10), stage: Typing }) ／ 真値 open=false conv=0x19 None
   2 件 [B] msime-native 観測可能=false 押す前=on-c19-typing キー=0x1A 機序=段階のずれ 起点=0x1B（押す前=Typing・予測あり）
@@ -187,13 +225,13 @@
   1 件 [B] msime-native 観測可能=false 押す前=on-c1B-conv-space キー=0xF3 機序=段階のずれ 起点=0x1B（押す前=Typing・予測あり）
     最短 開始=on-c1B-none mode=ObservedRomaji 列=[41 1B 20 F3]
     step#20 vk=0xF3: 予測 open=false かな=true (effect=PredictedEffect { open: Some(false), mode: None } track=KeyTrack { conv: None, stage: None }) ／ 真値 open=true conv=0x10 ConvSpace
-  6 件 [P] msime-native 観測可能=false 押す前=on-c1B-none キー=0x1A 機序=段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できない窓］
+ 10 件 [P] msime-native 観測可能=false 押す前=on-c1B-none キー=0x1A 機序=段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できない窓］
     最短 開始=on-c13-none mode=ObservedRomaji 列=[41 08 F2 1D 1A]
     step#24 vk=0x1A: 予測 open=true かな=false (effect=PredictedEffect { open: None, mode: Some(ObservedEisu) } track=KeyTrack { conv: Some(C10), stage: ConvMuhenkan }) ／ 真値 open=false conv=0x1B None
-  6 件 [P] msime-native 観測可能=false 押す前=on-c1B-none キー=0xF0 機序=段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できない窓］
+ 10 件 [P] msime-native 観測可能=false 押す前=on-c1B-none キー=0xF0 機序=段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できない窓］
     最短 開始=on-c13-none mode=ObservedRomaji 列=[41 08 F2 1D F0]
     step#24 vk=0xF0: 予測 open=true かな=false (effect=PredictedEffect { open: None, mode: Some(ObservedEisu) } track=KeyTrack { conv: Some(C10), stage: ConvMuhenkan }) ／ 真値 open=false conv=0x10 None
-  6 件 [P] msime-native 観測可能=false 押す前=on-c1B-none キー=0xF3 機序=段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できない窓］
+ 10 件 [P] msime-native 観測可能=false 押す前=on-c1B-none キー=0xF3 機序=段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できない窓］
     最短 開始=on-c13-none mode=ObservedRomaji 列=[41 08 F2 1D F3]
     step#24 vk=0xF3: 予測 open=true かな=false (effect=PredictedEffect { open: None, mode: Some(ObservedEisu) } track=KeyTrack { conv: Some(C10), stage: ConvMuhenkan }) ／ 真値 open=false conv=0x1B None
   2 件 [B] msime-native 観測可能=false 押す前=on-c1B-typing キー=0x1A 機序=段階のずれ 起点=0x1B（押す前=Typing・予測あり）
@@ -205,85 +243,115 @@
   2 件 [B] msime-native 観測可能=false 押す前=on-c1B-typing キー=0xF3 機序=段階のずれ 起点=0x1B（押す前=Typing・予測あり）
     最短 開始=on-c1B-none mode=ObservedRomaji 列=[41 1B F3]
     step#16 vk=0xF3: 予測 open=false かな=true (effect=PredictedEffect { open: Some(false), mode: None } track=KeyTrack { conv: None, stage: None }) ／ 真値 open=true conv=0x10 Typing
-[msime-native 観測可能=true] 抽象状態=83 食い違い=141 種類=27
-  5 件 [C] msime-native 観測可能=true 押す前=off-c10-none キー=0x16 機序=閉の間の持ち越し←段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できる窓］
-    最短 開始=on-c13-none mode=ObservedEisu 列=[41 08 F2 F0 16]
-    step#24 vk=0x16: 予測 open=true かな=false (effect=PredictedEffect { open: Some(true), mode: None } track=KeyTrack { conv: None, stage: None }) ／ 真値 open=true conv=0x19 None
-  5 件 [C] msime-native 観測可能=true 押す前=off-c10-none キー=0x19 機序=閉の間の持ち越し←段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できる窓］
-    最短 開始=on-c13-none mode=ObservedEisu 列=[41 08 F2 F0 19]
-    step#24 vk=0x19: 予測 open=true かな=false (effect=PredictedEffect { open: Some(true), mode: None } track=KeyTrack { conv: None, stage: None }) ／ 真値 open=true conv=0x19 None
-  5 件 [C] msime-native 観測可能=true 押す前=off-c10-none キー=0x1C 機序=閉の間の持ち越し←段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できる窓］
-    最短 開始=on-c13-none mode=ObservedEisu 列=[41 08 F2 F0 1C]
-    step#24 vk=0x1C: 予測 open=true かな=false (effect=PredictedEffect { open: Some(true), mode: None } track=KeyTrack { conv: None, stage: None }) ／ 真値 open=true conv=0x19 None
-  5 件 [C] msime-native 観測可能=true 押す前=off-c10-none キー=0xF0 機序=閉の間の持ち越し←段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できる窓］
-    最短 開始=on-c13-none mode=ObservedEisu 列=[41 08 F2 F0 F0]
-    step#24 vk=0xF0: 予測 open=true かな=false (effect=PredictedEffect { open: Some(true), mode: None } track=KeyTrack { conv: None, stage: None }) ／ 真値 open=true conv=0x19 None
-  5 件 [C] msime-native 観測可能=true 押す前=off-c10-none キー=0xF1 機序=閉の間の持ち越し←段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できる窓］
-    最短 開始=on-c13-none mode=ObservedEisu 列=[41 08 F2 F0 F1]
-    step#24 vk=0xF1: 予測 open=true かな=false (effect=PredictedEffect { open: Some(true), mode: None } track=KeyTrack { conv: None, stage: None }) ／ 真値 open=true conv=0x19 None
-  5 件 [C] msime-native 観測可能=true 押す前=off-c10-none キー=0xF2 機序=閉の間の持ち越し←段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できる窓］
-    最短 開始=on-c13-none mode=ObservedEisu 列=[41 08 F2 F0 F2]
-    step#24 vk=0xF2: 予測 open=true かな=false (effect=PredictedEffect { open: Some(true), mode: None } track=KeyTrack { conv: None, stage: None }) ／ 真値 open=true conv=0x19 None
-  5 件 [C] msime-native 観測可能=true 押す前=off-c10-none キー=0xF3 機序=閉の間の持ち越し←段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できる窓］
-    最短 開始=on-c13-none mode=ObservedEisu 列=[41 08 F2 F0 F3]
-    step#24 vk=0xF3: 予測 open=true かな=false (effect=PredictedEffect { open: Some(true), mode: None } track=KeyTrack { conv: None, stage: None }) ／ 真値 open=true conv=0x19 None
-  5 件 [C] msime-native 観測可能=true 押す前=off-c19-none キー=0x16 機序=閉の間の持ち越し←段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できる窓］
-    最短 開始=on-c13-none mode=ObservedEisu 列=[41 08 F2 F3 16]
-    step#24 vk=0x16: 予測 open=true かな=false (effect=PredictedEffect { open: Some(true), mode: None } track=KeyTrack { conv: None, stage: None }) ／ 真値 open=true conv=0x19 None
-  5 件 [C] msime-native 観測可能=true 押す前=off-c19-none キー=0x19 機序=閉の間の持ち越し←段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できる窓］
-    最短 開始=on-c13-none mode=ObservedEisu 列=[41 08 F2 F3 19]
-    step#24 vk=0x19: 予測 open=true かな=false (effect=PredictedEffect { open: Some(true), mode: None } track=KeyTrack { conv: None, stage: None }) ／ 真値 open=true conv=0x19 None
-  5 件 [C] msime-native 観測可能=true 押す前=off-c19-none キー=0x1C 機序=閉の間の持ち越し←段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できる窓］
-    最短 開始=on-c13-none mode=ObservedEisu 列=[41 08 F2 F3 1C]
-    step#24 vk=0x1C: 予測 open=true かな=false (effect=PredictedEffect { open: Some(true), mode: None } track=KeyTrack { conv: None, stage: None }) ／ 真値 open=true conv=0x19 None
-  5 件 [C] msime-native 観測可能=true 押す前=off-c19-none キー=0xF0 機序=閉の間の持ち越し←段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できる窓］
-    最短 開始=on-c13-none mode=ObservedEisu 列=[41 08 F2 F3 F0]
-    step#24 vk=0xF0: 予測 open=true かな=false (effect=PredictedEffect { open: Some(true), mode: None } track=KeyTrack { conv: None, stage: None }) ／ 真値 open=true conv=0x19 None
-  5 件 [C] msime-native 観測可能=true 押す前=off-c19-none キー=0xF1 機序=閉の間の持ち越し←段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できる窓］
-    最短 開始=on-c13-none mode=ObservedEisu 列=[41 08 F2 F3 F1]
-    step#24 vk=0xF1: 予測 open=true かな=false (effect=PredictedEffect { open: Some(true), mode: None } track=KeyTrack { conv: None, stage: None }) ／ 真値 open=true conv=0x19 None
-  5 件 [C] msime-native 観測可能=true 押す前=off-c19-none キー=0xF2 機序=閉の間の持ち越し←段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できる窓］
-    最短 開始=on-c13-none mode=ObservedEisu 列=[41 08 F2 F3 F2]
-    step#24 vk=0xF2: 予測 open=true かな=false (effect=PredictedEffect { open: Some(true), mode: None } track=KeyTrack { conv: None, stage: None }) ／ 真値 open=true conv=0x19 None
-  5 件 [C] msime-native 観測可能=true 押す前=off-c19-none キー=0xF3 機序=閉の間の持ち越し←段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できる窓］
-    最短 開始=on-c13-none mode=ObservedEisu 列=[41 08 F2 F3 F3]
-    step#24 vk=0xF3: 予測 open=true かな=false (effect=PredictedEffect { open: Some(true), mode: None } track=KeyTrack { conv: None, stage: None }) ／ 真値 open=true conv=0x19 None
-  5 件 [C] msime-native 観測可能=true 押す前=off-c1B-none キー=0x16 機序=閉の間の持ち越し←段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できる窓］
-    最短 開始=on-c13-none mode=ObservedEisu 列=[41 08 F2 1D F3 16]
+[msime-native 観測可能=true] 抽象状態=97 食い違い=152 種類=37
+  2 件 [P] msime-native 観測可能=true 押す前=off-c10-none キー=0x08 機序=入力中とみなして閉の読みを保留した（追跡の段階が入力中のまま。ADR-295）
+    最短 開始=on-c13-none mode=ObservedRomaji 列=[41 08 F0 08]
+    step#20 vk=0x08: 予測 open=true かな=true (effect=PredictedEffect { open: None, mode: None } track=KeyTrack { conv: None, stage: Indeterminate }) ／ 真値 open=false conv=0x10 None
+  3 件 [C] msime-native 観測可能=true 押す前=off-c10-none キー=0x16 機序=閉の間の持ち越し←段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できる窓］
+    最短 開始=on-c13-none mode=ObservedEisu 列=[41 08 F2 F0 08 16]
     step#28 vk=0x16: 予測 open=true かな=false (effect=PredictedEffect { open: Some(true), mode: None } track=KeyTrack { conv: None, stage: None }) ／ 真値 open=true conv=0x19 None
-  5 件 [C] msime-native 観測可能=true 押す前=off-c1B-none キー=0x19 機序=閉の間の持ち越し←段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できる窓］
-    最短 開始=on-c13-none mode=ObservedEisu 列=[41 08 F2 1D F3 19]
-    step#28 vk=0x19: 予測 open=true かな=false (effect=PredictedEffect { open: Some(true), mode: None } track=KeyTrack { conv: None, stage: None }) ／ 真値 open=true conv=0x1B None
-  5 件 [C] msime-native 観測可能=true 押す前=off-c1B-none キー=0x1C 機序=閉の間の持ち越し←段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できる窓］
-    最短 開始=on-c13-none mode=ObservedEisu 列=[41 08 F2 1D F3 1C]
-    step#28 vk=0x1C: 予測 open=true かな=false (effect=PredictedEffect { open: Some(true), mode: None } track=KeyTrack { conv: None, stage: None }) ／ 真値 open=true conv=0x1B None
-  5 件 [C] msime-native 観測可能=true 押す前=off-c1B-none キー=0xF0 機序=閉の間の持ち越し←段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できる窓］
-    最短 開始=on-c13-none mode=ObservedEisu 列=[41 08 F2 1D F3 F0]
-    step#28 vk=0xF0: 予測 open=true かな=false (effect=PredictedEffect { open: Some(true), mode: None } track=KeyTrack { conv: None, stage: None }) ／ 真値 open=true conv=0x1B None
-  5 件 [C] msime-native 観測可能=true 押す前=off-c1B-none キー=0xF1 機序=閉の間の持ち越し←段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できる窓］
-    最短 開始=on-c13-none mode=ObservedEisu 列=[41 08 F2 1D F3 F1]
-    step#28 vk=0xF1: 予測 open=true かな=false (effect=PredictedEffect { open: Some(true), mode: None } track=KeyTrack { conv: None, stage: None }) ／ 真値 open=true conv=0x1B None
-  5 件 [C] msime-native 観測可能=true 押す前=off-c1B-none キー=0xF2 機序=閉の間の持ち越し←段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できる窓］
-    最短 開始=on-c13-none mode=ObservedEisu 列=[41 08 F2 1D F3 F2]
-    step#28 vk=0xF2: 予測 open=true かな=false (effect=PredictedEffect { open: Some(true), mode: None } track=KeyTrack { conv: None, stage: None }) ／ 真値 open=true conv=0x1B None
-  5 件 [C] msime-native 観測可能=true 押す前=off-c1B-none キー=0xF3 機序=閉の間の持ち越し←段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できる窓］
-    最短 開始=on-c13-none mode=ObservedEisu 列=[41 08 F2 1D F3 F3]
-    step#28 vk=0xF3: 予測 open=true かな=false (effect=PredictedEffect { open: Some(true), mode: None } track=KeyTrack { conv: None, stage: None }) ／ 真値 open=true conv=0x1B None
-  6 件 [C] msime-native 観測可能=true 押す前=on-c19-none キー=0x1A 機序=段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できる窓］
+  3 件 [C] msime-native 観測可能=true 押す前=off-c10-none キー=0x19 機序=閉の間の持ち越し←段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できる窓］
+    最短 開始=on-c13-none mode=ObservedEisu 列=[41 08 F2 F0 08 19]
+    step#28 vk=0x19: 予測 open=true かな=false (effect=PredictedEffect { open: Some(true), mode: None } track=KeyTrack { conv: None, stage: None }) ／ 真値 open=true conv=0x19 None
+  6 件 [P] msime-native 観測可能=true 押す前=off-c10-none キー=0x1B 機序=入力中とみなして閉の読みを保留した（追跡の段階が入力中のまま。ADR-295）
+    最短 開始=on-c13-none mode=ObservedRomaji 列=[41 08 F0 1B]
+    step#20 vk=0x1B: 予測 open=true かな=true (effect=PredictedEffect { open: None, mode: None } track=KeyTrack { conv: None, stage: None }) ／ 真値 open=false conv=0x10 None
+  3 件 [C] msime-native 観測可能=true 押す前=off-c10-none キー=0x1C 機序=閉の間の持ち越し←段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できる窓］
+    最短 開始=on-c13-none mode=ObservedEisu 列=[41 08 F2 F0 08 1C]
+    step#28 vk=0x1C: 予測 open=true かな=false (effect=PredictedEffect { open: Some(true), mode: None } track=KeyTrack { conv: None, stage: None }) ／ 真値 open=true conv=0x19 None
+  4 件 [P] msime-native 観測可能=true 押す前=off-c10-none キー=0x41 機序=入力中とみなして閉の読みを保留した（追跡の段階が入力中のまま。ADR-295）
+    最短 開始=on-c13-none mode=ObservedEisu 列=[41 08 F2 1C F0 41]
+    step#28 vk=0x41: 予測 open=true かな=false (effect=PredictedEffect { open: None, mode: None } track=KeyTrack { conv: Some(C10), stage: Typing }) ／ 真値 open=false conv=0x10 None
+  3 件 [C] msime-native 観測可能=true 押す前=off-c10-none キー=0xF0 機序=閉の間の持ち越し←段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できる窓］
+    最短 開始=on-c13-none mode=ObservedEisu 列=[41 08 F2 F0 08 F0]
+    step#28 vk=0xF0: 予測 open=true かな=false (effect=PredictedEffect { open: Some(true), mode: None } track=KeyTrack { conv: None, stage: None }) ／ 真値 open=true conv=0x19 None
+  3 件 [C] msime-native 観測可能=true 押す前=off-c10-none キー=0xF1 機序=閉の間の持ち越し←段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できる窓］
+    最短 開始=on-c13-none mode=ObservedEisu 列=[41 08 F2 F0 08 F1]
+    step#28 vk=0xF1: 予測 open=true かな=false (effect=PredictedEffect { open: Some(true), mode: None } track=KeyTrack { conv: None, stage: None }) ／ 真値 open=true conv=0x19 None
+  3 件 [C] msime-native 観測可能=true 押す前=off-c10-none キー=0xF2 機序=閉の間の持ち越し←段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できる窓］
+    最短 開始=on-c13-none mode=ObservedEisu 列=[41 08 F2 F0 08 F2]
+    step#28 vk=0xF2: 予測 open=true かな=false (effect=PredictedEffect { open: Some(true), mode: None } track=KeyTrack { conv: None, stage: None }) ／ 真値 open=true conv=0x19 None
+  3 件 [C] msime-native 観測可能=true 押す前=off-c10-none キー=0xF3 機序=閉の間の持ち越し←段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できる窓］
+    最短 開始=on-c13-none mode=ObservedEisu 列=[41 08 F2 F0 08 F3]
+    step#28 vk=0xF3: 予測 open=true かな=false (effect=PredictedEffect { open: Some(true), mode: None } track=KeyTrack { conv: None, stage: None }) ／ 真値 open=true conv=0x19 None
+  1 件 [P] msime-native 観測可能=true 押す前=off-c13-none キー=0x41 機序=入力中とみなして閉の読みを保留した（追跡の段階が入力中のまま。ADR-295）
+    最短 開始=on-c13-none mode=ObservedRomaji 列=[41 08 F2 F1 1D F3 41]
+    step#32 vk=0x41: 予測 open=true かな=true (effect=PredictedEffect { open: None, mode: None } track=KeyTrack { conv: None, stage: Typing }) ／ 真値 open=false conv=0x13 None
+  1 件 [P] msime-native 観測可能=true 押す前=off-c19-none キー=0x08 機序=入力中とみなして閉の読みを保留した（追跡の段階が入力中のまま。ADR-295）
+    最短 開始=on-c13-none mode=ObservedEisu 列=[41 08 F2 F3 08]
+    step#24 vk=0x08: 予測 open=true かな=false (effect=PredictedEffect { open: None, mode: None } track=KeyTrack { conv: Some(C10), stage: Indeterminate }) ／ 真値 open=false conv=0x19 None
+  3 件 [C] msime-native 観測可能=true 押す前=off-c19-none キー=0x16 機序=閉の間の持ち越し←段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できる窓］
+    最短 開始=on-c13-none mode=ObservedEisu 列=[41 08 F2 F3 08 16]
+    step#28 vk=0x16: 予測 open=true かな=false (effect=PredictedEffect { open: Some(true), mode: None } track=KeyTrack { conv: None, stage: None }) ／ 真値 open=true conv=0x19 None
+  3 件 [C] msime-native 観測可能=true 押す前=off-c19-none キー=0x19 機序=閉の間の持ち越し←段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できる窓］
+    最短 開始=on-c13-none mode=ObservedEisu 列=[41 08 F2 F3 08 19]
+    step#28 vk=0x19: 予測 open=true かな=false (effect=PredictedEffect { open: Some(true), mode: None } track=KeyTrack { conv: None, stage: None }) ／ 真値 open=true conv=0x19 None
+  4 件 [P] msime-native 観測可能=true 押す前=off-c19-none キー=0x1B 機序=入力中とみなして閉の読みを保留した（追跡の段階が入力中のまま。ADR-295）
+    最短 開始=on-c13-none mode=ObservedEisu 列=[41 08 F2 F3 1B]
+    step#24 vk=0x1B: 予測 open=true かな=false (effect=PredictedEffect { open: None, mode: None } track=KeyTrack { conv: Some(C10), stage: None }) ／ 真値 open=false conv=0x19 None
+  3 件 [C] msime-native 観測可能=true 押す前=off-c19-none キー=0x1C 機序=閉の間の持ち越し←段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できる窓］
+    最短 開始=on-c13-none mode=ObservedEisu 列=[41 08 F2 F3 08 1C]
+    step#28 vk=0x1C: 予測 open=true かな=false (effect=PredictedEffect { open: Some(true), mode: None } track=KeyTrack { conv: None, stage: None }) ／ 真値 open=true conv=0x19 None
+  3 件 [P] msime-native 観測可能=true 押す前=off-c19-none キー=0x41 機序=入力中とみなして閉の読みを保留した（追跡の段階が入力中のまま。ADR-295）
+    最短 開始=on-c13-none mode=ObservedEisu 列=[41 08 F2 1C F3 41]
+    step#28 vk=0x41: 予測 open=true かな=false (effect=PredictedEffect { open: None, mode: None } track=KeyTrack { conv: Some(C10), stage: Typing }) ／ 真値 open=false conv=0x19 None
+  3 件 [C] msime-native 観測可能=true 押す前=off-c19-none キー=0xF0 機序=閉の間の持ち越し←段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できる窓］
+    最短 開始=on-c13-none mode=ObservedEisu 列=[41 08 F2 F3 08 F0]
+    step#28 vk=0xF0: 予測 open=true かな=false (effect=PredictedEffect { open: Some(true), mode: None } track=KeyTrack { conv: None, stage: None }) ／ 真値 open=true conv=0x19 None
+  3 件 [C] msime-native 観測可能=true 押す前=off-c19-none キー=0xF1 機序=閉の間の持ち越し←段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できる窓］
+    最短 開始=on-c13-none mode=ObservedEisu 列=[41 08 F2 F3 08 F1]
+    step#28 vk=0xF1: 予測 open=true かな=false (effect=PredictedEffect { open: Some(true), mode: None } track=KeyTrack { conv: None, stage: None }) ／ 真値 open=true conv=0x19 None
+  3 件 [C] msime-native 観測可能=true 押す前=off-c19-none キー=0xF2 機序=閉の間の持ち越し←段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できる窓］
+    最短 開始=on-c13-none mode=ObservedEisu 列=[41 08 F2 F3 08 F2]
+    step#28 vk=0xF2: 予測 open=true かな=false (effect=PredictedEffect { open: Some(true), mode: None } track=KeyTrack { conv: None, stage: None }) ／ 真値 open=true conv=0x19 None
+  3 件 [C] msime-native 観測可能=true 押す前=off-c19-none キー=0xF3 機序=閉の間の持ち越し←段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できる窓］
+    最短 開始=on-c13-none mode=ObservedEisu 列=[41 08 F2 F3 08 F3]
+    step#28 vk=0xF3: 予測 open=true かな=false (effect=PredictedEffect { open: Some(true), mode: None } track=KeyTrack { conv: None, stage: None }) ／ 真値 open=true conv=0x19 None
+  1 件 [P] msime-native 観測可能=true 押す前=off-c1B-none キー=0x08 機序=入力中とみなして閉の読みを保留した（追跡の段階が入力中のまま。ADR-295）
+    最短 開始=on-c13-none mode=ObservedEisu 列=[41 08 F2 F1 F3 08]
+    step#28 vk=0x08: 予測 open=true かな=false (effect=PredictedEffect { open: None, mode: None } track=KeyTrack { conv: Some(C10), stage: Indeterminate }) ／ 真値 open=false conv=0x1B None
+  3 件 [C] msime-native 観測可能=true 押す前=off-c1B-none キー=0x16 機序=閉の間の持ち越し←段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できる窓］
+    最短 開始=on-c13-none mode=ObservedEisu 列=[41 08 F2 F1 F3 08 16]
+    step#32 vk=0x16: 予測 open=true かな=false (effect=PredictedEffect { open: Some(true), mode: None } track=KeyTrack { conv: None, stage: None }) ／ 真値 open=true conv=0x19 None
+  3 件 [C] msime-native 観測可能=true 押す前=off-c1B-none キー=0x19 機序=閉の間の持ち越し←段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できる窓］
+    最短 開始=on-c13-none mode=ObservedEisu 列=[41 08 F2 F1 F3 08 19]
+    step#32 vk=0x19: 予測 open=true かな=false (effect=PredictedEffect { open: Some(true), mode: None } track=KeyTrack { conv: None, stage: None }) ／ 真値 open=true conv=0x1B None
+  4 件 [P] msime-native 観測可能=true 押す前=off-c1B-none キー=0x1B 機序=入力中とみなして閉の読みを保留した（追跡の段階が入力中のまま。ADR-295）
+    最短 開始=on-c13-none mode=ObservedEisu 列=[41 08 F2 1D F3 1B]
+    step#28 vk=0x1B: 予測 open=true かな=false (effect=PredictedEffect { open: None, mode: None } track=KeyTrack { conv: Some(C10), stage: None }) ／ 真値 open=false conv=0x1B None
+  3 件 [C] msime-native 観測可能=true 押す前=off-c1B-none キー=0x1C 機序=閉の間の持ち越し←段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できる窓］
+    最短 開始=on-c13-none mode=ObservedEisu 列=[41 08 F2 F1 F3 08 1C]
+    step#32 vk=0x1C: 予測 open=true かな=false (effect=PredictedEffect { open: Some(true), mode: None } track=KeyTrack { conv: None, stage: None }) ／ 真値 open=true conv=0x1B None
+  3 件 [P] msime-native 観測可能=true 押す前=off-c1B-none キー=0x41 機序=入力中とみなして閉の読みを保留した（追跡の段階が入力中のまま。ADR-295）
+    最短 開始=on-c13-none mode=ObservedEisu 列=[41 08 F2 1D F3 41]
+    step#28 vk=0x41: 予測 open=true かな=false (effect=PredictedEffect { open: None, mode: None } track=KeyTrack { conv: Some(C10), stage: Typing }) ／ 真値 open=false conv=0x1B None
+  3 件 [C] msime-native 観測可能=true 押す前=off-c1B-none キー=0xF0 機序=閉の間の持ち越し←段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できる窓］
+    最短 開始=on-c13-none mode=ObservedEisu 列=[41 08 F2 F1 F3 08 F0]
+    step#32 vk=0xF0: 予測 open=true かな=false (effect=PredictedEffect { open: Some(true), mode: None } track=KeyTrack { conv: None, stage: None }) ／ 真値 open=true conv=0x1B None
+  3 件 [C] msime-native 観測可能=true 押す前=off-c1B-none キー=0xF1 機序=閉の間の持ち越し←段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できる窓］
+    最短 開始=on-c13-none mode=ObservedEisu 列=[41 08 F2 F1 F3 08 F1]
+    step#32 vk=0xF1: 予測 open=true かな=false (effect=PredictedEffect { open: Some(true), mode: None } track=KeyTrack { conv: None, stage: None }) ／ 真値 open=true conv=0x1B None
+  3 件 [C] msime-native 観測可能=true 押す前=off-c1B-none キー=0xF2 機序=閉の間の持ち越し←段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できる窓］
+    最短 開始=on-c13-none mode=ObservedEisu 列=[41 08 F2 F1 F3 08 F2]
+    step#32 vk=0xF2: 予測 open=true かな=false (effect=PredictedEffect { open: Some(true), mode: None } track=KeyTrack { conv: None, stage: None }) ／ 真値 open=true conv=0x1B None
+  3 件 [C] msime-native 観測可能=true 押す前=off-c1B-none キー=0xF3 機序=閉の間の持ち越し←段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できる窓］
+    最短 開始=on-c13-none mode=ObservedEisu 列=[41 08 F2 F1 F3 08 F3]
+    step#32 vk=0xF3: 予測 open=true かな=false (effect=PredictedEffect { open: Some(true), mode: None } track=KeyTrack { conv: None, stage: None }) ／ 真値 open=true conv=0x1B None
+ 10 件 [C] msime-native 観測可能=true 押す前=on-c19-none キー=0x1A 機序=段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できる窓］
     最短 開始=on-c13-none mode=ObservedRomaji 列=[41 08 F2 1A]
     step#20 vk=0x1A: 予測 open=true かな=false (effect=PredictedEffect { open: None, mode: Some(ObservedEisu) } track=KeyTrack { conv: Some(C10), stage: Typing }) ／ 真値 open=false conv=0x19 None
-  6 件 [C] msime-native 観測可能=true 押す前=on-c19-none キー=0xF0 機序=段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できる窓］
+ 10 件 [C] msime-native 観測可能=true 押す前=on-c19-none キー=0xF0 機序=段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できる窓］
     最短 開始=on-c13-none mode=ObservedRomaji 列=[41 08 F2 F0]
     step#20 vk=0xF0: 予測 open=true かな=false (effect=PredictedEffect { open: None, mode: Some(ObservedEisu) } track=KeyTrack { conv: Some(C10), stage: Typing }) ／ 真値 open=false conv=0x10 None
-  6 件 [C] msime-native 観測可能=true 押す前=on-c19-none キー=0xF3 機序=段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できる窓］
+ 10 件 [C] msime-native 観測可能=true 押す前=on-c19-none キー=0xF3 機序=段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できる窓］
     最短 開始=on-c13-none mode=ObservedRomaji 列=[41 08 F2 F3]
     step#20 vk=0xF3: 予測 open=true かな=false (effect=PredictedEffect { open: None, mode: Some(ObservedEisu) } track=KeyTrack { conv: Some(C10), stage: Typing }) ／ 真値 open=false conv=0x19 None
-  6 件 [C] msime-native 観測可能=true 押す前=on-c1B-none キー=0x1A 機序=段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できる窓］
+ 10 件 [C] msime-native 観測可能=true 押す前=on-c1B-none キー=0x1A 機序=段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できる窓］
     最短 開始=on-c13-none mode=ObservedRomaji 列=[41 08 F2 1D 1A]
     step#24 vk=0x1A: 予測 open=true かな=false (effect=PredictedEffect { open: None, mode: Some(ObservedEisu) } track=KeyTrack { conv: Some(C10), stage: ConvMuhenkan }) ／ 真値 open=false conv=0x1B None
-  6 件 [C] msime-native 観測可能=true 押す前=on-c1B-none キー=0xF0 機序=段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できる窓］
+ 10 件 [C] msime-native 観測可能=true 押す前=on-c1B-none キー=0xF0 機序=段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できる窓］
     最短 開始=on-c13-none mode=ObservedRomaji 列=[41 08 F2 1D F0]
     step#24 vk=0xF0: 予測 open=true かな=false (effect=PredictedEffect { open: None, mode: Some(ObservedEisu) } track=KeyTrack { conv: Some(C10), stage: ConvMuhenkan }) ／ 真値 open=false conv=0x10 None
-  6 件 [C] msime-native 観測可能=true 押す前=on-c1B-none キー=0xF3 機序=段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できる窓］
+ 10 件 [C] msime-native 観測可能=true 押す前=on-c1B-none キー=0xF3 機序=段階のずれ 起点=0x08（押す前=Typing・予測なし）［入力中を観測できる窓］
     最短 開始=on-c13-none mode=ObservedRomaji 列=[41 08 F2 1D F3]
     step#24 vk=0xF3: 予測 open=true かな=false (effect=PredictedEffect { open: None, mode: Some(ObservedEisu) } track=KeyTrack { conv: Some(C10), stage: ConvMuhenkan }) ／ 真値 open=false conv=0x1B None

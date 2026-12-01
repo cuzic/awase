@@ -76,6 +76,11 @@ pub struct ImeStateHub {
     /// 既定は常に不明（テスト・閉ループ）。
     foreground_scope_source: fn() -> crate::state::foreground_scope::ForegroundScope,
 
+    /// ADR-295: 「入力中かもしれない」証拠のうち OS 側のもの(観測の composing・GJI の候補窓・直近の GJI の書き込み)の読み口。
+    /// 引数は今の tick(ms)。実機は殻(`shell.rs`)が TSF の観測を読む関数を渡す。既定は全部偽(テスト・閉ループ)。
+    /// 追跡の段階(旧・Z)はハブ自身が持つので、ここの値ではなく [`Self::composition_evidence_at`] が埋める。
+    composition_source: fn(u64) -> crate::state::composition_evidence::CompositionEvidence,
+
     /// エンジンが明示的 IME ON/OFF を適用した最終時刻 (tick_ms)。0 = 未操作。
     ///
     /// `handle_engine_set_open` が実際に apply を実行したときに更新される。
@@ -233,6 +238,9 @@ impl ImeStateHub {
             last_user_explicit_off_ms: 0,
             last_user_explicit_off_pid: 0,
             foreground_scope_source: || crate::state::foreground_scope::ForegroundScope::INVALID,
+            composition_source: |_| {
+                crate::state::composition_evidence::CompositionEvidence::default()
+            },
             last_explicit_ime_action_ms: 0,
             press_axes: None,
             conv_read_ok_scope: None,
@@ -276,6 +284,12 @@ impl ImeStateHub {
     /// (呼び出し元が旧の reduce の結果を見てから [`Self::scope_shadow_after_dispatch`] で渡す)。issue #948・#949 の
     /// 直接観測の入力モードの読み(`follow_direct_read_in_scope`)だけが使う(`architecture_guard` が 1 件に固定)。
     fn dispatch_event_with_scope(&mut self, event: ImeEvent, tick_ms: TickMs, route: ScopeRoute) {
+        // ADR-295: 入力中・変換中の IMM 系の「閉」の読みは、旧の belief にも候補 Z にも入れない(記録もしない)。
+        if let ImeEvent::ObserverReported(o) = &event {
+            if self.holds_closed_read_while_composing(o.source(), o.open(), tick_ms.0, "observed") {
+                return;
+            }
+        }
         // ユーザー明示の IME OFF/ON を永続タイムスタンプに反映する。
         // FocusChanged で last_intent がクリアされても guard が機能し続けるよう、
         // ImeStateHub 側で独自に保持する。
@@ -792,6 +806,17 @@ impl ImeStateHub {
         accepted: crate::state::probe_admission::AcceptedObservation,
         scope: crate::state::foreground_scope::ForegroundScope,
     ) -> Option<bool> {
+        // ADR-295: 入力中の閉の読みは監視窓にも照合しない(基準値・直近の読みを動かさず、入力の終了後の読みで変化を見る)。
+        if read == Some(false)
+            && self.holds_closed_read_while_composing(
+                ObservationSource::ObserverPoll,
+                false,
+                now_ms,
+                "external-change",
+            )
+        {
+            return None;
+        }
         let verdict = self.external_change_watch.observe(
             scope,
             now_ms,
@@ -909,6 +934,18 @@ impl ImeStateHub {
         );
         if let (crate::state::ime_kind::ImeKindId::Gji, Some((_, axes))) = (kind, press_axes) {
             follow = super::external_change_watch::mask_follow_by_press_axes(follow, axes);
+        }
+        // ADR-295(BUG-219 型): 入力中の閉の追随は、観測の記録だけでなく意図の削除・`desired_open` の揃え
+        // (`pass_through_observed`)もしない。開閉の軸だけを外し、入力モードの軸は今までどおり。
+        if follow.open == Some(false)
+            && self.holds_closed_read_while_composing(
+                ObservationSource::ObserverPoll,
+                false,
+                now_ms,
+                "direct-follow",
+            )
+        {
+            follow.open = None;
         }
         if follow.is_none() {
             return None;
@@ -1387,6 +1424,61 @@ impl ImeStateHub {
     ) -> Self {
         self.foreground_scope_source = source;
         self
+    }
+
+    /// ADR-295: 「入力中かもしれない」証拠のうち OS 側のものの読み口を差し替える。実機は殻(`shell.rs`)が渡す。
+    #[must_use]
+    pub(crate) fn with_composition_source(
+        mut self,
+        source: fn(u64) -> crate::state::composition_evidence::CompositionEvidence,
+    ) -> Self {
+        self.composition_source = source;
+        self
+    }
+
+    /// ADR-295: テスト用に OS 側の証拠の読み口を差し替える。
+    #[cfg(test)]
+    pub(crate) fn set_composition_source_for_test(
+        &mut self,
+        source: fn(u64) -> crate::state::composition_evidence::CompositionEvidence,
+    ) {
+        self.composition_source = source;
+    }
+
+    /// ADR-295(ADR-294 決定2 と同じ証拠): 今「入力中かもしれない」証拠。OS 側の読み口の値に、旧の belief と候補 Z の
+    /// 追跡の段階を足す。
+    pub(crate) fn composition_evidence_at(
+        &self,
+        now_ms: u64,
+    ) -> crate::state::composition_evidence::CompositionEvidence {
+        crate::state::composition_evidence::CompositionEvidence {
+            tracked_stage: self.shadow_model.key_track().stage,
+            z_tracked_stage: self.scope_shadow.view().track.stage,
+            ..(self.composition_source)(now_ms)
+        }
+    }
+
+    /// ADR-295: この開閉の読みを、入力中なので belief(旧・Z の両方)に入れず捨てるか。捨てるときはログに残す。
+    /// 判断は核の `composition_evidence::holds_closed_read`。
+    fn holds_closed_read_while_composing(
+        &self,
+        source: ObservationSource,
+        open: bool,
+        now_ms: u64,
+        via: &'static str,
+    ) -> bool {
+        if open || !crate::state::composition_evidence::is_held_imm_source(source) {
+            return false;
+        }
+        let evidence = self.composition_evidence_at(now_ms);
+        let held = crate::state::composition_evidence::holds_closed_read(source, open, &evidence);
+        if held {
+            tracing::info!(
+                "[hold-closed-composing] via={via} source={source:?} evidence={evidence:?}: \
+                 入力中の IMM 系の閉の読みを belief に入れない。入力の終了後の読みで決める (ADR-295)"
+            );
+        }
+        held
     }
 
     /// 共有メモリ（`MozcShm`）の観測の `(開閉, 観測からの経過 ms, 失効済みか)`。観測が無ければ `None`。
@@ -6302,6 +6394,210 @@ mod tests {
         );
         dispatch_focus_changed(&mut ps, TARGET_HWND, 1, 0);
         assert!(!ps.ime.conv_read_ok_in_scope(a), "FocusChanged で失効する");
+    }
+
+    // ── ADR-295: 入力中・変換中の IMM 系の閉の読みを belief に入れない ──
+
+    mod adr295 {
+        use super::*;
+        use crate::state::composition_evidence::CompositionEvidence;
+        use crate::state::key_effect_predictor::{KeyTrack, PredictedEffect, Prediction, Stage};
+        use crate::state::scope_belief::WindowFacts;
+
+        const READABLE: WindowFacts = WindowFacts {
+            imm_trusted: true,
+            inherit_open_on_entry: false,
+            new_thread: false,
+            on_lean: true,
+        };
+
+        fn track(ps: &mut PlatformState, stage: Stage, tick_ms: u64) {
+            ps.ime.apply_key_effect_prediction(
+                Prediction {
+                    effect: PredictedEffect {
+                        open: None,
+                        mode: None,
+                    },
+                    track: KeyTrack { conv: None, stage },
+                },
+                TickMs(tick_ms),
+            );
+        }
+
+        /// 読める窓: 開を読んでいる状態(旧・Z とも開)から始める。
+        fn setup() -> PlatformState {
+            let mut ps = ps_for_test();
+            dispatch_focus_changed(&mut ps, TARGET_HWND, 1, 0);
+            ps.ime.scope_shadow_focus(7, READABLE, TickMs(0));
+            ps.ime.scope_shadow_end_focus(TickMs(0));
+            ps.ime
+                .write_observer_poll(true, TickMs(100), follow_fence());
+            assert!(ps.ime.effective_open_at(TickMs(110)));
+            assert!(ps.ime.scope_shadow_view().open);
+            ps
+        }
+
+        fn both_open(ps: &PlatformState, t: u64) -> (bool, bool) {
+            (
+                ps.ime.effective_open_at(TickMs(t)),
+                ps.ime.scope_shadow_view().open,
+            )
+        }
+
+        /// 入力中(追跡の段階 Typing)の ObserverPoll(Medium)の閉は、旧にも Z にも入らない。入力の終了(段階 None)の後の
+        /// 新しい閉の読みは今までどおり採る(保留した読みを後で採るのではなく、次の読みで決める)。
+        #[test]
+        fn closed_poll_while_typing_is_held_and_next_read_after_input_is_taken() {
+            let mut ps = setup();
+            track(&mut ps, Stage::Typing, 200);
+            ps.ime
+                .write_observer_poll(false, TickMs(300), follow_fence());
+            assert_eq!(both_open(&ps, 310), (true, true), "入力中の閉は保留");
+            // 開の読みは入力中でも今までどおり入る。
+            ps.ime
+                .write_observer_poll(true, TickMs(320), follow_fence());
+            assert_eq!(both_open(&ps, 330), (true, true));
+            // 入力の終了(Enter で段階 None)。保留した閉は採らない(捨てた)。
+            track(&mut ps, Stage::None, 400);
+            assert_eq!(
+                both_open(&ps, 410),
+                (true, true),
+                "捨てた読みは後で効かない"
+            );
+            ps.ime
+                .write_observer_poll(false, TickMs(500), follow_fence());
+            assert_eq!(both_open(&ps, 510), (false, false), "入力の後の閉は採る");
+        }
+
+        /// 入力中でないときの閉は今までどおり採る(旧・Z とも)。
+        #[test]
+        fn closed_read_without_composition_is_taken_as_before() {
+            let mut ps = setup();
+            ps.ime
+                .write_imm_cross_probe(false, TickMs(300), follow_fence());
+            assert_eq!(both_open(&ps, 310), (false, false));
+        }
+
+        /// BUG-223(a) 型と journal の監査の型(GJI の入力中、読める窓で ObserverPoll と ImmCrossProbe〈High〉が
+        /// 20 秒で 48 回「閉」を読んだ): どれも belief を閉に倒さない。証拠は OS 側(直近の GJI の書き込み)だけ。
+        #[test]
+        fn forty_eight_closed_reads_in_twenty_seconds_while_gji_composes_are_all_held() {
+            let mut ps = setup();
+            ps.ime
+                .set_composition_source_for_test(|_| CompositionEvidence {
+                    gji_recent_write: true,
+                    ..CompositionEvidence::default()
+                });
+            for i in 0..48u64 {
+                let t = 1_000 + i * 20_000 / 48;
+                if i % 2 == 0 {
+                    ps.ime.write_observer_poll(false, TickMs(t), follow_fence());
+                } else {
+                    ps.ime
+                        .write_imm_cross_probe(false, TickMs(t), follow_fence());
+                }
+                assert_eq!(both_open(&ps, t + 1), (true, true), "{i} 回目の閉");
+            }
+            // 入力が終わった(OS 側の証拠が消えた)後の ImmCrossProbe の閉は採る。
+            ps.ime
+                .set_composition_source_for_test(|_| CompositionEvidence::default());
+            ps.ime
+                .write_imm_cross_probe(false, TickMs(21_500), follow_fence());
+            assert_eq!(both_open(&ps, 21_510), (false, false));
+        }
+
+        /// 明示操作の閉は入力中でもすぐ効く(観測ではないので保留しない)。
+        #[test]
+        fn explicit_close_while_composing_takes_effect_immediately() {
+            let mut ps = setup();
+            ps.ime
+                .set_composition_source_for_test(|_| CompositionEvidence {
+                    observed_composing: true,
+                    ..CompositionEvidence::default()
+                });
+            dispatch_and_record_explicit_intent(&mut ps, false, 300);
+            assert!(!ps.ime.effective_open_at(TickMs(310)));
+            assert!(!ps.ime.scope_shadow_view().open);
+        }
+
+        /// BUG-219 型: 入力中に「変換」を押した後(段階 ConvHenkan)の直接観測の窓で「閉、conv=0x19」を読んでも、追随しない
+        /// (観測の記録・明示意図の削除・`desired_open` の揃えのどれもしない)。入力の終了後の同じ読みには今までどおり追随する。
+        #[test]
+        fn bug_219_direct_follow_closed_read_while_converting_is_not_followed() {
+            let mut ps = ps_for_test();
+            dispatch_focus_changed(&mut ps, TARGET_HWND, 1, 0);
+            dispatch_and_record_explicit_intent(&mut ps, true, 100);
+            track(&mut ps, Stage::ConvHenkan, 500);
+            ps.ime.arm_direct_external_change_watch_in_scope(
+                1000,
+                crate::state::external_change_watch::HoldAdmission::Unknown,
+                test_foreground_scope(),
+            );
+            let read = |ps: &mut PlatformState, t: u64| {
+                ps.ime.follow_direct_read_in_scope(
+                    Some(false),
+                    Some(0x19),
+                    t,
+                    TickMs(t),
+                    follow_fence(),
+                    crate::state::ime_kind::ImeKindId::Gji,
+                    test_foreground_scope(),
+                )
+            };
+            assert_eq!(read(&mut ps, 1032), None, "入力中の閉には追随しない");
+            assert!(ps.ime.effective_open_at(TickMs(1040)));
+            assert_eq!(ps.ime.last_external_change_ms(), 0);
+            // 入力の終了(確定で段階 None)の後の閉には追随する。
+            track(&mut ps, Stage::None, 1100);
+            assert_eq!(read(&mut ps, 1150), Some(direct_follow(Some(false), None)));
+            assert!(!ps.ime.effective_open_at(TickMs(1160)));
+        }
+
+        /// ADR-205 の監視窓: 入力中の閉の読みは基準値・直近の読みを動かさない。入力の終了後の閉の読みを変化として追随する。
+        #[test]
+        fn external_change_watch_ignores_closed_read_while_composing() {
+            let mut ps = ps_for_test();
+            dispatch_focus_changed(&mut ps, TARGET_HWND, 1, 0);
+            dispatch_and_record_explicit_intent(&mut ps, true, 100);
+            let scope = test_foreground_scope();
+            ps.ime.follow_external_change_in_scope(
+                Some(true),
+                900,
+                TickMs(900),
+                follow_fence(),
+                scope,
+            );
+            ps.ime.arm_external_change_watch_in_scope(1000, scope);
+            ps.ime
+                .set_composition_source_for_test(|_| CompositionEvidence {
+                    gji_candidate_visible: true,
+                    ..CompositionEvidence::default()
+                });
+            assert_eq!(
+                ps.ime.follow_external_change_in_scope(
+                    Some(false),
+                    1050,
+                    TickMs(1050),
+                    follow_fence(),
+                    scope
+                ),
+                None
+            );
+            assert!(ps.ime.effective_open_at(TickMs(1060)));
+            ps.ime
+                .set_composition_source_for_test(|_| CompositionEvidence::default());
+            assert_eq!(
+                ps.ime.follow_external_change_in_scope(
+                    Some(false),
+                    1100,
+                    TickMs(1100),
+                    follow_fence(),
+                    scope
+                ),
+                Some(false)
+            );
+            assert!(!ps.ime.effective_open_at(TickMs(1110)));
+        }
     }
 }
 
