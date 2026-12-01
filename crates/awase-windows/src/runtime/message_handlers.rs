@@ -1140,17 +1140,20 @@ pub(crate) unsafe fn handle_wm_app_tray(hwnd: HWND, lparam: LPARAM) {
         hwnd,
         lparam.0
     );
-    let (layout_names, current_layout_name, kana_lock_warned, update_check_enabled): (
+    let (layout_names, current_layout_name, kana_lock_warned, update_check_enabled, scope): (
         Vec<String>,
         String,
         bool,
         bool,
+        Option<crate::tray_recovery::ScopeRoot>,
     ) = with_app_ref(|app| {
         (
             app.layouts.iter().map(|e| e.name.clone()).collect(),
             app.platform.tray.current_layout_name().to_string(),
             app.platform.tray.kana_lock_warned(),
             app.update_check_enabled,
+            // ADR-294 決定8: 右クリックの時点のスコープ（メニューを開くとトレイの窓へ移るので、ここで控える）。
+            Some(app.current_scope_root()),
         )
     })
     .unwrap_or_default();
@@ -1162,6 +1165,7 @@ pub(crate) unsafe fn handle_wm_app_tray(hwnd: HWND, lparam: LPARAM) {
         crate::is_elevated(),
         kana_lock_warned,
         update_check_enabled,
+        scope.unwrap_or(crate::tray_recovery::ScopeRoot::Window(0)),
     );
 }
 
@@ -1189,7 +1193,8 @@ pub(crate) fn handle_wm_tray_restart_recovery(app: &mut Runtime, pid: u32, hwnd:
     tracing::info!(
         "[recovery-key] tray-restart: 控えた窓={passed:?} 今の持ち主={live_pid:?} → 宛先={target:?}"
     );
-    app.reset_all_for_recovery(target.map(|raw| HWND(raw as *mut core::ffi::c_void)));
+    // 比べるスコープは今のスコープ（起動時の実際の前面）。
+    app.reset_all_for_recovery(target.map(|raw| HWND(raw as *mut core::ffi::c_void)), None);
 }
 
 /// WM_COMMAND ハンドラ
@@ -1292,7 +1297,10 @@ pub(crate) unsafe fn handle_wm_command(wparam: WPARAM) {
             // （トレイの再起動の後の新しいプロセスと共有する）。
             // 宛先はメニューを開く前に控えた窓だけ（代わりの前面〈GetForegroundWindow〉はトレイ自身なので使わない。
             // 控えた窓が無ければ IME へは書かない。PR #965 の 5 回目のレビュー）。
-            let _ = with_app(|app| app.reset_all_for_recovery(tray::menu_target_hwnd()));
+            // 比べるスコープは右クリックの時点のもの（今のスコープは awase 自身のトレイの窓へ移っている）。
+            let _ = with_app(|app| {
+                app.reset_all_for_recovery(tray::menu_target_hwnd(), Some(tray::menu_scope_root()));
+            });
         }
         Some(tray::TrayCommand::KanaLockHelp) => tray::show_kana_lock_help_dialog(),
         Some(tray::TrayCommand::StartupWarnings) => tray::show_startup_warnings_dialog(),

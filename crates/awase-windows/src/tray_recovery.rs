@@ -7,7 +7,8 @@
 //! - 新しいプロセス: 引数があるときだけ([`parse_startup_recovery`])、メッセージループが動き出した後に単一の入口
 //!   `Runtime::reset_all_for_recovery` を呼ぶ。普通の起動(ログイン時の自動起動など、引数なし)では IME の状態を変えない。
 //!   渡された窓がもう無い・別のプロセスの窓になっていれば(UAC で数分待つことがある)宛先なし([`restart_recovery_target`])。
-//! - トレイの「状態をリセット」(再起動の後も同じ): 宛先の窓が無い・今のスコープの窓と違うときは belief を書かない
+//! - トレイの「状態をリセット」(再起動の後も同じ): 宛先の窓が無い・スコープの窓(トレイは右クリックの時点、再起動は今)と違う
+//!   ときは belief を書かない。スコープが awase 自身の窓なら無視する
 //!   ([`TrayResetScope`]。ADR-294 決定8)。
 
 use crate::cli_args::{
@@ -23,7 +24,7 @@ pub(crate) struct RestartTarget {
     pub pid: u32,
 }
 
-/// 新しいプロセスへ渡す引数(`Command::args` 用)。`prev` は今のプロセスの引数(実行ファイルを除く)で、前の再起動の組を除いて
+/// 新しいプロセスへ渡す引数(`Command::args` 用)。`prev` は今のプロセスの引数(実行ファイルを除く)で、前の再起動の組・`--exit-after` を除いて
 /// 引き継ぐ。今回の組は末尾に置く。`target` はメニューを開く前に控えた窓(無ければ `None` で `0 0`)。
 #[must_use]
 pub(crate) fn restart_args(prev: &[String], target: Option<RestartTarget>) -> Vec<String> {
@@ -85,7 +86,49 @@ pub(crate) const fn restart_recovery_target(
     }
 }
 
-/// トレイの「状態をリセット」の宛先と、今のスコープ(belief の行)の関係(ADR-294 決定8、所有者の決定 2026-12-01)。
+/// 比べるスコープ(belief の行)の窓。トレイの「状態をリセット」は右クリックの時点のスコープ(メニューを開くとスコープは
+/// awase 自身のトレイの窓へ移る。実機の awase.log で約 0.3 秒後に `awase_tray_window` へ移っていた、PR #968 の再レビュー)、
+/// 再起動の後の新しいプロセスは今のスコープ(起動時の実際の前面)。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ScopeRoot {
+    /// awase 以外の窓のトップレベル(`GetAncestor(GA_ROOT)`。`0` は不明)。
+    Window(usize),
+    /// awase 自身のプロセスの窓(トレイの窓など)。比較では無視する(違う窓の証拠にしない)。
+    Awase,
+}
+
+impl ScopeRoot {
+    /// スコープの窓の根とプロセスから決める(`self_pid` は awase 自身のプロセス ID)。
+    #[must_use]
+    pub(crate) const fn of(root: usize, pid: u32, self_pid: u32) -> Self {
+        if pid != 0 && pid == self_pid {
+            Self::Awase
+        } else {
+            Self::Window(root)
+        }
+    }
+
+    /// 右クリックの時点で控えるための 1 語の符号(`AtomicIsize`)。`-1` は awase 自身。
+    #[must_use]
+    pub(crate) const fn encode(self) -> isize {
+        match self {
+            Self::Awase => -1,
+            Self::Window(root) => root.cast_signed(),
+        }
+    }
+
+    /// [`Self::encode`] の逆。
+    #[must_use]
+    pub(crate) const fn decode(raw: isize) -> Self {
+        if raw == -1 {
+            Self::Awase
+        } else {
+            Self::Window(raw.cast_unsigned())
+        }
+    }
+}
+
+/// トレイの「状態をリセット」の宛先と、スコープ(belief の行)の関係(ADR-294 決定8、所有者の決定 2026-12-01)。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TrayResetScope {
     /// 宛先の窓が無い。IME へも belief へも書かない。
@@ -98,13 +141,15 @@ pub(crate) enum TrayResetScope {
 }
 
 impl TrayResetScope {
-    /// 控えた窓のトップレベル(`GetAncestor(GA_ROOT)`)と今のスコープの窓のトップレベルから決める(`0` は不明)。
+    /// 控えた窓のトップレベル(`GetAncestor(GA_ROOT)`)と比べるスコープの窓([`ScopeRoot`])から決める。スコープが awase 自身の
+    /// 窓なら無視する(控えた窓があれば同じ窓とみなす)。根が `0`(不明)なら違う窓。
     #[must_use]
-    pub(crate) const fn classify(target_root: Option<usize>, scope_root: usize) -> Self {
-        match target_root {
-            None => Self::NoTarget,
-            Some(t) if t != 0 && t == scope_root => Self::SameWindow,
-            Some(_) => Self::OtherWindow,
+    pub(crate) const fn classify(target_root: Option<usize>, scope: ScopeRoot) -> Self {
+        match (target_root, scope) {
+            (None, _) => Self::NoTarget,
+            (Some(_), ScopeRoot::Awase) => Self::SameWindow,
+            (Some(t), ScopeRoot::Window(r)) if t != 0 && t == r => Self::SameWindow,
+            (Some(_), ScopeRoot::Window(_)) => Self::OtherWindow,
         }
     }
 
@@ -245,23 +290,44 @@ mod tests {
         }
     }
 
-    /// 書き込みの範囲の表: (控えた窓のトップレベル, 今のスコープの窓のトップレベル) → (分類, belief, Engine の SetOpen)。
+    /// 書き込みの範囲の表: (控えた窓のトップレベル, 比べるスコープ) → (分類, belief, Engine の SetOpen)。
     #[test]
     fn tray_reset_scope_table() {
+        use ScopeRoot::{Awase, Window};
         use TrayResetScope::{NoTarget, OtherWindow, SameWindow};
         let table = [
-            (None, 100, NoTarget, false, false),         // 宛先の窓が無い
-            (None, 0, NoTarget, false, false),           // 宛先もスコープも分からない
-            (Some(100), 100, SameWindow, true, true), // 同じトップレベルの窓(子窓同士でも根が同じ)
-            (Some(100), 200, OtherWindow, false, false), // 再起動の間・メニューの間に窓が替わった
-            (Some(100), 0, OtherWindow, false, false), // スコープの窓が分からない
-            (Some(0), 0, OtherWindow, false, false),  // 根が取れなかった(窓が消えた)
+            (None, Window(100), NoTarget, false, false), // 宛先の窓が無い
+            (None, Window(0), NoTarget, false, false),   // 宛先もスコープも分からない
+            (None, Awase, NoTarget, false, false),       // 宛先の窓が無い(スコープは awase 自身)
+            (Some(100), Window(100), SameWindow, true, true), // 同じトップレベルの窓(子窓同士でも根が同じ)
+            (Some(100), Window(200), OtherWindow, false, false), // 再起動の間に窓が替わった
+            (Some(100), Window(0), OtherWindow, false, false), // スコープの窓が分からない
+            (Some(0), Window(0), OtherWindow, false, false),  // 根が取れなかった(窓が消えた)
+            (Some(100), Awase, SameWindow, true, true), // スコープが awase 自身の窓(トレイの窓)は無視する
         ];
-        for (target_root, scope_root, want, belief, set_open) in table {
-            let got = TrayResetScope::classify(target_root, scope_root);
-            assert_eq!(got, want, "{target_root:?} {scope_root}");
+        for (target_root, scope, want, belief, set_open) in table {
+            let got = TrayResetScope::classify(target_root, scope);
+            assert_eq!(got, want, "{target_root:?} {scope:?}");
             assert_eq!(got.writes_belief(), belief, "{got:?}");
             assert_eq!(got.may_queue_engine_set_open(), set_open, "{got:?}");
+        }
+    }
+
+    #[test]
+    fn scope_root_marks_awase_own_windows() {
+        assert_eq!(ScopeRoot::of(100, 7, 7), ScopeRoot::Awase);
+        assert_eq!(ScopeRoot::of(100, 8, 7), ScopeRoot::Window(100));
+        assert_eq!(
+            ScopeRoot::of(0, 0, 7),
+            ScopeRoot::Window(0),
+            "pid 0(未取得)は awase とみなさない"
+        );
+        for scope in [
+            ScopeRoot::Awase,
+            ScopeRoot::Window(0),
+            ScopeRoot::Window(0x0012_34ab),
+        ] {
+            assert_eq!(ScopeRoot::decode(scope.encode()), scope);
         }
     }
 }

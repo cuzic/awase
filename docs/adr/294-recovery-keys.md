@@ -172,9 +172,11 @@ GJI は閉→開で変換モードを保持する(BUG-159)。回復の前に bel
   では代えず(`ResetTarget::Nothing`)、内側の回復と後始末(修飾キー等)だけを行い、IME へは何も書かない(Engine の `SetOpen` も積まない)。
   利用者にはバルーンで「対象のウィンドウが分からなかったため IME の状態は変えていない。入力していたウィンドウをクリックしてから
   トレイの「状態をリセット」を」と伝える(PR #965 の 5 回目のレビュー)。
-- **書き込みの範囲は、控えた窓と今のスコープの窓の比較で決める**(所有者の決定 2026-12-01、PR #968。トレイのリセットと再起動の
-  両方): 控えた窓と今のスコープ(belief の行)の窓をトップレベル(`GetAncestor(GA_ROOT)`)で比べる(`tray_recovery::TrayResetScope`、
-  スコープの窓は `CurrentFocus::root_hwnd`)。
+- **書き込みの範囲は、控えた窓とスコープの窓の比較で決める**(所有者の決定 2026-12-01、PR #968。トレイのリセットと再起動の
+  両方): 控えた窓とスコープ(belief の行)の窓をトップレベル(`GetAncestor(GA_ROOT)`)で比べる(`tray_recovery::TrayResetScope`、
+  スコープの窓は `CurrentFocus::root_hwnd`)。比べるスコープは、トレイの「状態をリセット」では**右クリックの時点のスコープ**
+  (`tray::menu_scope_root`、控えた窓と一緒に控える)、再起動の後の新しいプロセスでは今のスコープ(起動時の実際の前面)。
+  **スコープが awase 自身のプロセスの窓(トレイの窓など)なら無視し**、控えた窓があれば同じ窓とみなす(`tray_recovery::ScopeRoot`)。
   | 控えた窓 | belief(開・かなの明示操作、段階の消去) | IME へ(控えた窓へ、読める窓) | Engine の `SetOpen`(読めない窓) | user_enabled・保持の解除・後始末 |
   | --- | --- | --- | --- | --- |
   | 同じ窓 | 書く | 書く | 積む | 行う |
@@ -185,8 +187,11 @@ GJI は閉→開で変換モードを保持する(BUG-159)。回復の前に bel
     違うときは控えた窓ではない窓へ届きうる(PR #968 のレビュー)。追跡の段階も消さない(決定7 は IME へ書いたときだけ)。
   - **読めない窓で控えた窓と前面が違うときは、IME の開を控えた窓へ届ける手段が無い**(IMM が効かず、Engine の `SetOpen` は前面へ行く)。
     バルーンで「対象のウィンドウが前面に無いため IME は開いていない。入力していたウィンドウをクリックしてから押し直す」と伝える。
-  - 未確認(実機): トレイのメニューの操作中に、今のスコープがトレイ自身の窓へ移るか。移るなら、通常のトレイのリセットでも「違う窓」
-    になり belief を書かない(ログの `[recovery-key] tray-reset: 宛先=… スコープの窓の根=… → …` で分かる)。
+  - **実際に起きていた**(PR #968 の再レビュー、2026-12-01): 実機の awase.log 7 本以上で、トレイのメニューを開いて約 0.3 秒後に
+    スコープが awase 自身のトレイの窓へ移っていた(`FocusChange [...] awase_tray_window`)。トレイの窓は `SetForegroundWindow` され、
+    `win_event_proc` は `#32768`(メニュー)しか除外せず、`classify_focus_probe` も awase 自身のプロセスを除外しない。リセットの時点の
+    スコープと比べると毎回「違う窓」になり、belief を書かず、読めない窓では開も積まず、毎回「前面に無い」のバルーンが出ていた
+    (所有者の判断の前提「違うのは稀」が崩れる)。そのため、右クリックの時点のスコープと比べ、awase 自身の窓は無視する。
 - 書き込みは、読める窓では控えた窓へ閉→開(`set_ime_open_for_target`)とひらがな(`set_ime_mode_for_target`)を直列(同期の
   `SendMessageTimeout`)で書く。読めない窓では Engine の `SetOpen(true)` を executor へ積む(BUG-182 の経路、押下 ID 付きで回復キーの開
   として控える = U1 で already-matched を省略しない)。
@@ -226,6 +231,9 @@ GJI は閉→開で変換モードを保持する(BUG-159)。回復の前に bel
 - **トレイのリセットでも、読めない窓(Chrome・Windows Terminal など IMM が効かない窓)では入力モードが戻らないことがある**:
   開は Engine の `SetOpen` で書けるが、ひらがなへの書き込み(OFF→ON→ひらがな・IMM の書き込み)は IMM 経由なので効かない。
 - **BUG-106 の検出の取りこぼし**: GJI のかな入力化など、ヒステリシスの警告も OS のかな入力ロックも立たない形では案内を出さない。
+- **トレイのメニューを開くと、スコープが awase 自身のトレイの窓へ移る**(既存の挙動、PR #968 の再レビューで実機のログから判明):
+  トレイのリセットの belief の書き込み・Engine の `SetOpen` は、リセットの時点のスコープ(トレイの窓)の行・前面へ行きうる。
+  比較は右クリックの時点のスコープで行うが、書き込み先そのものは直していない(段階2)。
 
 ## 実装(段階2 の一部: トレイの再起動の後始末、PR #968)
 
@@ -235,7 +243,7 @@ GJI は閉→開で変換モードを保持する(BUG-159)。回復の前に bel
 - 判断の核(純粋、Linux で単体テスト): `crates/awase-windows/src/tray_recovery.rs`(`restart_args`・`restart_parameters`・
   `parse_startup_recovery`・`restart_recovery_target`・`TrayResetScope`)、`crates/awase-windows/src/cli_args.rs`(値を持つオプションの
   区別 `option_value_count`・`config_path_arg`・`strip_restart_group`・Windows の引用 `quote_windows_arg`・`windows_command_line`)。
-- **古いプロセス**(`tray::restart_self`・`restart_as_admin`): 元の起動の引数(前の再起動の組を除く)の末尾に
+- **古いプロセス**(`tray::restart_self`・`restart_as_admin`): 元の起動の引数(前の再起動の組と `--exit-after` を除く)の末尾に
   `--restarted-from-tray <HWND> <PID>` を足して渡す。HWND はメニューを開く前に控えた窓(`tray::menu_target_hwnd()`)、PID はその窓の
   プロセス(`GetWindowThreadProcessId`)、無ければ `0 0`(値は必ず付ける)。「管理者として再起動」は `ShellExecuteW` の `lpParameters`
   に Windows の引用規則で引用した 1 本の文字列を渡し、作業ディレクトリ(`lpDirectory`)も今のものを渡す(昇格したプロセスの既定は
@@ -253,16 +261,21 @@ GJI は閉→開で変換モードを保持する(BUG-159)。回復の前に bel
   再起動の経路では解除されなかった。PR #968 のレビュー)。
 - **`cli_arg_config_path` の不具合**(PR #968 のレビュー): 以前は `--` で始まる引数の次を必ず値として読み飛ばしたので、
   `awase --debug config.toml` で設定ファイルのパスが失われた。値を持つオプション(`--exit-after` 1・`--restarted-from-tray` 2)と
-  持たないオプション(`--debug`・未知)を区別する。
+  持たないオプション(`--debug`・未知)を区別する。デバッグ用の `--exit-after` は再起動で引き継がない(再起動のたびに効くのは
+  意図に反する)。
 - 配線は `tests/architecture_guard.rs::adr294_tray_restart_hands_off_reset_to_the_new_process`・
   `adr294_tray_reset_scope_and_caps_lock_are_shared` が固定する。
-- 未確認(実機): 新しいプロセスで控えた窓の IME が開・かなになるか。lpParameters の引数が UAC を経て届くか。管理者になった新しい
-  プロセスから通常権限の控えた窓へ IMM の書き込みが届くか(高→低の向き)。
+- 未確認(実機): 新しいプロセスで控えた窓の IME が開・かなになるか。lpParameters の引数が UAC を経て届くか。「管理者として再起動」
+  (`runas`)で `lpDirectory` が効き、相対パスの設定ファイルが読めるか。管理者になった新しいプロセスから通常権限の控えた窓へ IMM の
+  書き込みが届くか(高→低の向き)。トレイのリセットで、右クリックの時点のスコープとの比較が「同じ窓」になるか(ログの
+  `[recovery-key] tray-reset: 宛先=… 比べるスコープ=… 今のスコープ=… → …`)。
 
 ## 段階2(残りの作業)
 
 - 閉だった IME へのひらがなの書き込み: 開の書き込みの完了の後にひらがなキーを送る順序づけ(既知の限界の 2 つ目も同時に直る)を、CI で閉の状態のひらがなキーの効果を測ってから入れる。入ったら決定4′ を外す。
 - トレイの「状態をリセット」で、控えた窓の未確定の文字を確実に取り消す手段(今は閉→開で IME に任せる)。
+- トレイのメニューの間にスコープが awase 自身のトレイの窓へ移ること(`win_event_proc`・`classify_focus_probe` が awase 自身の窓を
+  除外しない)を直し、トレイのリセットの belief・`SetOpen` が控えた窓のスコープへ行くようにする。
 - トレイの「状態をリセット」で、IMM が効かない窓(Chrome・Windows Terminal 等)をひらがなに戻す仕組み: 対象の窓を前面に戻してから、
   窓に合った経路(IME 自身のキー等)で書き、読める窓では効いたかを確かめる(別の PR)。
 - e2e: `tools/e2e/ime_key_matrix/` に「半角英数(または英数の belief)にずらしてから回復キー → NICOLA の文字が出る」を `expect='observe'`(`until=` 付き)で足す(エンジン ON キー・Ctrl+変換・ひらがなキー × GJI・MS-IME × 読める窓・実 Chrome)。今回は足していない(擬似窓の上でずれを作る手順と、awase の本体の入りの組み立てが段階1の範囲を超えるため)。

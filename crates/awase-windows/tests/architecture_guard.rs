@@ -10141,7 +10141,9 @@ fn adr294_tray_reset_shares_the_panic_reset_cleanup() {
         .find("Some(tray::TrayCommand::")
         .map_or(reset_arm.len(), |i| i + 1)];
     assert!(
-        reset_arm.contains("app.reset_all_for_recovery(tray::menu_target_hwnd())"),
+        reset_arm.contains(
+            "app.reset_all_for_recovery(tray::menu_target_hwnd(),Some(tray::menu_scope_root()));"
+        ),
         "状態をリセットには控えた窓だけを渡す(代わりの前面を入れない)"
     );
     assert!(!reset_arm.contains("ime_target"));
@@ -10292,7 +10294,10 @@ fn adr294_tray_restart_hands_off_reset_to_the_new_process() {
     )));
     assert!(handler.contains("crate::tray_recovery::restart_recovery_target(passed,live_pid)"));
     assert!(handler.contains("get_window_process_id(h)"));
-    assert!(handler.contains("app.reset_all_for_recovery("));
+    assert!(
+        handler.contains("app.reset_all_for_recovery(") && handler.contains(",None);"),
+        "再起動の後は今のスコープ(起動時の実際の前面)と比べる"
+    );
     assert!(
         !handler.contains("GetForegroundWindow"),
         "起動の時点の前面で宛先を代えない"
@@ -10335,6 +10340,39 @@ fn adr294_tray_reset_scope_and_caps_lock_are_shared() {
     assert!(tray.contains(
         "ime_target.map(|h|crate::focus::classify::root_hwnd_of(h.0asusize)),scope_root,"
     ));
+    // 比べるスコープ: トレイは右クリックの時点のもの(メニューを開くと今のスコープは awase 自身のトレイの窓へ移る、PR #968 の
+    // 再レビュー)。awase 自身の窓かは `ScopeRoot::of` で印を付け、比較で無視する。
+    assert!(entry.contains("letscope=scope_at_menu.unwrap_or_else(||self.current_scope_root());"));
+    let current_scope = squash(&non_comment_lines(extract_fn_body(
+        production_code_only(&rk_src),
+        "fn current_scope_root(",
+    )));
+    assert!(current_scope
+        .contains("crate::tray_recovery::ScopeRoot::of(root,current.pid,std::process::id())"));
+    let app_tray = squash(&non_comment_lines(extract_fn_body(
+        production_code_only(&mh_src),
+        "fn handle_wm_app_tray(",
+    )));
+    assert!(
+        app_tray.contains("Some(app.current_scope_root())"),
+        "右クリックの時点のスコープを控える"
+    );
+    let tray_src = read_crate_file("src/tray.rs");
+    let tray_msg = squash(&non_comment_lines(extract_fn_body(
+        production_code_only(&tray_src),
+        "fn handle_tray_message(",
+    )));
+    let target_at = tray_msg.find("MENU_TARGET_HWND.store(").expect("控えた窓");
+    let scope_at = tray_msg
+        .find("MENU_SCOPE_ROOT.store(scope.encode(),Ordering::Relaxed);")
+        .expect("右クリックの時点のスコープを控える");
+    let menu_at = tray_msg
+        .find("SetForegroundWindow(")
+        .expect("メニューの前面化");
+    assert!(
+        target_at < menu_at && scope_at < menu_at,
+        "メニューを開く前に控える"
+    );
     assert!(
         tray.contains(
             "scope.writes_belief().then_some(crate::state::recovery_key::RecoveryBeliefWrite{"

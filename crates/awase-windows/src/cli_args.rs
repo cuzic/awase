@@ -3,7 +3,7 @@
 //! - 値を持つオプションと持たないオプションを区別する([`option_value_count`])。以前の `cli_arg_config_path` は `--` で始まる
 //!   引数の次を必ず値として読み飛ばしたので、`awase --debug config.toml` で設定ファイルのパスが失われた(PR #968 のレビュー)。
 //! - トレイの再起動で元の起動の引数を引き継ぐ(ADR-294 段階2、所有者の決定): 前の再起動の組([`RESTARTED_FROM_TRAY_FLAG`])は
-//!   除き([`strip_restart_group`])、今回の組を末尾に足す。`ShellExecuteW` の `lpParameters` は 1 本の文字列なので、Windows の
+//!   と `--exit-after` は除き([`strip_restart_group`])、今回の組を末尾に足す。`ShellExecuteW` の `lpParameters` は 1 本の文字列なので、Windows の
 //!   コマンドラインの引用規則(`CommandLineToArgvW`・MSVC の CRT)で引用する([`windows_command_line`])。
 
 /// 「トレイから再起動された」ことを示す引数。必ず 2 つの値(控えた窓のハンドル・その窓のプロセス ID、どちらも 10 進。無ければ
@@ -52,13 +52,17 @@ pub(crate) fn config_path_arg(args: &[String]) -> Option<&str> {
     None
 }
 
-/// 実行ファイルを除いた引数から、前の再起動の組([`RESTARTED_FROM_TRAY_FLAG`] とその値)を除く。
+/// トレイの再起動で引き継がないオプション。前の再起動の組と、デバッグ用の自動終了(`--exit-after`。再起動のたびに効くのは
+/// 意図に反する。PR #968 のレビュー)。
+const NOT_INHERITED: [&str; 2] = [RESTARTED_FROM_TRAY_FLAG, "--exit-after"];
+
+/// 実行ファイルを除いた引数から、引き継がないオプション([`NOT_INHERITED`])とその値を除く。
 #[must_use]
 pub(crate) fn strip_restart_group(args: &[String]) -> Vec<String> {
     let mut out = Vec::with_capacity(args.len());
     let mut i = 0;
     while i < args.len() {
-        if args[i] == RESTARTED_FROM_TRAY_FLAG {
+        if NOT_INHERITED.contains(&args[i].as_str()) {
             i += 1 + values_after(args, i);
             continue;
         }
@@ -212,7 +216,7 @@ mod tests {
     }
 
     #[test]
-    fn strip_restart_group_removes_only_the_group() {
+    fn strip_restart_group_removes_only_non_inherited_options() {
         assert_eq!(
             strip_restart_group(&v(&[
                 "--debug",
@@ -239,8 +243,13 @@ mod tests {
             v(&["my.toml"])
         );
         assert_eq!(
-            strip_restart_group(&v(&["--exit-after", "30"])),
-            v(&["--exit-after", "30"])
+            strip_restart_group(&v(&["--exit-after", "30", "--debug", "my.toml"])),
+            v(&["--debug", "my.toml"]),
+            "デバッグ用の自動終了は引き継がない"
+        );
+        assert_eq!(
+            strip_restart_group(&v(&["my.toml", "--exit-after"])),
+            v(&["my.toml"])
         );
     }
 
