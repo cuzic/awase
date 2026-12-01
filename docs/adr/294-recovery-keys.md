@@ -67,7 +67,7 @@ team-lead の指示書の主張との違い(コードで確かめた点):
 - **内側の回復**(belief・持ち越し状態・`user_enabled`): IME に何も送らない。いつでも行う(入力中も)。
 - **IME への書き込み**(開・ひらがな): 入力中・変換中は行わない。入力中の文字があるなら IME は開で、ほぼ必ずかなのモード(GJI の半角英数は組成しない)なので書き込みは要らない。入力中でないときは、開は Engine の `SetOpen`(押下 ID 付き、既存の合流点 `dispatch_set_open`)、ひらがなは窓の種類に合った経路で書く(決定2b)。
 - **「入力中かもしれない」証拠が 1 つでもあれば入力中とみなす**(書かない側に倒す): 観測の composing(`ime_composition_active_now`)・旧と Z の追跡の段階(`Typing`・変換系・`Indeterminate`)・GJI の候補窓の可視・直近の GJI の書き込み(既存の `GJI_CONFIRM_WINDOW_MS` = 500ms の窓を流用。新しい定数は足さない)。核は `recovery_key::CompositionEvidence::may_be_composing`。ただし続けて 2 回目は書く(決定6)。
-- **回復キーの開は、実質 TSF ネイティブの窓でも `applied` の already-matched の省略をしない**(所有者の決定 U1)。殻が回復キーの押下 ID を控え(`ImeStateHub::mark_recovery_press`)、`dispatch_set_open` がその押下の開(`open == true`)だけ `applied` を未知にする(`recovery_key::press_unknowns_applied`)。回復キー以外の押下・閉の向きは ADR-208 L3' の実機 A/B(WT × GJI × PSReadLine の「@」、BUG-124 型)を待つまま。**「@」の害が回復キーの開で出るかは未確認**(L3' の A/B は OFF キーの単発 `VK_IME_OFF` を対象にしていた)。
+- **回復キーの開は、実質 TSF ネイティブの窓でも `applied` の already-matched の省略をしない**(所有者の決定 U1)。殻が回復キーの押下 ID を控え(`ImeStateHub::mark_recovery_press`)、`dispatch_set_open` がその押下の開(`open == true`)だけ `applied` を未知にする(`recovery_key::press_unknowns_applied`)。回復キー以外の押下・閉の向きは ADR-208 L3' の実機 A/B(WT × GJI × PSReadLine の「@」、BUG-124 型)を待つまま。**「@」の害が回復キーの開で出るかは未確認。所有者が容認**(L3' の A/B は OFF キーの単発 `VK_IME_OFF` を対象にしていた)。所有者の判断(2026-12-01): 回復キーの開を TSF ネイティブの窓で省略しないことで、Windows Terminal × GJI で「@」が出るおそれがある(ADR-208 L3' の件、実機の A/B は未実施)が、この退行を容認する。
 
 **決定2b: ひらがなの書き込みの経路**(`recovery_key::plan_mode_write`)。
 
@@ -140,11 +140,11 @@ GJI は閉→開で変換モードを保持する(BUG-159)。回復の前に bel
 
 - 閉だった IME へのひらがなの書き込み: 開の書き込みの完了の後にひらがなキーを送る順序づけ(既知の限界の 2 つ目も同時に直る)を、CI で閉の状態のひらがなキーの効果を測ってから入れる。入ったら決定4′ を外す。
 - e2e: `tools/e2e/ime_key_matrix/` に「半角英数(または英数の belief)にずらしてから回復キー → NICOLA の文字が出る」を `expect='observe'`(`until=` 付き)で足す(エンジン ON キー・Ctrl+変換・ひらがなキー × GJI・MS-IME × 読める窓・実 Chrome)。今回は足していない(擬似窓の上でずれを作る手順と、awase の本体の入りの組み立てが段階1の範囲を超えるため)。
-- 回復キーの開の TsfNative での解禁(U1)で「@」の害が出るかの実機確認(WT × GJI × PSReadLine)。
+- 回復キーの開の TsfNative での解禁(U1)で「@」の害が出るかの実機確認(WT × GJI × PSReadLine。所有者は退行を容認済み)。
 
 ## 所有者の決定(旧「未決」)
 
-- **U1**(2026-12-01): 回復キーの「開」の方向だけ、TSF ネイティブの窓でも already-matched の省略をしない(先に解禁)。それ以外の打鍵は ADR-208 L3' の A/B を待つ。「@」の害が回復キーで出るかは未確認。→ 決定2。
+- **U1**(2026-12-01): 回復キーの「開」の方向だけ、TSF ネイティブの窓でも already-matched の省略をしない(先に解禁)。それ以外の打鍵は ADR-208 L3' の A/B を待つ。「@」の害が回復キーで出るかは未確認。所有者が容認(Windows Terminal × GJI で「@」が出るおそれ〈ADR-208 L3'、実機の A/B は未実施〉の退行を容認する)。→ 決定2。
 - **U2**(2026-12-01): 物理のひらがなキーでは `user_enabled` を ON に戻さない。`user_enabled` を ON にするのは awase が持つ回復キーだけ。→ 決定1(d)・決定3。
 - **U3**(2026-12-01): 修飾なしの `keys.ime_on` は回復キーにしない(現状どおり)。→ 決定4。
 - **U4**(2026-12-01): (a) 続けて 2 回押したら入力中でも書く。他の選択肢は (b) 段階の古さ(最後の打鍵からの経過)で入力中の判定から外す、(c) 現状のまま、だった。→ 決定6。
