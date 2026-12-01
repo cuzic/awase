@@ -1,5 +1,5 @@
 use awase::config::HalfWidthAlnumTogglePolicy;
-use awase::types::VkCode;
+use awase::types::{ScanCode, VkCode};
 
 use crate::state::foreground_scope::ForegroundScope;
 use crate::state::TickMs;
@@ -503,6 +503,33 @@ impl HalfWidthAlnumState {
         std::mem::replace(&mut self.toggle_held, false)
     }
 
+    /// BUG-242: MS-IME（IMC 書き込み）経路でトグルに入った 150ms 後の確かめ（entry verify）の計画。
+    ///
+    /// `entry_tick` は確かめを仕掛けた入りの tick（`mark_entered_tick` に渡した値）、`scope_now` は確かめの時点の
+    /// 前面スコープ、`write_completed_before_read` は読みを始める前に入りの IMC 書き込みが完了していたか、
+    /// `conv_native` は読んだ conv の NATIVE ビット（読めなければ `None`）。判断は [`plan_entry_verify`]。
+    #[must_use]
+    pub fn plan_entry_verify(
+        &self,
+        entry_tick: TickMs,
+        scope_now: ForegroundScope,
+        write_completed_before_read: bool,
+        conv_native: Option<bool>,
+    ) -> EntryVerifyPlan {
+        let same_imc_entry_window = matches!(
+            self.entered_in,
+            Some((scope, true)) if scope == scope_now
+        );
+        plan_entry_verify(
+            self.toggle_held,
+            self.entered_at_tick_ms,
+            entry_tick.0,
+            same_imc_entry_window,
+            write_completed_before_read,
+            conv_native,
+        )
+    }
+
     // ── 戻り待ち（ADR-245） ───────────────────────────────────────────
 
     /// 離脱（`ir_notify_focus_changed`）の計画（ADR-245 決定1・2、M-PR2-1）。控えたスコープの有無を状態から読む。
@@ -612,6 +639,55 @@ pub fn should_abandon_on_observed_follow(
     matches!(kind, crate::state::ime_kind::ImeKindId::MsIme)
         && eisu == Some(false)
         && belief_left_eisu
+}
+
+/// [`plan_entry_verify`] の結果（BUG-242）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EntryVerifyPlan {
+    /// 何もしない（書き込みが効いた・読めなかった・確かめの対象の入りがもう無い）。
+    Keep,
+    /// IMC への英数の書き込みが効いていない。呼び出し元はトグルを OS 書き込みなしで手放し
+    /// （`abandon_on_observed_follow`）、belief を `AssumedRomaji{UserHalfWidthAlnumToggleOff}` ×
+    /// `UserHalfWidthAlnumToggle`（旧 `ImeModel` と候補Z の両方に届く、ADR-291 D1′）で戻し、`notify_engine_refresh()` を呼ぶ。
+    Revert,
+}
+
+/// MS-IME の半角英数トグル（IMC へ conv=0x0000 を書く経路）に入った 150ms 後の読みから、トグルを取り消すかを決める
+/// （BUG-242、issue #950）。
+///
+/// Windows Terminal（`InputSite`、TSF ネイティブ）では IMC の書き込みが `Written` を返しても実 IME はひらがなのまま
+/// （150ms 後の conv=0x19、NATIVE）だった。それでも belief を英数にしたままだと、Engine が `NotRomajiInput` で止まり、
+/// 窓を切り替えるまで戻らない。取り消すのは次のすべてが成り立つときだけ:
+///
+/// - トグルが立っている（`toggle_held`。2 回目のタップ・右 Shift・離脱・追随の手放しで既に下りていれば何もしない）。
+/// - 確かめを仕掛けた入りと同じ入り（`entered_at_tick_ms == Some(entry_tick)`。その後に下りて入り直したなら、その入り自身の
+///   確かめに任せる）。
+/// - 入った窓が今も前面で、入りが IMC 経路（`same_imc_entry_window`。別の窓の conv を読んで取り消さない）。
+/// - 読みを始める前に、入りの IMC 書き込み（`actuate_conv_mode` が非同期に起動したもの）が完了していた
+///   （`write_completed_before_read`）。150ms の待ちは書き込みの起動から数えるので、書き込みが遅れると書き込み前の
+///   NATIVE を読みうる。そこで取り消すと、後から英数の書き込みが届いて「IME は英数・belief はローマ字」になり、
+///   ローマ字がリテラル化する（PR #958 レビュー推奨1）。未完了なら取り消さない（従来どおりトグルを保つ）。
+/// - 読みが NATIVE（`conv_native == Some(true)`）。読めない（`None`）ときは分からないので取り消さない。
+#[must_use]
+pub const fn plan_entry_verify(
+    toggle_held: bool,
+    entered_at_tick_ms: Option<u64>,
+    entry_tick: u64,
+    same_imc_entry_window: bool,
+    write_completed_before_read: bool,
+    conv_native: Option<bool>,
+) -> EntryVerifyPlan {
+    let same_entry = matches!(entered_at_tick_ms, Some(t) if t == entry_tick);
+    if toggle_held
+        && same_entry
+        && same_imc_entry_window
+        && write_completed_before_read
+        && matches!(conv_native, Some(true))
+    {
+        EntryVerifyPlan::Revert
+    } else {
+        EntryVerifyPlan::Keep
+    }
 }
 
 /// [`plan_mozc_shm_follow`]が返す、1回の読みに対する次の操作（ADR-290、Opus round2 R2-1）。
@@ -944,6 +1020,26 @@ pub const fn shift_key_down_disarms_guard(
         return false;
     }
     !entry_context_ok
+}
+
+/// win32k が自分で作った（キーボードの物理操作ではない）キーに立てるスキャンコードのビット
+/// （`SCANCODE_SIMULATED`）。低レベルキーボードフックの `KBDLLHOOKSTRUCT::scanCode` にそのまま現れる。
+pub const SCANCODE_SIMULATED: u32 = 0x200;
+
+/// この Shift の KeyDown/KeyUp が、OS（キーボード）が挟んだ偽の Shift か（BUG-239、issue #944）。
+///
+/// NumLock ON で拡張の矢印キー（Ins/Del/Home/End/PgUp/PgDn も同じ）を Shift を押したまま打つと、
+/// 矢印の前後に偽の Shift の Up/Down（左 Shift なら `vk 0xA0, scan 0x22A`）が挟まる。これを
+/// 左 Shift の押下・解放として扱うと、矢印の KeyDown で折った単独タップの候補を偽の Down で
+/// 立て直し、続く偽の Up で「左 Shift の単独タップ」と判定して半角英数トグルが入切する
+/// （Shift Up と 0xF0/0xF2 を注入し、範囲選択が外れる・再変換になる）。
+///
+/// 偽の Shift は単独タップの候補の開始・完了・取り消しのどれにも使わない。呼び出し元
+/// （`key_pipeline.rs::kp_stage_shift_conv_guard`）は、Shift のイベントでこれが真なら、
+/// `note_physical_key_down`・`arm_tap`・`arm_guard`・`take_guard`/`on_shift_up` のどれも呼ばない。
+#[must_use]
+pub const fn is_simulated_shift_scan(scan: ScanCode) -> bool {
+    scan.0 & SCANCODE_SIMULATED != 0
 }
 
 #[cfg(test)]
@@ -2247,5 +2343,266 @@ mod tests {
         st.mark_entered_by_lang_detect();
         let _ = st.suspend_toggle_for_return(TickMs(1));
         assert!(!st.is_entered_by_lang_detect(), "離脱で由来は消える");
+    }
+
+    // ── BUG-242: MS-IME の IMC 書き込みが効かなかった入りの取り消し ─────────────
+
+    /// 単体の表: 5 条件がすべて揃ったときだけ取り消す。
+    #[test]
+    fn bug_242_plan_entry_verify_truth_table() {
+        use super::{
+            plan_entry_verify as f,
+            EntryVerifyPlan::{Keep, Revert},
+        };
+        assert_eq!(f(true, Some(100), 100, true, true, Some(true)), Revert);
+        // 書き込みが効いた(英数)・読めなかったときは取り消さない。
+        assert_eq!(f(true, Some(100), 100, true, true, Some(false)), Keep);
+        assert_eq!(f(true, Some(100), 100, true, true, None), Keep);
+        // トグルが既に下りている(2 回目のタップで復元した直後の読み。実機ログで NATIVE=true の 4 件はすべてこれ)。
+        assert_eq!(f(false, None, 100, true, true, Some(true)), Keep);
+        // 入り直した後の古い確かめ。
+        assert_eq!(f(true, Some(250), 100, true, true, Some(true)), Keep);
+        // 別の窓が前面・GJI 経路の入り。
+        assert_eq!(f(true, Some(100), 100, false, true, Some(true)), Keep);
+        // 書き込みが読みの前に完了していない(書き込み前の NATIVE かもしれない。PR #958 レビュー推奨1)。
+        assert_eq!(f(true, Some(100), 100, true, false, Some(true)), Keep);
+        assert_eq!(f(true, Some(100), 100, true, false, Some(false)), Keep);
+        assert_eq!(f(true, Some(100), 100, true, false, None), Keep);
+    }
+
+    /// issue #950 の流れ: IMC 経路で入り、150ms 後の読みが NATIVE → Revert、手放すとトグルは下りる。
+    #[test]
+    fn bug_242_native_read_after_imc_entry_reverts_the_toggle() {
+        use super::{EntryVerifyPlan, HalfWidthAlnumState};
+        let mut st = HalfWidthAlnumState::default();
+        let a = scope(19484, 0x6080);
+        st.commit_enter_imc(a);
+        st.mark_entered_tick(TickMs(1_000));
+        // 書き込みが読みの前に完了していなければ、NATIVE でも取り消さない(PR #958 レビュー推奨1)。
+        assert_eq!(
+            st.plan_entry_verify(TickMs(1_000), a, false, Some(true)),
+            EntryVerifyPlan::Keep
+        );
+        assert!(st.is_toggle_active());
+        assert_eq!(
+            st.plan_entry_verify(TickMs(1_000), a, true, Some(true)),
+            EntryVerifyPlan::Revert
+        );
+        assert!(st.abandon_on_observed_follow());
+        assert!(!st.is_toggle_active());
+        // 手放した後に同じ確かめがもう一度来ても何もしない。
+        assert_eq!(
+            st.plan_entry_verify(TickMs(1_000), a, true, Some(true)),
+            EntryVerifyPlan::Keep
+        );
+    }
+
+    /// 書き込みが効いた(英数の読み)・別の窓・GJI の入り・入り直しのときは取り消さない。
+    #[test]
+    fn bug_242_entry_verify_keeps_the_toggle_otherwise() {
+        use super::{EntryVerifyPlan::Keep, HalfWidthAlnumState};
+        let a = scope(1, 1);
+        let b = scope(2, 2);
+        let mut st = HalfWidthAlnumState::default();
+        st.commit_enter_imc(a);
+        st.mark_entered_tick(TickMs(1_000));
+        assert_eq!(
+            st.plan_entry_verify(TickMs(1_000), a, true, Some(false)),
+            Keep
+        );
+        assert_eq!(st.plan_entry_verify(TickMs(1_000), a, true, None), Keep);
+        assert_eq!(
+            st.plan_entry_verify(TickMs(1_000), b, true, Some(true)),
+            Keep
+        );
+        // 2 回目のタップで下り、すぐに入り直した: 1 回目の確かめは 2 回目の入りに触らない。
+        assert!(st.begin_restore_kana());
+        st.commit_enter_imc(a);
+        st.mark_entered_tick(TickMs(1_200));
+        assert_eq!(
+            st.plan_entry_verify(TickMs(1_000), a, true, Some(true)),
+            Keep
+        );
+        // 入りのスコープが取れなかった(無効)なら、窓を確かめられないので取り消さない。
+        let mut st = HalfWidthAlnumState::default();
+        st.commit_enter_imc(ForegroundScope::INVALID);
+        st.mark_entered_tick(TickMs(1_000));
+        assert_eq!(
+            st.plan_entry_verify(TickMs(1_000), ForegroundScope::INVALID, true, Some(true)),
+            Keep
+        );
+        // GJI の入り。
+        let mut st = HalfWidthAlnumState::default();
+        st.commit_enter_gji(a);
+        st.mark_entered_tick(TickMs(1_000));
+        assert_eq!(
+            st.plan_entry_verify(TickMs(1_000), a, true, Some(true)),
+            Keep
+        );
+    }
+}
+
+/// BUG-239（issue #944）: NumLock ON の Shift+矢印でキーボードが挟む偽の Shift（`scan 0x22A`）を、
+/// 左 Shift の単独タップと誤認しない。
+#[cfg(test)]
+mod simulated_shift_tests {
+    use super::{
+        is_simulated_shift_scan, HalfWidthAlnumEffect as Effect, HalfWidthAlnumState,
+        HalfWidthAlnumTogglePolicy, ShiftSide,
+    };
+    use crate::state::foreground_scope::ForegroundScope;
+    use awase::types::{ScanCode, VkCode};
+
+    const VK_LSHIFT: VkCode = crate::vk::VK_LSHIFT;
+    const VK_LEFT: VkCode = VkCode(0x25);
+    const SCAN_LSHIFT: ScanCode = ScanCode(0x2A);
+    const SCAN_FAKE_LSHIFT: ScanCode = ScanCode(0x22A);
+    const SCAN_LEFT: ScanCode = ScanCode(0x4B);
+
+    /// `key_pipeline.rs::kp_stage_shift_conv_guard`（殻）が `HalfWidthAlnumState` を呼ぶ順序の写し。
+    /// 文脈の条件（IME ON・engine 有効など）は全部真、Ctrl/Alt/Win は押していないものとする。
+    /// `skip_simulated` が偽なら修正前の殻（偽の Shift も実の Shift と同じに扱う）。
+    fn feed(
+        st: &mut HalfWidthAlnumState,
+        vk: VkCode,
+        scan: ScanCode,
+        down: bool,
+        skip_simulated: bool,
+    ) -> Effect {
+        let is_shift = vk == VK_LSHIFT;
+        if is_shift && skip_simulated && is_simulated_shift_scan(scan) {
+            return Effect::Nothing;
+        }
+        if down {
+            st.note_physical_key_down(vk);
+        }
+        if !is_shift {
+            return Effect::Nothing;
+        }
+        if down {
+            st.arm_tap(ShiftSide::Left);
+            st.arm_guard();
+            return Effect::Nothing;
+        }
+        if !st.take_guard() {
+            return Effect::Nothing;
+        }
+        st.on_shift_up(ShiftSide::Left, true, true, false)
+    }
+
+    /// 報告 01M8MZC3 の journal seq 231〜255（PowerPoint、MS-IME）の並び:
+    /// 実の左 Shift Down → (← Down, 偽 Shift Up, 偽 Shift Down, ← Up, 偽 Shift Up, 偽 Shift Down) × 2。
+    fn journal_sequence() -> Vec<(VkCode, ScanCode, bool)> {
+        let mut seq = vec![(VK_LSHIFT, SCAN_LSHIFT, true)];
+        for _ in 0..2 {
+            seq.extend([
+                (VK_LEFT, SCAN_LEFT, true),
+                (VK_LSHIFT, SCAN_FAKE_LSHIFT, false),
+                (VK_LSHIFT, SCAN_FAKE_LSHIFT, true),
+                (VK_LEFT, SCAN_LEFT, false),
+                (VK_LSHIFT, SCAN_FAKE_LSHIFT, false),
+                (VK_LSHIFT, SCAN_FAKE_LSHIFT, true),
+            ]);
+        }
+        seq
+    }
+
+    fn new_state() -> HalfWidthAlnumState {
+        let mut st = HalfWidthAlnumState::default();
+        st.set_policy(HalfWidthAlnumTogglePolicy::MsImeOnly);
+        st
+    }
+
+    fn run(skip_simulated: bool) -> (Vec<Effect>, Effect) {
+        let mut st = new_state();
+        let mut effects = Vec::new();
+        for (vk, scan, down) in journal_sequence() {
+            let e = feed(&mut st, vk, scan, down, skip_simulated);
+            // 殻が Enter/Exit を実行した結果をトグルへ写す。
+            match e {
+                Effect::Nothing => continue,
+                Effect::EnterViaImcWrite | Effect::EnterViaGjiSendInput => {
+                    st.commit_enter_imc(ForegroundScope { pid: 1, hwnd: 1 });
+                }
+                Effect::ExitRestoreKana { .. } => {
+                    let _ = st.begin_restore_kana();
+                }
+            }
+            effects.push(e);
+        }
+        // 実の左 Shift の Up（範囲選択の終わり）。
+        let last = feed(&mut st, VK_LSHIFT, SCAN_LSHIFT, false, skip_simulated);
+        (effects, last)
+    }
+
+    #[test]
+    fn simulated_bit_is_only_the_0x200_bit() {
+        assert!(is_simulated_shift_scan(SCAN_FAKE_LSHIFT));
+        assert!(is_simulated_shift_scan(ScanCode(0x236)), "右 Shift の偽");
+        assert!(!is_simulated_shift_scan(SCAN_LSHIFT));
+        assert!(!is_simulated_shift_scan(ScanCode(0x36)), "実の右 Shift");
+    }
+
+    /// 修正前の殻の写しでは、偽の Shift の Up で半角英数トグルが入切する（報告の症状の再現）。
+    #[test]
+    fn without_the_fix_fake_shift_toggles_half_width_alnum() {
+        let (effects, _) = run(false);
+        assert!(
+            effects.contains(&Effect::EnterViaImcWrite),
+            "修正前は偽の Shift の Up が単独タップになる: {effects:?}"
+        );
+    }
+
+    /// 偽の Shift を除けば、Shift+←×2 は単なるチョードで、トグルは入りも抜けもしない。
+    #[test]
+    fn fake_shift_around_arrows_never_toggles() {
+        let (effects, last) = run(true);
+        assert!(
+            effects.is_empty(),
+            "偽の Shift でトグルが動いた: {effects:?}"
+        );
+        assert_eq!(
+            last,
+            Effect::Nothing,
+            "実の Shift の Up はチョード（← を挟んだ）"
+        );
+    }
+
+    /// 偽の Shift を除いても、実の左 Shift の単独タップは従来どおりトグルに入る。
+    #[test]
+    fn real_left_shift_solo_tap_still_enters() {
+        let mut st = new_state();
+        assert_eq!(
+            feed(&mut st, VK_LSHIFT, SCAN_LSHIFT, true, true),
+            Effect::Nothing
+        );
+        assert_eq!(
+            feed(&mut st, VK_LSHIFT, SCAN_LSHIFT, false, true),
+            Effect::EnterViaImcWrite
+        );
+    }
+
+    /// 偽の Shift は取り消しにも使わない: 実の Shift の押下中に偽の Up/Down だけが挟まっても
+    /// （矢印無し）候補は残り、実の Up で単独タップになる。押していないときの偽の Down/Up だけでは何も起きない。
+    #[test]
+    fn fake_shift_alone_neither_arms_nor_cancels() {
+        let mut st = new_state();
+        let _ = feed(&mut st, VK_LSHIFT, SCAN_LSHIFT, true, true);
+        assert_eq!(
+            feed(&mut st, VK_LSHIFT, SCAN_FAKE_LSHIFT, false, true),
+            Effect::Nothing
+        );
+        let _ = feed(&mut st, VK_LSHIFT, SCAN_FAKE_LSHIFT, true, true);
+        assert_eq!(
+            feed(&mut st, VK_LSHIFT, SCAN_LSHIFT, false, true),
+            Effect::EnterViaImcWrite
+        );
+
+        let mut st = new_state();
+        let _ = feed(&mut st, VK_LSHIFT, SCAN_FAKE_LSHIFT, true, true);
+        assert_eq!(
+            feed(&mut st, VK_LSHIFT, SCAN_FAKE_LSHIFT, false, true),
+            Effect::Nothing
+        );
     }
 }

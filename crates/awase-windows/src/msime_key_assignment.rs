@@ -380,10 +380,37 @@ mod windows_impl {
         text: String,
         on_yes: impl FnOnce() + Send + 'static,
     ) {
+        use windows::Win32::UI::WindowsAndMessaging::{IDYES, MB_YESNO};
+        spawn_message_box(title, text, MB_YESNO, move |result| {
+            if result == IDYES {
+                on_yes();
+            }
+        });
+    }
+
+    /// 別スレッドで OK だけの警告ダイアログを表示する（トレイの「起動時の警告を見る」、issue #953）。
+    pub(crate) fn spawn_ok_dialog(title: &'static str, text: String) {
+        use windows::Win32::UI::WindowsAndMessaging::MB_OK;
+        spawn_message_box(title, text, MB_OK, |_| {});
+    }
+
+    /// 別スレッドで `MessageBoxW`（警告アイコン・最前面）を表示し、結果を `on_result` に渡す。
+    ///
+    /// メインスレッドで `MessageBoxW` を呼ぶと、そのモーダルループの間はスレッドタイマー
+    /// （同時打鍵の判定期限 `TIMER_PENDING` 等）と `WM_HOTKEY` が処理されない。必ず別スレッドに出す。
+    /// `text` はメインスレッドで組み立ててから渡す（`Runtime`・`with_app` をスレッドへ持ち込まない）。
+    fn spawn_message_box(
+        title: &'static str,
+        text: String,
+        buttons: windows::Win32::UI::WindowsAndMessaging::MESSAGEBOX_STYLE,
+        on_result: impl FnOnce(windows::Win32::UI::WindowsAndMessaging::MESSAGEBOX_RESULT)
+            + Send
+            + 'static,
+    ) {
         std::thread::spawn(move || {
             use windows::core::PCWSTR;
             use windows::Win32::UI::WindowsAndMessaging::{
-                MessageBoxW, IDYES, MB_ICONWARNING, MB_SETFOREGROUND, MB_TOPMOST, MB_YESNO,
+                MessageBoxW, MB_ICONWARNING, MB_SETFOREGROUND, MB_TOPMOST,
             };
 
             let title_wide = crate::win32::to_wide(title);
@@ -398,12 +425,10 @@ mod windows_impl {
                     // MB_TOPMOST | MB_SETFOREGROUND: バックグラウンドスレッドの owner
                     // なし MessageBox はフォアグラウンドロックで現在のウィンドウの裏に
                     // 出る（タスクバー点滅のみで気づけない）ため、最前面に強制する。
-                    MB_YESNO | MB_ICONWARNING | MB_TOPMOST | MB_SETFOREGROUND,
+                    buttons | MB_ICONWARNING | MB_TOPMOST | MB_SETFOREGROUND,
                 )
             };
-            if result == IDYES {
-                on_yes();
-            }
+            on_result(result);
         });
     }
 
@@ -437,7 +462,8 @@ mod windows_impl {
 pub(crate) use windows_impl::{
     check_and_warn, native_assignment_stamp, open_ime_settings, read_key_effect_keymap_native,
     read_key_effect_keymap_native_with_reassignment_bits, read_raw_key_assignment_dwords,
-    read_toggle_assignment_from_registry, spawn_yes_dialog, spawn_yes_open_ime_settings_dialog,
+    read_toggle_assignment_from_registry, spawn_ok_dialog, spawn_yes_dialog,
+    spawn_yes_open_ime_settings_dialog,
 };
 
 #[cfg(test)]

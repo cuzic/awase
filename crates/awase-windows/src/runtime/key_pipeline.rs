@@ -2146,6 +2146,17 @@ impl Runtime {
     fn kp_stage_shift_conv_guard(&mut self, event: &RawKeyEvent) {
         use awase::types::ModifierKey;
 
+        // BUG-239（issue #944）: NumLock ON の Shift+矢印でキーボードが挟む偽の Shift
+        // （`scan 0x22A`、`SCANCODE_SIMULATED`）は、単独タップ候補の開始・完了・取り消しの
+        // どれにも使わない。偽の Down で候補を立て直し、偽の Up で単独タップと判定して
+        // 範囲選択中に半角英数トグルが入切していた。候補の取り消しは、挟まった矢印自身の
+        // KeyDown（下の `note_physical_key_down`）が担う。
+        if event.modifier_key == Some(ModifierKey::Shift)
+            && crate::state::half_width_alnum::is_simulated_shift_scan(event.scan_code)
+        {
+            return;
+        }
+
         // Shift 以外の物理キー（左右それぞれ自身を除く）の KeyDown で単独タップ
         // 候補を折る。左右のShiftは互いに相手の候補も折る対象（LShift down →
         // RShift down → LShift up を誤って単独タップ扱いしないため、
@@ -2364,11 +2375,18 @@ impl Runtime {
         self.platform_state.ime.note_explicit_ime_action(now_tick);
         // ADR-084 P1/INV-1/INV-2: 書き込みと belief 無効化を
         // `Runtime::actuate_conv_mode` に集約（`runtime/conv_actuation.rs`）。
-        let _ = self.actuate_conv_mode(
+        let actuated = self.actuate_conv_mode(
             crate::state::ConvModeTarget::HalfWidthAlnum,
             reason,
             now_tick,
         );
+        // BUG-242(PR #958 レビュー推奨1): この入りの書き込みの通し番号。却下(書き込みなし)なら `None`。
+        let write_seq = (actuated == crate::state::ConvActuationOutcome::Actuated).then(|| {
+            (
+                self.platform.output.conv_write_issued_seq.get(),
+                std::rc::Rc::clone(&self.platform.output.conv_write_completed_seq),
+            )
+        });
         // ADR-084（BUG-49 追補2）: confirm-then-transmit ゲート（BUG-13、
         // `Output::ms_ime_gate_defer`）の期限を、トグルON中は
         // `SHIFT_CONV_GUARD_ENTRY_SUSPEND_CAP_MS` 分だけ延長する（詳細は
@@ -2378,9 +2396,15 @@ impl Runtime {
             .confirm_gate_deadline_override_ms
             .set(hook::current_tick_ms() + crate::tuning::SHIFT_CONV_GUARD_ENTRY_SUSPEND_CAP_MS);
         self.platform.output.bump_shift_conv_guard_gen();
-        // 診断用: 送信直後に conv を読み取ってログに残す。
-        win32_async::spawn_local(async {
+        // 送信の 150ms 後に conv を読み、書き込みが効いていなければトグルを取り消す（BUG-242、issue #950。
+        // Windows Terminal〈InputSite、TSF ネイティブ〉では `Written` でも実 IME はひらがなのままだった）。
+        // 150ms は書き込みの起動から数えるので、読む前に書き込みの完了を確かめる(未完了なら取り消さない。
+        // 書き込み前の NATIVE を読んで取り消し、後から英数が届く形を作らない。PR #958 レビュー推奨1)。
+        win32_async::spawn_local(async move {
             win32_async::sleep_ms(150).await;
+            let write_completed_before_read = write_seq
+                .as_ref()
+                .is_none_or(|(seq, completed)| completed.get() >= *seq);
             let conv = win32_async::offload(|| unsafe {
                 crate::ime::get_ime_conversion_mode_raw_timeout(50)
             })
@@ -2404,12 +2428,68 @@ impl Runtime {
                     );
                 }
             }
+            if !write_completed_before_read {
+                tracing::info!(
+                    "[shift-conv-guard] entry verify: 英数の書き込みが読みの前に完了していない → 判断に使わない (BUG-242)"
+                );
+            }
+            let _ = crate::with_app(|app| {
+                app.kp_apply_half_width_entry_verify(now_tick, write_completed_before_read, conv);
+            });
         });
         self.apply_input_mode_correction(
             InputModeState::ObservedEisu,
             crate::state::ime_event::InputModeApplyStrategy::UserHalfWidthAlnumToggle,
             now_tick,
         );
+    }
+
+    /// BUG-242: IMC 経路の入りの 150ms 後の読み（`conv`）で、英数の書き込みが効いていなければトグルを取り消す。
+    ///
+    /// 判断は `state/half_width_alnum.rs::plan_entry_verify`（純関数）。取り消しは OS へ書かない（実 IME は既に
+    /// かな側）。belief は ADR-291 D1′ と同じ形（`AssumedRomaji{UserHalfWidthAlnumToggleOff}` ×
+    /// `UserHalfWidthAlnumToggle`）で戻し、旧 `ImeModel` と候補Z の両方に届かせ、Engine の活性を再評価する
+    /// （タイマー由来の tick なので、呼ばないと次の打鍵まで `NotRomajiInput` のまま）。
+    fn kp_apply_half_width_entry_verify(
+        &mut self,
+        entry_tick: crate::state::TickMs,
+        write_completed_before_read: bool,
+        conv: Option<u32>,
+    ) {
+        let conv_native = conv.map(|c| c & crate::imm::IME_CMODE_NATIVE != 0);
+        let plan = self.platform_state.gate.half_width_alnum.plan_entry_verify(
+            entry_tick,
+            crate::win32::foreground_scope(),
+            write_completed_before_read,
+            conv_native,
+        );
+        if plan != crate::state::half_width_alnum::EntryVerifyPlan::Revert
+            || !self
+                .platform_state
+                .gate
+                .half_width_alnum
+                .abandon_on_observed_follow()
+        {
+            return;
+        }
+        self.platform
+            .output
+            .confirm_gate_deadline_override_ms
+            .set(0);
+        self.platform.output.bump_shift_conv_guard_gen();
+        tracing::info!(
+            "[shift-conv-guard] entry verify: IMC への英数の書き込みが効いていない (NATIVE のまま) → \
+             半角英数トグルを取り消す (OS 書き込みなし、BUG-242)"
+        );
+        let tick_ms = crate::state::TickMs(hook::current_tick_ms());
+        self.apply_input_mode_correction(
+            InputModeState::AssumedRomaji {
+                reason: awase::engine::AssumedReason::UserHalfWidthAlnumToggleOff,
+            },
+            crate::state::ime_event::InputModeApplyStrategy::UserHalfWidthAlnumToggle,
+            tick_ms,
+        );
+        self.notify_engine_refresh();
     }
 
     /// 半角英数トグルへ入る（GJI の `VK_DBE_ALPHANUMERIC` SendInput 経路）。送信に成功して belief を進めたら `true`。
