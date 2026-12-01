@@ -1784,7 +1784,7 @@ fn worker(form: Form) {
     if perturb.cold {
         rec(&json!({"type":"ready","attempt":0,"skipped":true,"reason":"--cold"}));
     } else if !ime_ready(
-        raw || immread || immtime || immswitch || immcomp,
+        raw || immread || immtime || immswitch || (immcomp && has_flag("--no-awase")),
         &cells,
         child,
     ) {
@@ -1844,7 +1844,7 @@ fn worker(form: Form) {
         return;
     }
     if immcomp {
-        immcomp::immcomp_scenario(child);
+        immcomp::immcomp_scenario(child, &cells);
         finish();
         return;
     }

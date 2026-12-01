@@ -339,6 +339,54 @@ struct Ctx {
     own: bool,
     settle: bool,
     child: HWND,
+    /// 入力中の文字を作る打鍵(awase なし: k,a,s,i の生キー / awase あり: NICOLA の単打の「か」「し」)。
+    kasi: Vec<(u32, u16)>,
+    /// 実状態の確認に打つ「か」(awase なし: k,a / awase あり: NICOLA の単打の「か」)。
+    ka: Vec<(u32, u16)>,
+    /// 打ってすぐ変換の間隔(awase ありでは同時打鍵の閾値 100ms を超えるように 150ms)。
+    fast_gap: u64,
+    /// `--immcomp-conv=`: 試行の前に変換モードをそろえる(`0x..`=WM_IME_CONTROL の IMC_SETCONVERSIONMODE、`f2`=ひらがなキー)。
+    conv: Option<String>,
+}
+
+const IMC_SETCONVERSIONMODE: usize = 0x0002;
+
+/// 前面スレッドの hwndFocus の既定 IME 窓へ `IMC_SETCONVERSIONMODE` を送る(別プロセスでも届く)。送れたか。
+fn write_conv(v: u32) -> bool {
+    const WM_IME_CONTROL: u32 = 0x0283;
+    // SAFETY: 前面窓の既定 IME 窓へ短いタイムアウト付きで同期送信するだけ。
+    unsafe {
+        let fg = GetForegroundWindow();
+        if fg.0.is_null() {
+            return false;
+        }
+        let tid = GetWindowThreadProcessId(fg, None);
+        let mut info = GUITHREADINFO {
+            cbSize: u32::try_from(size_of::<GUITHREADINFO>()).unwrap_or(0),
+            ..Default::default()
+        };
+        let target: HWND =
+            if GetGUIThreadInfo(tid, &raw mut info).is_ok() && !info.hwndFocus.0.is_null() {
+                info.hwndFocus
+            } else {
+                fg
+            };
+        let ime_wnd = ImmGetDefaultIMEWnd(target);
+        if ime_wnd.0.is_null() {
+            return false;
+        }
+        let mut res = 0usize;
+        SendMessageTimeoutW(
+            ime_wnd,
+            WM_IME_CONTROL,
+            WPARAM(IMC_SETCONVERSIONMODE),
+            LPARAM(v as isize),
+            SEND_MESSAGE_TIMEOUT_FLAGS(0x0002),
+            300,
+            Some(&raw mut res),
+        )
+        .0 != 0
+    }
 }
 
 impl Ctx {
@@ -350,7 +398,7 @@ impl Ctx {
         } else {
             json!([])
         };
-        let mut v = json!({"type":"immcomp","n":n,"seq":seq,"op":op,"ext":ext,"own":own});
+        let mut v = json!({"type":"immcomp","n":n,"seq":seq,"op":op,"t0":t0,"ext":ext,"own":own});
         if let (Some(m), Some(e)) = (v.as_object_mut(), extra.as_object()) {
             for (k, x) in e {
                 m.insert(k.clone(), x.clone());
@@ -362,21 +410,50 @@ impl Ctx {
     fn text(&self) -> String {
         read_text_maybe_settled(self.child, self.settle)
     }
+
+    /// 打鍵の列を 80ms 間隔で打ち、最後のキーを押した時刻を返す。
+    fn type_seq(&self, keys: &[(u32, u16)]) -> u64 {
+        let mut t = 0;
+        for k in keys {
+            t = tap(*k, 30);
+            sleep_ms(50);
+        }
+        t
+    }
+
+    fn type_kasi(&self) -> u64 {
+        self.type_seq(&self.kasi)
+    }
+
+    fn type_ka(&self) {
+        let _ = self.type_seq(&self.ka);
+    }
+
+    /// `--immcomp-conv` があれば変換モードをそろえ、そろえた後の読みを記録する。
+    fn align_conv(&self, n: usize, at: &str) {
+        let Some(c) = self.conv.as_deref() else {
+            return;
+        };
+        let sent = if c == "f2" {
+            press(0xF2, 0x70, 50);
+            sleep_ms(600);
+            true
+        } else {
+            let v = u32::from_str_radix(c.trim_start_matches("0x"), 16).unwrap_or(0x19);
+            let ok = write_conv(v);
+            sleep_ms(300);
+            ok
+        };
+        let (o, cv) = raw_read();
+        rec(
+            &json!({"type":"immcomp_conv","n":n,"at":at,"how":c,"sent":sent,"read_open":o,"read_conv":hex(cv)}),
+        );
+    }
 }
 
 fn tap(k: (u32, u16), hold: u64) -> u64 {
     let t = now_ms();
     press(k.0, k.1, hold);
-    t
-}
-
-/// k,a,s,i を 80ms 間隔で打ち、最後のキーを押した時刻を返す。
-fn type_kasi() -> u64 {
-    let mut t = 0;
-    for k in [KEY_K, KEY_A, KEY_S, KEY_I] {
-        t = tap(k, 30);
-        sleep_ms(50);
-    }
     t
 }
 
@@ -387,21 +464,19 @@ fn ensure_focus() -> bool {
     focus_ok()
 }
 
-/// 確定した本文が「開で入力した」ことを示すか(ASCII でない文字があり、ローマ字が残っていない)。
+/// 確定した本文が「開で入力した」ことを示すか(空でなく、空白以外がすべて ASCII でない)。
 fn committed_kana(text: &str) -> bool {
-    let low = text.to_ascii_lowercase();
-    text.chars().any(|c| !c.is_ascii())
-        && !low.contains("kasi")
-        && !low.contains("ka")
-        && !text.contains("NOT_FOUND")
+    let t: Vec<char> = text.chars().filter(|c| !c.is_whitespace()).collect();
+    !t.is_empty() && t.iter().all(|c| !c.is_ascii())
 }
 
 fn comp_round(c: &mut Ctx, n: usize) {
     // ---- 1. 低速の列 ----
     turn_ime_on(0);
+    c.align_conv(n, "comp");
     clear_text(c.child);
     sleep_ms(800);
-    let ta = type_kasi();
+    let ta = c.type_kasi();
     sleep_ms(1300);
     let tb = tap(KEY_CONVERT, 40);
     sleep_ms(1300);
@@ -429,8 +504,8 @@ fn comp_round(c: &mut Ctx, n: usize) {
     } else {
         clear_text(c.child);
         sleep_ms(800);
-        let _ = type_kasi();
-        sleep_ms(100);
+        let _ = c.type_kasi();
+        sleep_ms(c.fast_gap);
         let tbf = tap(KEY_CONVERT, 40);
         sleep_ms(1300);
         let tdf = tap(KEY_RETURN, 40);
@@ -447,21 +522,19 @@ fn comp_round(c: &mut Ctx, n: usize) {
     } else {
         clear_text(c.child);
         sleep_ms(800);
-        let _ = type_kasi();
+        let _ = c.type_kasi();
         sleep_ms(600);
         let _ = tap(KEY_BACK, 30);
         sleep_ms(80);
         let te = tap(KEY_BACK, 30);
         sleep_ms(1300);
-        let _ = tap(KEY_K, 30);
-        sleep_ms(60);
-        let _ = tap(KEY_A, 30);
+        c.type_ka();
         sleep_ms(700);
         let _ = tap(KEY_RETURN, 50);
         sleep_ms(700);
         let text = c.text();
         // 空にした後も開のままなら「か」が出る(ローマ字が残らない)。
-        let valid = text.contains('か') && !text.to_ascii_lowercase().contains("ka");
+        let valid = text.contains('か') && committed_kana(&text);
         let ex = json!({"valid":valid,"text":text});
         c.emit(n, "bs", "e", te, 1300, &ex);
     }
@@ -489,6 +562,7 @@ fn ctl_press(name: &str) -> u64 {
 fn ctl_trial(c: &mut Ctx, n: usize, key: &str, start: &str) {
     if start == "open" {
         turn_ime_on(0);
+        c.align_conv(n, "ctl");
     } else {
         press(VK_IME_OFF, 0x70, 50);
         sleep_ms(1500);
@@ -497,19 +571,19 @@ fn ctl_trial(c: &mut Ctx, n: usize, key: &str, start: &str) {
     sleep_ms(600);
     let t0 = ctl_press(key);
     sleep_ms(1300);
-    let _ = tap(KEY_K, 30);
-    sleep_ms(60);
-    let _ = tap(KEY_A, 30);
+    c.type_ka();
     sleep_ms(700);
     let _ = tap(KEY_RETURN, 50);
     sleep_ms(700);
     let text = c.text();
-    let truth = if text.contains('か') || text.contains('カ') {
-        "open"
-    } else if text.to_ascii_lowercase().contains("ka") {
-        "closed"
-    } else {
+    // 開: かな(ASCII でない文字)が出る。閉: 生の英字だけが出る(awase ありでは Engine も閉に追随して素通しになる)。
+    let t: String = text.chars().filter(|ch| !ch.is_whitespace()).collect();
+    let truth = if text.contains("NOT_FOUND") || t.is_empty() {
         "unknown"
+    } else if t.chars().any(|ch| !ch.is_ascii()) {
+        "open"
+    } else {
+        "closed"
     };
     c.emit(
         n,
@@ -521,7 +595,7 @@ fn ctl_trial(c: &mut Ctx, n: usize, key: &str, start: &str) {
     );
 }
 
-pub(crate) fn immcomp_scenario(child: HWND) {
+pub(crate) fn immcomp_scenario(child: HWND, cells: &[Vec<crate::Cell>; 3]) {
     let trials: usize = arg_value("--trials=")
         .and_then(|v| v.parse().ok())
         .unwrap_or(10);
@@ -538,6 +612,34 @@ pub(crate) fn immcomp_scenario(child: HWND) {
     rec(
         &json!({"type":"immcomp_config","trials":trials,"every":every,"reader":reader.is_some(),"own":own,"only_comp":only_comp}),
     );
+    // awase あり(--no-awase なし): 打鍵は NICOLA の単打のセル(awase がローマ字にして注入する経路)。
+    let nicola = !has_flag("--no-awase");
+    let cell = |r: &[&str]| {
+        cells[0]
+            .iter()
+            .find(|c| r.contains(&c.romaji.as_str()))
+            .map(|c| (c.vk, c.scan))
+    };
+    let (kasi, ka) = if nicola {
+        match (cell(&["ka"]), cell(&["si", "shi"])) {
+            (Some(k), Some(s)) => (vec![k, s], vec![k]),
+            _ => {
+                rec(
+                    &json!({"type":"abort","reason":"NICOLA の単打の「か」「し」のセルが見つからない"}),
+                );
+                return;
+            }
+        }
+    } else {
+        (vec![KEY_K, KEY_A, KEY_S, KEY_I], vec![KEY_K, KEY_A])
+    };
+    let fast_gap = arg_value("--immcomp-fast-gap=")
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(if nicola { 150 } else { 100 });
+    let conv = arg_value("--immcomp-conv=");
+    rec(
+        &json!({"type":"immcomp_keys","nicola":nicola,"kasi":format!("{kasi:x?}"),"ka":format!("{ka:x?}"),"fast_gap":fast_gap,"conv":conv}),
+    );
     let mut c = Ctx {
         ext: ExtLog {
             path: reader_path.into(),
@@ -547,6 +649,10 @@ pub(crate) fn immcomp_scenario(child: HWND) {
         own,
         settle: has_flag("--settle-read"),
         child,
+        kasi,
+        ka,
+        fast_gap,
+        conv,
     };
     sleep_ms(800);
     for n in 0..trials {
