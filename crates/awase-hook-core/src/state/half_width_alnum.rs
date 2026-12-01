@@ -1,5 +1,5 @@
 use awase::config::HalfWidthAlnumTogglePolicy;
-use awase::types::VkCode;
+use awase::types::{ScanCode, VkCode};
 
 use crate::state::foreground_scope::ForegroundScope;
 use crate::state::TickMs;
@@ -1020,6 +1020,26 @@ pub const fn shift_key_down_disarms_guard(
         return false;
     }
     !entry_context_ok
+}
+
+/// win32k が自分で作った（キーボードの物理操作ではない）キーに立てるスキャンコードのビット
+/// （`SCANCODE_SIMULATED`）。低レベルキーボードフックの `KBDLLHOOKSTRUCT::scanCode` にそのまま現れる。
+pub const SCANCODE_SIMULATED: u32 = 0x200;
+
+/// この Shift の KeyDown/KeyUp が、OS（キーボード）が挟んだ偽の Shift か（BUG-239、issue #944）。
+///
+/// NumLock ON で拡張の矢印キー（Ins/Del/Home/End/PgUp/PgDn も同じ）を Shift を押したまま打つと、
+/// 矢印の前後に偽の Shift の Up/Down（左 Shift なら `vk 0xA0, scan 0x22A`）が挟まる。これを
+/// 左 Shift の押下・解放として扱うと、矢印の KeyDown で折った単独タップの候補を偽の Down で
+/// 立て直し、続く偽の Up で「左 Shift の単独タップ」と判定して半角英数トグルが入切する
+/// （Shift Up と 0xF0/0xF2 を注入し、範囲選択が外れる・再変換になる）。
+///
+/// 偽の Shift は単独タップの候補の開始・完了・取り消しのどれにも使わない。呼び出し元
+/// （`key_pipeline.rs::kp_stage_shift_conv_guard`）は、Shift のイベントでこれが真なら、
+/// `note_physical_key_down`・`arm_tap`・`arm_guard`・`take_guard`/`on_shift_up` のどれも呼ばない。
+#[must_use]
+pub const fn is_simulated_shift_scan(scan: ScanCode) -> bool {
+    scan.0 & SCANCODE_SIMULATED != 0
 }
 
 #[cfg(test)]
@@ -2418,6 +2438,171 @@ mod tests {
         assert_eq!(
             st.plan_entry_verify(TickMs(1_000), a, true, Some(true)),
             Keep
+        );
+    }
+}
+
+/// BUG-239（issue #944）: NumLock ON の Shift+矢印でキーボードが挟む偽の Shift（`scan 0x22A`）を、
+/// 左 Shift の単独タップと誤認しない。
+#[cfg(test)]
+mod simulated_shift_tests {
+    use super::{
+        is_simulated_shift_scan, HalfWidthAlnumEffect as Effect, HalfWidthAlnumState,
+        HalfWidthAlnumTogglePolicy, ShiftSide,
+    };
+    use crate::state::foreground_scope::ForegroundScope;
+    use awase::types::{ScanCode, VkCode};
+
+    const VK_LSHIFT: VkCode = crate::vk::VK_LSHIFT;
+    const VK_LEFT: VkCode = VkCode(0x25);
+    const SCAN_LSHIFT: ScanCode = ScanCode(0x2A);
+    const SCAN_FAKE_LSHIFT: ScanCode = ScanCode(0x22A);
+    const SCAN_LEFT: ScanCode = ScanCode(0x4B);
+
+    /// `key_pipeline.rs::kp_stage_shift_conv_guard`（殻）が `HalfWidthAlnumState` を呼ぶ順序の写し。
+    /// 文脈の条件（IME ON・engine 有効など）は全部真、Ctrl/Alt/Win は押していないものとする。
+    /// `skip_simulated` が偽なら修正前の殻（偽の Shift も実の Shift と同じに扱う）。
+    fn feed(
+        st: &mut HalfWidthAlnumState,
+        vk: VkCode,
+        scan: ScanCode,
+        down: bool,
+        skip_simulated: bool,
+    ) -> Effect {
+        let is_shift = vk == VK_LSHIFT;
+        if is_shift && skip_simulated && is_simulated_shift_scan(scan) {
+            return Effect::Nothing;
+        }
+        if down {
+            st.note_physical_key_down(vk);
+        }
+        if !is_shift {
+            return Effect::Nothing;
+        }
+        if down {
+            st.arm_tap(ShiftSide::Left);
+            st.arm_guard();
+            return Effect::Nothing;
+        }
+        if !st.take_guard() {
+            return Effect::Nothing;
+        }
+        st.on_shift_up(ShiftSide::Left, true, true, false)
+    }
+
+    /// 報告 01M8MZC3 の journal seq 231〜255（PowerPoint、MS-IME）の並び:
+    /// 実の左 Shift Down → (← Down, 偽 Shift Up, 偽 Shift Down, ← Up, 偽 Shift Up, 偽 Shift Down) × 2。
+    fn journal_sequence() -> Vec<(VkCode, ScanCode, bool)> {
+        let mut seq = vec![(VK_LSHIFT, SCAN_LSHIFT, true)];
+        for _ in 0..2 {
+            seq.extend([
+                (VK_LEFT, SCAN_LEFT, true),
+                (VK_LSHIFT, SCAN_FAKE_LSHIFT, false),
+                (VK_LSHIFT, SCAN_FAKE_LSHIFT, true),
+                (VK_LEFT, SCAN_LEFT, false),
+                (VK_LSHIFT, SCAN_FAKE_LSHIFT, false),
+                (VK_LSHIFT, SCAN_FAKE_LSHIFT, true),
+            ]);
+        }
+        seq
+    }
+
+    fn new_state() -> HalfWidthAlnumState {
+        let mut st = HalfWidthAlnumState::default();
+        st.set_policy(HalfWidthAlnumTogglePolicy::MsImeOnly);
+        st
+    }
+
+    fn run(skip_simulated: bool) -> (Vec<Effect>, Effect) {
+        let mut st = new_state();
+        let mut effects = Vec::new();
+        for (vk, scan, down) in journal_sequence() {
+            let e = feed(&mut st, vk, scan, down, skip_simulated);
+            // 殻が Enter/Exit を実行した結果をトグルへ写す。
+            match e {
+                Effect::Nothing => continue,
+                Effect::EnterViaImcWrite | Effect::EnterViaGjiSendInput => {
+                    st.commit_enter_imc(ForegroundScope { pid: 1, hwnd: 1 });
+                }
+                Effect::ExitRestoreKana { .. } => {
+                    let _ = st.begin_restore_kana();
+                }
+            }
+            effects.push(e);
+        }
+        // 実の左 Shift の Up（範囲選択の終わり）。
+        let last = feed(&mut st, VK_LSHIFT, SCAN_LSHIFT, false, skip_simulated);
+        (effects, last)
+    }
+
+    #[test]
+    fn simulated_bit_is_only_the_0x200_bit() {
+        assert!(is_simulated_shift_scan(SCAN_FAKE_LSHIFT));
+        assert!(is_simulated_shift_scan(ScanCode(0x236)), "右 Shift の偽");
+        assert!(!is_simulated_shift_scan(SCAN_LSHIFT));
+        assert!(!is_simulated_shift_scan(ScanCode(0x36)), "実の右 Shift");
+    }
+
+    /// 修正前の殻の写しでは、偽の Shift の Up で半角英数トグルが入切する（報告の症状の再現）。
+    #[test]
+    fn without_the_fix_fake_shift_toggles_half_width_alnum() {
+        let (effects, _) = run(false);
+        assert!(
+            effects.contains(&Effect::EnterViaImcWrite),
+            "修正前は偽の Shift の Up が単独タップになる: {effects:?}"
+        );
+    }
+
+    /// 偽の Shift を除けば、Shift+←×2 は単なるチョードで、トグルは入りも抜けもしない。
+    #[test]
+    fn fake_shift_around_arrows_never_toggles() {
+        let (effects, last) = run(true);
+        assert!(
+            effects.is_empty(),
+            "偽の Shift でトグルが動いた: {effects:?}"
+        );
+        assert_eq!(
+            last,
+            Effect::Nothing,
+            "実の Shift の Up はチョード（← を挟んだ）"
+        );
+    }
+
+    /// 偽の Shift を除いても、実の左 Shift の単独タップは従来どおりトグルに入る。
+    #[test]
+    fn real_left_shift_solo_tap_still_enters() {
+        let mut st = new_state();
+        assert_eq!(
+            feed(&mut st, VK_LSHIFT, SCAN_LSHIFT, true, true),
+            Effect::Nothing
+        );
+        assert_eq!(
+            feed(&mut st, VK_LSHIFT, SCAN_LSHIFT, false, true),
+            Effect::EnterViaImcWrite
+        );
+    }
+
+    /// 偽の Shift は取り消しにも使わない: 実の Shift の押下中に偽の Up/Down だけが挟まっても
+    /// （矢印無し）候補は残り、実の Up で単独タップになる。押していないときの偽の Down/Up だけでは何も起きない。
+    #[test]
+    fn fake_shift_alone_neither_arms_nor_cancels() {
+        let mut st = new_state();
+        let _ = feed(&mut st, VK_LSHIFT, SCAN_LSHIFT, true, true);
+        assert_eq!(
+            feed(&mut st, VK_LSHIFT, SCAN_FAKE_LSHIFT, false, true),
+            Effect::Nothing
+        );
+        let _ = feed(&mut st, VK_LSHIFT, SCAN_FAKE_LSHIFT, true, true);
+        assert_eq!(
+            feed(&mut st, VK_LSHIFT, SCAN_LSHIFT, false, true),
+            Effect::EnterViaImcWrite
+        );
+
+        let mut st = new_state();
+        let _ = feed(&mut st, VK_LSHIFT, SCAN_FAKE_LSHIFT, true, true);
+        assert_eq!(
+            feed(&mut st, VK_LSHIFT, SCAN_FAKE_LSHIFT, false, true),
+            Effect::Nothing
         );
     }
 }

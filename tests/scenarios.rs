@@ -139,6 +139,7 @@ fn key_down(vk: VkCode, ts: Timestamp) -> RawKeyEvent {
         injected: false,
         foreign_ctrl: false,
         impersonated: false,
+        extended: false,
     }
 }
 

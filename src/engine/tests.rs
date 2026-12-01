@@ -218,6 +218,7 @@ impl EvBuilder {
             injected: self.injected,
             foreign_ctrl: false,
             impersonated: false,
+            extended: false,
         }
     }
 }
@@ -953,6 +954,7 @@ fn test_ctrl_alt_win_thumb_key_never_enters_pending_due_to_os_modifier_bypass() 
             injected: false,
             foreign_ctrl: false,
             impersonated: false,
+            extended: false,
         };
 
         let result = engine.on_event(down);
@@ -1004,6 +1006,7 @@ fn test_thumb_alone_timeout_suppressed_when_thumb_is_os_modifier() {
         injected: false,
         foreign_ctrl: false,
         impersonated: false,
+        extended: false,
     };
 
     let result = engine.on_event(down);
@@ -1245,6 +1248,7 @@ fn enter_thumb_down_event(ts: Timestamp) -> RawKeyEvent {
         injected: false,
         foreign_ctrl: false,
         impersonated: false,
+        extended: false,
     }
 }
 
@@ -3131,6 +3135,7 @@ fn test_nicola_state_stores_scan_code() {
         injected: false,
         foreign_ctrl: false,
         impersonated: false,
+        extended: false,
     };
 
     let result = engine.on_event(event);
@@ -3170,6 +3175,7 @@ fn test_pending_char_thumb_stores_char_scan() {
         injected: false,
         foreign_ctrl: false,
         impersonated: false,
+        extended: false,
     };
     engine.on_event(char_event);
 
@@ -3191,6 +3197,7 @@ fn test_pending_char_thumb_stores_char_scan() {
         injected: false,
         foreign_ctrl: false,
         impersonated: false,
+        extended: false,
     };
     let result = engine.on_event(thumb_event);
     assert_pending(&result);

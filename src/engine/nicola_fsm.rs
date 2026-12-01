@@ -3568,6 +3568,7 @@ mod tests {
                 injected: false,
                 foreign_ctrl: false,
                 impersonated: false,
+                extended: false,
             };
             let r = fsm.release_only(&ev);
             assert!(r.actions.is_empty(), "pass_through must not emit actions");

@@ -2146,6 +2146,17 @@ impl Runtime {
     fn kp_stage_shift_conv_guard(&mut self, event: &RawKeyEvent) {
         use awase::types::ModifierKey;
 
+        // BUG-239（issue #944）: NumLock ON の Shift+矢印でキーボードが挟む偽の Shift
+        // （`scan 0x22A`、`SCANCODE_SIMULATED`）は、単独タップ候補の開始・完了・取り消しの
+        // どれにも使わない。偽の Down で候補を立て直し、偽の Up で単独タップと判定して
+        // 範囲選択中に半角英数トグルが入切していた。候補の取り消しは、挟まった矢印自身の
+        // KeyDown（下の `note_physical_key_down`）が担う。
+        if event.modifier_key == Some(ModifierKey::Shift)
+            && crate::state::half_width_alnum::is_simulated_shift_scan(event.scan_code)
+        {
+            return;
+        }
+
         // Shift 以外の物理キー（左右それぞれ自身を除く）の KeyDown で単独タップ
         // 候補を折る。左右のShiftは互いに相手の候補も折る対象（LShift down →
         // RShift down → LShift up を誤って単独タップ扱いしないため、
