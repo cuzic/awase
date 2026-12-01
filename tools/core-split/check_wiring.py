@@ -12,6 +12,8 @@ core 系 crate を足したとき、パスや `-p` を直書きしている場�
   - tests/support/src_roots.rs の EXTRA_SRC_CRATES(ガードが走査する crate)
   - .github/workflows/ci.yml の doctest・dylint・clippy・nextest の `-p`、mutants の matrix の pkg
   - .github/workflows/mutants-windows.yml と mise.toml の `-p`
+  - .github/workflows/e2e-ime-smoke.yml の pull_request・push の paths に `crates/<crate>/**` があること(無いと、
+    その crate だけを変える PR で IME の e2e スモークが走らない。PR #961〈awase-key-effect だけの変更〉で実際に外れた)
   - .cargo/mutants-<package>.toml が存在すること
   - crates/xtask-adr-evidence/src/core_registry.rs が crate 名を問わない形（crates/<crate>/src/state/<name>.rs）であること
   - layer_boundary_guard.rs が crate のディレクトリに触れていること(windows に依存しない検査)
@@ -100,6 +102,7 @@ def check():
     registry = read("crates/xtask-adr-evidence/src/core_registry.rs")
     lbg = read("crates/awase-windows/tests/layer_boundary_guard.rs")
     prepush = read(".githooks/pre-push")
+    smoke = read(".github/workflows/e2e-ime-smoke.yml")
 
     if "tools/core-split/core-crates.txt" not in prepush:
         errors.append(".githooks/pre-push が core-crates.txt を読んでいない(再発ファミリーの警告が新 crate から外れる)")
@@ -144,6 +147,10 @@ def check():
                     f"{pkg}: {d}/tests/ に統合テスト {stray} がある。CI で一度も走らない(ci_test_coverage_guard は殻の tests/ だけを見る)。"
                     "殻の crates/awase-windows/tests/ に置く(再公開された経路で引ける)"
                 )
+        # e2e-ime-smoke.yml の paths は pull_request と push の 2 か所にある。両方に入っていること。
+        n_paths = len(re.findall(r"^\s*-\s*'" + re.escape(d) + r"/\*\*'\s*$", smoke, re.M))
+        if n_paths < 2:
+            errors.append(f"{pkg}: e2e-ime-smoke.yml の paths(pull_request・push)に '{d}/**' が無い(この crate だけを変える PR で IME の e2e スモークが走らない)")
         if not re.search(r"^\[lints\]\s*\nworkspace\s*=\s*true", read(d + "/Cargo.toml"), re.M):
             errors.append(f"{pkg}: Cargo.toml が `[lints] workspace = true` でない(ルートの [workspace.lints] を使う)")
         if "core-crates.txt" not in lbg and d not in lbg and pkg not in lbg:
