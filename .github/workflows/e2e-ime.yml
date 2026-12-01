@@ -931,6 +931,20 @@ jobs:
               for _cv in (('c9', 'c19', 'f2') if _ime != 'msime' else ('c19',)):
                 configs.append(imma(f'imma-{_iname}-{_w}-{_cv}', _AW[_w], _ime, _km, _cv))
           configs.append(imma('imma-gji-msime-late-c19', _AW['late'], 'gji', 2, 'c19'))
+          # imma-cu-*: GJI のキー設定を CUSTOM(keymap=0)にし、「直接入力で 変換=IME を開く」を足した表(変換・候補・確定・取消・BS・半角/全角も書く)。
+          # awase は変換を IME を開くキーと分類し、変換の押下でモードキー直後の直接読み([direct-follow])が働く条件を作る
+          # (実機の偽の閉は、入力中に変換を押した 25〜45ms 後の [direct-follow] の読み)。
+          _CU = '|'.join([
+            'DirectInput,ON,IMEOn', 'Precomposition,OFF,IMEOff', 'Composition,OFF,IMEOff', 'Conversion,OFF,IMEOff',
+            'DirectInput,Hankaku/Zenkaku,IMEOn', 'Precomposition,Hankaku/Zenkaku,IMEOff', 'Composition,Hankaku/Zenkaku,IMEOff', 'Conversion,Hankaku/Zenkaku,IMEOff',
+            'DirectInput,Henkan,IMEOn', 'Composition,Henkan,Convert', 'Composition,Space,Convert', 'Conversion,Henkan,ConvertNext', 'Conversion,Space,ConvertNext',
+            'Composition,Enter,Commit', 'Conversion,Enter,Commit', 'Composition,Backspace,Backspace', 'Composition,Escape,Cancel', 'Conversion,Escape,Cancel',
+            'Precomposition,Space,InsertSpace'])
+          for _w in ('chrome', 'edit'):
+            for _cv in ('c9', 'c19'):
+              _c = imma(f'imma-cu-gji-{_w}-{_cv}', _AW[_w], 'gji', 0, _cv)
+              _c.update(tsv=_CU)
+              configs.append(_c)
           for _w in ('chrome', 'edit'):
             for _cv in ('c19', 'f2'):
               configs.append(imma(f'immn-gji-msime-{_w}-{_cv}', _AW[_w], 'gji', 2, _cv, awase=False))
