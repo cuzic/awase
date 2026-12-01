@@ -77,6 +77,10 @@ team-lead の指示書の主張との違い(コードで確かめた点):
     旧の段階は `FocusChanged` で消えるのでそのまま数える。証拠の収集は ADR-295 の閉の保留と同じ `ImeStateHub::composition_evidence_at`。
   - 型 `CompositionEvidence` は ADR-295 と共有する(`composition_evidence.rs`)。述語は 2 つ残す: 書き込みの止め(`may_be_composing`、
     `Indeterminate`・観測の composing も数える)と ADR-295 の閉の保留(`holds_closed_read`、数えない)。倒す向きが逆なので 1 つにしない。
+  - **所有者の決定(2026-12-01): この代償を受け入れる(「必ず回復」を優先する)。** 窓を移った後は回復キーを 1 回押せば書く。
+    その代わり、未確定の文字を残したまま別の窓へ移って戻った直後に回復キーを押すと、入力中なのに IME へ書きうる(未確定の文字が
+    乱れるおそれ)。未確定の文字が窓の切り替えを越えて残るかは IME 次第で、実機では未確認。また、戻ったときの候補窓の SHOW の通番が
+    `FocusChanged` の処理より先に進むと、変換中でも候補窓を証拠に数えない穴がある(推測、未確認)。
 - **回復キーの開は、実質 TSF ネイティブの窓でも `applied` の already-matched の省略をしない**(所有者の決定 U1)。殻が回復キーの押下 ID を控え(`ImeStateHub::mark_recovery_press`)、`dispatch_set_open` がその押下の開(`open == true`)だけ `applied` を未知にする(`recovery_key::press_unknowns_applied`)。回復キー以外の押下・閉の向きは ADR-208 L3' の実機 A/B(WT × GJI × PSReadLine の「@」、BUG-124 型)を待つまま。**「@」の害が回復キーの開で出るかは未確認。所有者が容認**(L3' の A/B は OFF キーの単発 `VK_IME_OFF` を対象にしていた)。所有者の判断(2026-12-01): 回復キーの開を TSF ネイティブの窓で省略しないことで、Windows Terminal × GJI で「@」が出るおそれがある(ADR-208 L3' の件、実機の A/B は未実施)が、この退行を容認する。
 
 **決定2b: ひらがなの書き込みの経路**(`recovery_key::plan_mode_write`)。
