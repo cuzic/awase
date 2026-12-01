@@ -1173,16 +1173,10 @@ pub(crate) fn handle_wm_reload_config() {
 
 /// WM_COMMAND ハンドラ
 pub(crate) unsafe fn handle_wm_command(wparam: WPARAM) {
-    // トレイメニューの IME コマンドは、メニュー表示前に捕捉したウィンドウ
-    // （`tray::menu_target_hwnd()`）を対象にする。捕捉できていなければ
-    // `GetForegroundWindow()` にフォールバックする（メニュー選択後の呼び出し時点の
-    // フォアグラウンドはトレイ自身の可能性が高いため、あくまで最終手段）。
-    // 理由は `ime::set_ime_open_for_target` の doc を参照。
-    let ime_target = tray::menu_target_hwnd().or_else(|| {
-        use crate::win32::HwndExt as _;
-        windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow().non_null()
-    });
-
+    // トレイメニューの IME コマンド（状態をリセット）は、メニュー表示前に捕捉したウィンドウ（`tray::menu_target_hwnd()`）
+    // だけを対象にする（理由は `ime::set_ime_open_for_target` の doc）。呼び出し時点の前面はトレイ自身なので、
+    // `GetForegroundWindow()` で代えない（ADR-294 決定8、PR #965 の 5 回目のレビュー。以前の代わりの前面は、それを使う
+    // 唯一のコマンドだった状態をリセットから外したので撤去した）。
     match tray::handle_tray_command(wparam) {
         Some(tray::TrayCommand::Settings) => launch_settings(),
         Some(tray::TrayCommand::RestartAdmin) => tray::restart_as_admin(),
@@ -1278,7 +1272,9 @@ pub(crate) unsafe fn handle_wm_command(wparam: WPARAM) {
             }
             // ADR-294 決定8（最後の手段）: 入力中でも書き込み、入力中なら先に未確定の文字を取り消す。panic_reset と後始末を
             // 共有し、belief は ADR-294 の回復で書く（`Runtime::recovery_from_tray`）。
-            let _ = with_app(|app| app.reset_all_for_recovery(ime_target));
+            // 宛先はメニューを開く前に控えた窓だけ（代わりの前面〈GetForegroundWindow〉はトレイ自身なので使わない。
+            // 控えた窓が無ければ IME へは書かない。PR #965 の 5 回目のレビュー）。
+            let _ = with_app(|app| app.reset_all_for_recovery(tray::menu_target_hwnd()));
         }
         Some(tray::TrayCommand::KanaLockHelp) => tray::show_kana_lock_help_dialog(),
         Some(tray::TrayCommand::StartupWarnings) => tray::show_startup_warnings_dialog(),

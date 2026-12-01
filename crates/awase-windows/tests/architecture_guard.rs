@@ -10127,6 +10127,22 @@ fn adr294_tray_reset_shares_the_panic_reset_cleanup() {
     // 宛先は控えた窓(前面ではない)、読める窓かも控えた窓の種類で決める(PR #965 の 4 回目のレビュー)。
     assert!(tray.contains("ResetCaller::TrayReset,ime_target.map(|h|h.0asisize),"));
     assert!(tray.contains("self.reset_input_state_head(target,plan.cancel_composition);"));
+    // 控えた窓が無いときは IME へ書かない(Engine の SetOpen も積まない、PR #965 の 5 回目のレビュー)。
+    assert!(tray.contains("ifime_target.is_none(){"));
+    // リセットの経路に代わりの前面(GetForegroundWindow)を入れない: 入口は控えた窓だけを渡す。
+    let mh_src = read_crate_file("src/runtime/message_handlers.rs");
+    let mh = squash(&non_comment_lines(production_code_only(&mh_src)));
+    let reset_arm = &mh[mh
+        .find("Some(tray::TrayCommand::ResetState)=>{")
+        .expect("ResetState の分岐")..];
+    let reset_arm = &reset_arm[..reset_arm[1..]
+        .find("Some(tray::TrayCommand::")
+        .map_or(reset_arm.len(), |i| i + 1)];
+    assert!(
+        reset_arm.contains("app.reset_all_for_recovery(tray::menu_target_hwnd())"),
+        "状態をリセットには控えた窓だけを渡す(代わりの前面を入れない)"
+    );
+    assert!(!reset_arm.contains("ime_target"));
     assert!(tray.contains(".app_profile_for_hwnd(hwnd)"));
     assert!(
         !tray.contains("self.can_use_imm32_cross_process()"),

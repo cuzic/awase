@@ -238,7 +238,15 @@ impl Runtime {
                 ime_write: plan.ime_write,
             }),
         );
-        if !readable {
+        if ime_target.is_none() {
+            // 控えた窓が無い（メニューを開く前の `get_gui_thread_info_with_timeout` がフォーカスの窓を返さなかった）。前面は
+            // トレイ自身なので IME へは書かない（内側の回復と後始末だけ。PR #965 の 5 回目のレビュー）。利用者に伝える。
+            tracing::warn!("[recovery-key] tray-reset: 対象の窓を控えられなかった → IME へは書かない（内側の回復と後始末だけ）");
+            self.platform.tray.show_balloon(
+                "awase",
+                "状態をリセットしました（対象のウィンドウが分からなかったため IME の状態は変えていません。入力していたウィンドウをクリックしてから、もう一度お試しください）",
+            );
+        } else if !readable {
             // `force_engine_on` は押下 ID を載せ、回復キーの開として控える（TsfNative でも already-matched を省略しない、U1）。
             self.force_engine_on();
         }

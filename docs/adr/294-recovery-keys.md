@@ -150,6 +150,11 @@ GJI は閉→開で変換モードを保持する(BUG-159)。回復の前に bel
   (`cancel_ime_composition` の `GetGUIThreadInfo(0)`、`set_ime_open_cross_process_async`)は使わない(PR #965 の 4 回目のレビュー。
   `MENU_TARGET_HWND` の doc の 2026-07-24 の実機の事故と同じ)。読める窓か読めない窓かも、今のフォーカスではなく控えた窓の種類で
   決める(`FocusTracker::profile_for_hwnd`: 静的な分類 + 実測学習の降格)。
+- **控えた窓が無いとき**(メニューを開く前の `get_gui_thread_info_with_timeout(150ms)` がフォーカスの窓を返さなかった、`tray.rs`):
+  他のトレイのコマンドのように前面(`GetForegroundWindow`)で代えると、それはトレイ自身なので書き込みがトレイへ行く。状態をリセット
+  では代えず(`ResetTarget::Nothing`)、内側の回復と後始末(修飾キー等)だけを行い、IME へは何も書かない(Engine の `SetOpen` も積まない)。
+  利用者にはバルーンで「対象のウィンドウが分からなかったため IME の状態は変えていない。入力していたウィンドウをクリックしてから
+  もう一度」と伝える(PR #965 の 5 回目のレビュー)。
 - 書き込みは、読める窓では控えた窓へ閉→開(`set_ime_open_for_target`)とひらがな(`set_ime_mode_for_target`)を直列(同期の
   `SendMessageTimeout`)で書く。読めない窓では Engine の `SetOpen(true)` を executor へ積む(BUG-182 の経路、押下 ID 付きで回復キーの開
   として控える = U1 で already-matched を省略しない)。
