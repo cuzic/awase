@@ -9828,3 +9828,52 @@ fn mozc_shm_abandon_writes_z_reachable_strategy_and_notifies_engine() {
          書いてからEngineへ再評価させる順序が入れ替わっている)"
     );
 }
+
+/// BUG-242(issue #950): MS-IME の IMC 経路で半角英数トグルに入った 150ms 後の確かめ(entry verify)が、ログだけでなく
+/// 判断に使われること。NATIVE のままなら純関数 `plan_entry_verify` の `Revert` でトグルを手放し、候補Z にも届く形
+/// (ADR-291 D1′)で belief を戻して Engine を再評価する。どれかを消すと Windows Terminal で Engine が止まったまま
+/// 戻らない退行が、Linux の単体テスト(核の表)だけでは検出できない。
+#[test]
+fn msime_half_width_entry_verify_reverts_toggle_when_write_did_not_take() {
+    let content = read_crate_file("src/runtime/key_pipeline.rs");
+    let content = production_code_only(&content);
+    let enter = extract_fn_body(content, "fn kp_enter_half_width_alnum_imc(");
+    let enter_squashed: String = enter.split_whitespace().collect();
+    assert!(
+        enter_squashed.contains("app.kp_apply_half_width_entry_verify(now_tick,conv)"),
+        "kp_enter_half_width_alnum_imc の 150ms 後の読みを kp_apply_half_width_entry_verify へ渡すこと(BUG-242)"
+    );
+    let body = extract_fn_body(content, "fn kp_apply_half_width_entry_verify(");
+    let squashed: String = body.split_whitespace().collect();
+    for needle in [
+        ".plan_entry_verify(",
+        "EntryVerifyPlan::Revert",
+        ".abandon_on_observed_follow()",
+        "confirm_gate_deadline_override_ms.set(0)",
+        "bump_shift_conv_guard_gen()",
+        "InputModeApplyStrategy::UserHalfWidthAlnumToggle",
+        "AssumedRomaji{reason:awase::engine::AssumedReason::UserHalfWidthAlnumToggleOff,}",
+        "self.notify_engine_refresh();",
+    ] {
+        assert!(
+            squashed.contains(needle),
+            "kp_apply_half_width_entry_verify に {needle} が無い(BUG-242)"
+        );
+    }
+    for needle in ["UserTurnOnEisuReset", "ObservedKana", "InputModeObserved"] {
+        assert!(
+            !squashed.contains(needle),
+            "kp_apply_half_width_entry_verify に {needle} がある(候補Z に届かない・観測の偽装。BUG-231/ADR-291 D1′)"
+        );
+    }
+    let write_pos = squashed
+        .find("apply_input_mode_correction(")
+        .expect("書き込みが無い");
+    let notify_pos = squashed
+        .find("self.notify_engine_refresh();")
+        .expect("通知が無い");
+    assert!(
+        write_pos < notify_pos,
+        "belief を書いてから Engine を再評価する順序"
+    );
+}

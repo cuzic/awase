@@ -2378,13 +2378,15 @@ impl Runtime {
             .confirm_gate_deadline_override_ms
             .set(hook::current_tick_ms() + crate::tuning::SHIFT_CONV_GUARD_ENTRY_SUSPEND_CAP_MS);
         self.platform.output.bump_shift_conv_guard_gen();
-        // 診断用: 送信直後に conv を読み取ってログに残す。
-        win32_async::spawn_local(async {
+        // 送信の 150ms 後に conv を読み、書き込みが効いていなければトグルを取り消す（BUG-242、issue #950。
+        // Windows Terminal〈InputSite、TSF ネイティブ〉では `Written` でも実 IME はひらがなのままだった）。
+        win32_async::spawn_local(async move {
             win32_async::sleep_ms(150).await;
             let conv = win32_async::offload(|| unsafe {
                 crate::ime::get_ime_conversion_mode_raw_timeout(50)
             })
             .await;
+            let _ = crate::with_app(|app| app.kp_apply_half_width_entry_verify(now_tick, conv));
             match conv {
                 Some(c) => {
                     let native = c & crate::imm::IME_CMODE_NATIVE != 0;
@@ -2410,6 +2412,52 @@ impl Runtime {
             crate::state::ime_event::InputModeApplyStrategy::UserHalfWidthAlnumToggle,
             now_tick,
         );
+    }
+
+    /// BUG-242: IMC 経路の入りの 150ms 後の読み（`conv`）で、英数の書き込みが効いていなければトグルを取り消す。
+    ///
+    /// 判断は `state/half_width_alnum.rs::plan_entry_verify`（純関数）。取り消しは OS へ書かない（実 IME は既に
+    /// かな側）。belief は ADR-291 D1′ と同じ形（`AssumedRomaji{UserHalfWidthAlnumToggleOff}` ×
+    /// `UserHalfWidthAlnumToggle`）で戻し、旧 `ImeModel` と候補Z の両方に届かせ、Engine の活性を再評価する
+    /// （タイマー由来の tick なので、呼ばないと次の打鍵まで `NotRomajiInput` のまま）。
+    fn kp_apply_half_width_entry_verify(
+        &mut self,
+        entry_tick: crate::state::TickMs,
+        conv: Option<u32>,
+    ) {
+        let conv_native = conv.map(|c| c & crate::imm::IME_CMODE_NATIVE != 0);
+        let plan = self.platform_state.gate.half_width_alnum.plan_entry_verify(
+            entry_tick,
+            crate::win32::foreground_scope(),
+            conv_native,
+        );
+        if plan != crate::state::half_width_alnum::EntryVerifyPlan::Revert
+            || !self
+                .platform_state
+                .gate
+                .half_width_alnum
+                .abandon_on_observed_follow()
+        {
+            return;
+        }
+        self.platform
+            .output
+            .confirm_gate_deadline_override_ms
+            .set(0);
+        self.platform.output.bump_shift_conv_guard_gen();
+        tracing::info!(
+            "[shift-conv-guard] entry verify: IMC への英数の書き込みが効いていない (NATIVE のまま) → \
+             半角英数トグルを取り消す (OS 書き込みなし、BUG-242)"
+        );
+        let tick_ms = crate::state::TickMs(hook::current_tick_ms());
+        self.apply_input_mode_correction(
+            InputModeState::AssumedRomaji {
+                reason: awase::engine::AssumedReason::UserHalfWidthAlnumToggleOff,
+            },
+            crate::state::ime_event::InputModeApplyStrategy::UserHalfWidthAlnumToggle,
+            tick_ms,
+        );
+        self.notify_engine_refresh();
     }
 
     /// 半角英数トグルへ入る（GJI の `VK_DBE_ALPHANUMERIC` SendInput 経路）。送信に成功して belief を進めたら `true`。
