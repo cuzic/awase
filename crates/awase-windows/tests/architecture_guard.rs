@@ -802,7 +802,9 @@ fn input_mode_applied_construction_sites_are_accounted_for() {
         // PanicReset + CacheRestore（本番、直接構築、対象外）+ 3（ADR-291 D1′/BUG-231の回帰テスト
         // `scope_shadow_tests::engine_belief_z_follows_user_half_width_alnum_toggle_but_ignores_user_turn_on_eisu_reset`
         // が`#[cfg(test)]`内でHub直結で構築する分、本番の呼び出し元は増えていない）。
-        ("src/state/platform_state.rs", 5),
+        // + 1(BUG-241 の回帰テスト `tests::bug241_direct_follow_to_kana_reaches_engine_belief_z_in_unreadable_window`
+        // がトグル ON を Hub 直結で構築する分。本番の呼び出し元は増えていない)。
+        ("src/state/platform_state.rs", 6),
         // 7箇所すべて apply_input_mode_correction 経由になったため key_pipeline.rs / ime_refresh.rs はゼロ。
         ("src/runtime/key_pipeline.rs", 0),
         ("src/runtime/ime_refresh.rs", 0),
