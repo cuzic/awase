@@ -174,6 +174,18 @@ impl Profile {
         literal_at: None,
         candidate: Candidate::None,
     };
+    /// BUG-243 の ESC の経路を見るための対照(測定ではない): 入力中の文字が無いときは書き込みが閾値を超え、
+    /// 入力中の文字があると母音の書き込みだけが 90B(`LOW_WRITE_GJI` と同じ値)に落ちる。1 番目の VK は確認され、
+    /// 2 番目が疑われる形(報告 01M69DKEGPWJDGZT72ZMYY0GXT の cold=173 の `ke`: `k` は確認、`e` は 90B)を作る。
+    pub(super) const LOW_WRITE_AFTER_COMPOSING: Self = Self {
+        name: "low-write-after-composing",
+        class: "MozillaWindowClass",
+        first_write_ms: 16,
+        consonant: &[(0, 450)],
+        vowel: &[(0, 450), (1, 90)],
+        literal_at: None,
+        candidate: Candidate::None,
+    };
     /// 候補窓が一度出たら表示されたままの窓(対照): 2 打鍵目以降は SHOW が来ず、`LiteralDetector` の「候補窓が既に可視」
     /// ショートカット(ADR-079 の世代の突き合わせ)に入る。書き込みは閾値未満だが、猶予(20ms)の内に着く。
     pub(super) const CANDIDATE_STAYS_VISIBLE: Self = Self {
@@ -646,7 +658,9 @@ mod tests {
     /// GJI 3.34 の Firefox)。**現状を固定するテスト**: 正しく入った文字でも毎回 `SuspectedLiteral` になる。
     /// 最初の語だけ Backspace ×1 + 全体の再送が起き(入力中の子音を消して送り直すので、文字は崩れない)、2 語目以降は
     /// 連続カウントが残るので諦める分岐(Backspace なし、疑いが出た VK の後ろだけを送る)になる。文字列は正しいが、
-    /// 語ごとに確認の待ち(約 313ms)が 2 回入る。誤判定そのものを減らす修正をしたら、この期待を見直す。
+    /// 語ごとに確認の待ち(約 313ms)が入る(子音 + 母音の語では、後ろの母音の送信でもう 1 回。母音 1 文字の語では 1 回)。
+    /// このプロファイルは 1 番目の VK が確認されないので、ESC の経路は通らない(下の `bug_243_..._escape_...` で固定)。
+    /// 誤判定そのものを減らす修正をしたら、この期待を見直す。
     #[test]
     fn bug_243_low_write_window_keeps_text_but_backspaces_once_on_the_first_word() {
         with_window(Profile::LOW_WRITE_GJI, |w| {
@@ -666,6 +680,25 @@ mod tests {
                 "2 語目以降は諦める分岐で、Backspace は送らない(BUG-215 の修正 B): {s:?}"
             );
             assert_eq!(s.escapes, 0, "{s:?}");
+            assert!(!s.runaway, "{s:?}");
+        });
+    }
+
+    /// BUG-243 の現状固定(ESC の経路): 連続カウントが 0 のとき(フォーカス変更・IME ON の直後、または語を最後まで
+    /// 確認できた直後)に、1 番目の VK が確認され 2 番目が疑われると、ESC で入力中の文字全体を破棄して語だけを
+    /// 送り直す。前の語の「か」が消えて「き」だけが残る。**望ましい挙動ではない**(直したらこの期待を反転する)。
+    #[test]
+    fn bug_243_later_vk_suspicion_with_zero_consecutive_escapes_the_whole_composition() {
+        with_window(Profile::LOW_WRITE_AFTER_COMPOSING, |w| {
+            w.type_cold("ka");
+            assert_eq!(w.text(), "か", "{:?}", w.stats());
+            assert_eq!(w.stats(), Stats::default(), "最初の語は全 VK が確認される");
+            w.type_cold("ki");
+            let s = w.stats();
+            assert_eq!(w.text(), "き", "ESC が前の語の「か」も破棄する: {s:?}");
+            assert_eq!(s.escapes, 1, "{s:?}");
+            assert_eq!(s.backspaces, 0, "{s:?}");
+            assert_eq!(s.resends, 1, "{s:?}");
             assert!(!s.runaway, "{s:?}");
         });
     }
