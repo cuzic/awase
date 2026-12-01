@@ -1481,7 +1481,9 @@ impl KeyEffectKeymap {
     /// （Excel 等の `Imm32Unavailable`）では閉の既定のまま、ひらがなで GJI が開いても Engine が OFF に残った。
     /// 学習表の参照の**後**に置く（学習表にセルがあればそれが勝つ、ADR-196）。変換中・overlay あり・プリセット・
     /// 行が無い・相対トグル系は `None`（従来どおり `custom_table_overrides` の打ち切りへ進む）。
-    /// 自動リピート・修飾付き・消費された打鍵は呼び出し側（`plan_key_effect_track`）が先に除く。
+    /// 修飾付き（ADR-281 で素のキーとみなす組を除く）・消費された打鍵は呼び出し側（`plan_key_effect_track`）が先に除く。
+    /// 自動リピートは除かれない（表のキーは押しっぱなしでも予測にかける）が、読むコマンドは SET（`CompositionMode*`/
+    /// `InputMode*`）と `IMEOn`/`IMEOff` だけなので、繰り返しても結果は同じ（冪等）で実害はない。
     fn custom_mode_key_prediction(&self, vk: u16, input: &PredictInput) -> Option<Prediction> {
         let name = match vk {
             0xF0 => "VK_DBE_ALPHANUMERIC",
@@ -1502,16 +1504,26 @@ impl KeyEffectKeymap {
     }
 
     /// CUSTOM 表の `vk_name` の行から `Prediction` を作る（[`Self::custom_f_key_prediction`]・
-    /// [`Self::custom_mode_key_prediction`] の共通部分。ゲートは呼び出し側）。
+    /// [`Self::custom_mode_key_prediction`] の共通部分。変換中の除外は呼び出し側）。
+    ///
+    /// 入力中かは [`predict_in_table`] と同じ見方: 観測（`composing`）が真か、開いていて追跡した段階が `Typing`
+    /// （読めない窓では `composing` が偽のまま入力中になる）。開いていて段階が `Indeterminate`（入力中の BS の後、
+    /// BUG-211）で観測も入力中を示さないときは、Precomposition と Composition のどちらの行か決まらないので予測しない
+    /// （BUG-244 レビュー指摘1）。
     fn custom_row_prediction(&self, vk_name: &str, input: &PredictInput) -> Option<Prediction> {
         use awase_gji_config::command::GjiCompositionMode as Mode;
+        if input.open && !input.composing && matches!(input.track.stage, Stage::Indeterminate) {
+            return None;
+        }
+        let composing =
+            input.composing || (input.open && matches!(input.track.stage, Stage::Typing));
         let effect = awase_gji_config::role::custom_key_mode_effect(
             self.session_keymap,
             self.custom_table.as_deref(),
             &[],
             vk_name,
             input.open,
-            input.composing,
+            composing,
         )?;
         let conv = effect.mode.and_then(|m| match m {
             Mode::HalfAlphanumeric => Some(Conv::C10),
@@ -3028,6 +3040,57 @@ mod tests {
             bare.predict(0xF2, &input(false, ROMAJI, false, NOTRACK)),
             None
         );
+    }
+
+    /// BUG-244 レビュー指摘1: 読めない窓では `composing` が偽のまま入力中になる。追跡した段階 `Typing` を入力中とみなし
+    /// （`predict_in_table` と同じ）、`Indeterminate`（入力中の BS の後）では予測しない（BUG-211）。F キー（ADR-247）も同じ道。
+    #[test]
+    fn bug244_custom_rows_use_tracked_typing_stage_and_skip_indeterminate() {
+        let table = "Precomposition\tEisu\tIMEOff\n\
+                     Composition\tEisu\tInputModeHalfAlphanumeric\n\
+                     Precomposition\tF16\tIMEOff\n\
+                     Composition\tF16\tInputModeHalfAlphanumeric\n"
+            .to_string();
+        let km = KeyEffectKeymap::from_config(Some(0), Some(table), &[]).unwrap();
+        let typing = KeyTrack {
+            conv: Some(Conv::C19),
+            stage: Stage::Typing,
+        };
+        let indeterminate = KeyTrack {
+            conv: Some(Conv::C19),
+            stage: Stage::Indeterminate,
+        };
+        // 英数: 追跡が Typing・composing=false → Composition の行（半角英数、閉じない）。
+        let p = km
+            .predict(0xF0, &input(true, ROMAJI, false, typing))
+            .unwrap();
+        assert_eq!(p.effect.open, None);
+        assert_eq!(p.effect.mode, Some(InputModeState::ObservedEisu));
+        // composing=true でも同じ。
+        let p = km
+            .predict(0xF0, &input(true, ROMAJI, true, NOTRACK))
+            .unwrap();
+        assert_eq!(p.effect.open, None);
+        assert_eq!(p.effect.mode, Some(InputModeState::ObservedEisu));
+        // Indeterminate（composing=false）は予測しない。
+        assert_eq!(
+            km.predict(0xF0, &input(true, ROMAJI, false, indeterminate)),
+            None
+        );
+        // F16 も同じ（ADR-247 の道）。
+        let eligible = |track| PredictInput {
+            passive_rule_eligible: true,
+            ..input(true, ROMAJI, false, track)
+        };
+        let p = km.predict(0x7F, &eligible(typing)).unwrap();
+        assert_eq!(p.effect.open, None);
+        assert_eq!(p.effect.mode, Some(InputModeState::ObservedEisu));
+        assert_eq!(km.predict(0x7F, &eligible(indeterminate)), None);
+        // 入力なし（Stage::None・composing=false）は Precomposition の行（閉じる）。
+        let p = km
+            .predict(0xF0, &input(true, ROMAJI, false, NOTRACK))
+            .unwrap();
+        assert_eq!(p.effect.open, Some(false));
     }
 
     /// ADR-247: 閉状態の F17 が `InputModeHiragana`（DirectInput）なら開いてかなになる。表に行が無い状態・F キーは予測しない。
