@@ -744,15 +744,23 @@ pub fn scope_event_of(
     }
 }
 
-/// ADR-188/244 の直接観測(`[direct-follow]`、モードキー直後の窓の中の読み)の入力モードを Z の事象へ写す(issue #948、BUG-240)。
+/// ADR-188/244 の直接観測(`[direct-follow]`、モードキー直後の窓の中の読み)の入力モードを Z の事象へ写す
+/// (issue #948・#949、BUG-240・241)。
 ///
 /// ADR-282 §4.4 の信頼表で、読めない窓(tsf-native・imm32-unavailable)の GJI・MS-IME 本体の「ADR-188/244 の直接観測」は
 /// **モード軸のみ反証可**で、IMM 系(反証不可)とは別の列である。ところが殻は直接観測の入力モードを
-/// `InputModeObserved{ConvBitsInference}`(IMM 系)として dispatch するので、[`scope_event_of`] の写像では読めない窓で捨てられ、
-/// ADR-260 B1o(読みが効く窓の英数トグルは入力モードを予測せず、直接観測に任せる)と組み合わさって Z だけが英数に追随しなかった。
-/// 直接観測の窓の読みを採る殻(`follow_direct_read_in_scope`)だけがこの写像を使う。開閉の軸は写さない(信頼表どおり)。
-/// 直接観測が採る窓は ADR-260 決定1 の条件(このスコープで `conversion_mode` の読みが成功している)と ADR-188 の監視窓で
-/// 絞られており、読み自体が嘘をつく窓(BUG-223(a)・BUG-219 の IMM の読み)とは別の経路である。`Unknown` は写さない。
+/// `InputModeObserved{ConvBitsInference}`(IMM 系)として dispatch するので、[`scope_event_of`] の写像では読めない窓で捨てられた。
+/// GJI では ADR-260 B1o(英数トグルの入力モードを予測せず直接観測に任せる)と組み合わさって Z だけが英数に追随せず(#948)、
+/// MS-IME 本体では ADR-244 D3 の直接観測によるトグルの手放しが Z に届かなかった(#949)。
+///
+/// 新しい信頼を足すものではない: v2.2 までの旧の belief(`ImeModel`)が受けていたモード軸の追随を Z に戻すだけ。
+/// 直接観測の読みを絞っているのは殻の `follow_direct_read_in_scope` の条件(`direct_watch_kind`: Imm32Unavailable の GJI・
+/// 同定済み MS-IME 本体で Mozc 系を除く〈BUG-219〉、監視窓 `direct_live`、R3〈awase が窓の後に書いていない〉、未確認の
+/// awase の書き込みの保持〈ADR-256〉、GJI の `press_axes`〈ADR-260 決定2〉、`read_open == Some(true)` のときだけ英数の軸を読む
+/// 〈`classify_direct_read`〉)で、さらに旧の reduce が受け入れた読みだけを渡す。読みの確かさの根拠は IME ごとに別で、
+/// GJI は ADR-260 の CI(run 38697868352、4 構成とも 1 文字目のずれ 0/180)、MS-IME 本体は ADR-244(S1 の 18 セルで食い違い 0、
+/// 86 窓で窓内の `(open, conv)` が一定)。BUG-223(a)・BUG-219 の「読めない窓の IMM の読み」(ポーリング・プローブ)とは別の経路で、
+/// それらは今までどおり [`scope_event_of`] で捨てる。開閉の軸は写さない(信頼表どおり)。`Unknown` は写さない。
 #[must_use]
 pub const fn scope_event_of_direct_mode_read(
     mode: InputModeState,
