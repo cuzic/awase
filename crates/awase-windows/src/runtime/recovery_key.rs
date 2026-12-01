@@ -172,7 +172,8 @@ impl Runtime {
 
     /// ADR-294 決定8: トレイの「状態をリセット」の単一の入口（計画 → [`Self::recovery_from_tray`]）。`ime_target` はリセットの
     /// 対象の窓（トレイではメニューを開く前のフォーカスの窓、無ければ `None`）。トレイの「再起動」「管理者として再起動」の後の
-    /// 新しいプロセスからも、フックを入れた後にこの入口を呼ぶ予定（ADR-294 段階2）。
+    /// 新しいプロセスも、フックを入れてメッセージループが動き出した後にこの入口を呼ぶ（ADR-294 段階2、
+    /// `message_handlers::handle_wm_tray_restart_recovery`。宛先は古いプロセスが控えた窓）。
     pub(crate) fn reset_all_for_recovery(
         &mut self,
         ime_target: Option<windows::Win32::Foundation::HWND>,
@@ -230,21 +231,26 @@ impl Runtime {
                 .app_profile_for_hwnd(hwnd)
                 .can_use_imm32_cross_process()
         });
+        // 控えた窓が無いときは belief を書かない（IME へ何も書かないのに開・かなの明示操作を入れると、後で読める窓で閉と観測した
+        // とき drift correction が開を書きうる。ADR-294 決定8 の追補）。保持の解除・user_enabled・後始末は行う。
         self.recovery_inner(
             RecoveryTrigger::TrayReset,
             true,
-            Some(crate::state::recovery_key::RecoveryBeliefWrite {
-                overwrite_mode: true,
-                ime_write: plan.ime_write,
-            }),
+            crate::tray_recovery::tray_reset_belief_write(
+                ime_target.is_some(),
+                crate::state::recovery_key::RecoveryBeliefWrite {
+                    overwrite_mode: true,
+                    ime_write: plan.ime_write,
+                },
+            ),
         );
         if ime_target.is_none() {
             // 控えた窓が無い（メニューを開く前の `get_gui_thread_info_with_timeout` がフォーカスの窓を返さなかった）。前面は
             // トレイ自身なので IME へは書かない（内側の回復と後始末だけ。PR #965 の 5 回目のレビュー）。利用者に伝える。
-            tracing::warn!("[recovery-key] tray-reset: 対象の窓を控えられなかった → IME へは書かない（内側の回復と後始末だけ）");
+            tracing::warn!("[recovery-key] tray-reset: 対象の窓を控えられなかった → IME へも belief へも書かない（保持の解除・user_enabled・後始末だけ）");
             self.platform.tray.show_balloon(
                 "awase",
-                "状態をリセットしました（対象のウィンドウが分からなかったため IME の状態は変えていません。入力していたウィンドウをクリックしてから、もう一度お試しください）",
+                "状態をリセットしました（対象のウィンドウが分からなかったため IME の状態は変えていません。入力していたウィンドウをクリックしてから、トレイの「状態をリセット」をお試しください）",
             );
         } else if !readable {
             // `force_engine_on` は押下 ID を載せ、回復キーの開として控える（TsfNative でも already-matched を省略しない、U1）。

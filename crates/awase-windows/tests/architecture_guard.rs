@@ -10184,3 +10184,112 @@ fn adr294_tray_reset_shares_the_panic_reset_cleanup() {
     assert!(panic.contains("self.reset_input_state_tail();"));
     assert!(panic.contains("apply_panic_reset(tick_ms);"));
 }
+
+/// ADR-294 段階2: トレイの「再起動」「管理者として再起動」は、新しいプロセスへ「トレイから再起動された」引数と控えた窓を渡し、
+/// 起動に成功した後・終了の直前に押しっぱなしの修飾キーを離す（UAC のキャンセルでは離さない）。新しいプロセスは引数のある
+/// ときだけ、メッセージループの開始後にトレイの「状態をリセット」と同じ単一の入口 `reset_all_for_recovery` を呼ぶ。
+/// 宛先の窓が無いトレイのリセットは belief を書かない（決定8 の追補）。
+#[test]
+fn adr294_tray_restart_hands_off_reset_to_the_new_process() {
+    let squash = |s: &str| s.split_whitespace().collect::<String>();
+    let tray_src = read_crate_file("src/tray.rs");
+    let tray = production_code_only(&tray_src);
+    for (fn_name, launch, args_expr) in [
+        (
+            "fn restart_self(",
+            "matchcmd.spawn(){",
+            "crate::tray_recovery::restart_args(restart_target())",
+        ),
+        (
+            "fn restart_as_admin(",
+            "letresult=ShellExecuteW(",
+            "crate::tray_recovery::restart_parameters(restart_target())",
+        ),
+    ] {
+        let body = squash(&non_comment_lines(extract_fn_body(tray, fn_name)));
+        assert!(
+            body.contains(args_expr),
+            "{fn_name} が引数を付けて起動していない"
+        );
+        let launch_at = body.find(launch).expect("起動の呼び出し");
+        let release_at = body
+            .find("release_before_exit_for_restart();")
+            .unwrap_or_else(|| panic!("{fn_name} が終了前に修飾キーを離していない"));
+        let exit_at = body.find("std::process::exit(0);").expect("終了");
+        assert!(
+            launch_at < release_at && release_at < exit_at,
+            "{fn_name}: 修飾キーを離すのは起動に成功した後・終了の直前"
+        );
+        assert_eq!(
+            body.matches("release_before_exit_for_restart();").count(),
+            1
+        );
+    }
+    let admin = squash(&non_comment_lines(extract_fn_body(
+        tray,
+        "fn restart_as_admin(",
+    )));
+    assert!(
+        admin.contains("PCWSTR(params_wide.as_ptr()),PCWSTR::null(),SW_SHOWNORMAL"),
+        "管理者として再起動は引数を lpParameters で渡す"
+    );
+    let release = squash(&non_comment_lines(extract_fn_body(
+        tray,
+        "fn release_before_exit_for_restart(",
+    )));
+    assert!(release.contains("crate::runtime::send_all_modifier_key_ups();"));
+    let target = squash(&non_comment_lines(extract_fn_body(
+        tray,
+        "fn restart_target(",
+    )));
+    assert!(
+        target.contains("menu_target_hwnd()"),
+        "控えた窓を渡す(前面ではない)"
+    );
+
+    // 新しいプロセス: 引数のあるときだけ、フックとループの準備の後に投函し、ループが単一の入口を呼ぶ。
+    let boot_src = read_crate_file("src/app/bootstrap.rs");
+    let boot = squash(&non_comment_lines(extract_fn_body(
+        production_code_only(&boot_src),
+        "fn run_all(",
+    )));
+    assert!(boot.contains("crate::tray_recovery::parse_startup_recovery(&args)"));
+    let post_at = boot
+        .find("ifletcrate::tray_recovery::StartupRecovery::ResetAfterTrayRestart{target}=startup_recovery")
+        .expect("引数のあるときだけ投函する");
+    assert!(boot[post_at..].contains("crate::WM_TRAY_RESTART_RECOVERY,"));
+    let hook_at = boot
+        .find("install_hooks_and_hotkeys_validated(")
+        .expect("フック");
+    let loop_at = boot.find("run_message_loop();").expect("ループ");
+    assert!(
+        hook_at < post_at && post_at < loop_at,
+        "フックの後・ループの前に投函する"
+    );
+    assert_eq!(boot.matches("WM_TRAY_RESTART_RECOVERY").count(), 1);
+
+    let app_src = read_crate_file("src/app/mod.rs");
+    let app = squash(&non_comment_lines(production_code_only(&app_src)));
+    assert!(app.contains("message_handlers::handle_wm_tray_restart_recovery(app,passed);"));
+    let mh_src = read_crate_file("src/runtime/message_handlers.rs");
+    let handler = squash(&non_comment_lines(extract_fn_body(
+        production_code_only(&mh_src),
+        "fn handle_wm_tray_restart_recovery(",
+    )));
+    assert!(handler.contains("crate::tray_recovery::restart_recovery_target(passed,is_window)"));
+    assert!(handler.contains("app.reset_all_for_recovery("));
+    assert!(
+        !handler.contains("GetForegroundWindow"),
+        "起動の時点の前面で宛先を代えない"
+    );
+
+    // 宛先の窓が無いトレイのリセットは belief を書かない。
+    let rk_src = read_crate_file("src/runtime/recovery_key.rs");
+    let tray_reset = squash(&non_comment_lines(extract_fn_body(
+        production_code_only(&rk_src),
+        "fn recovery_from_tray(",
+    )));
+    assert!(
+        tray_reset.contains("crate::tray_recovery::tray_reset_belief_write(ime_target.is_some(),")
+    );
+}

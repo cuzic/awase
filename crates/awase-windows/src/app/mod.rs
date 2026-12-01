@@ -32,6 +32,7 @@ use crate::{
     WM_EXECUTE_EFFECTS, WM_HOOK_IME_MODE_DIAGNOSTIC, WM_IME_KIND_CHANGED,
     WM_INDICATOR_GLYPH_PUSH_NOTIFY, WM_INDICATOR_GLYPH_READ, WM_KANA_LOCK_WARNING_CHANGED,
     WM_KEY_FROM_HOOK, WM_PANIC_RESET, WM_RELOAD_CONFIG, WM_RESUME_HOLD_DONE,
+    WM_TRAY_RESTART_RECOVERY,
 };
 
 // ── 定数 ──
@@ -669,6 +670,13 @@ pub(crate) fn dispatch_engine_message(
         },
         WM_RELOAD_CONFIG => {
             message_handlers::handle_wm_reload_config();
+        }
+        // ADR-294 段階2: トレイから再起動された新しいプロセスの、ループの開始後の状態のリセット（起動時に 1 回だけ投函される）。
+        WM_TRAY_RESTART_RECOVERY => {
+            let passed = lparam.0;
+            with_app_or_repost_with(WM_TRAY_RESTART_RECOVERY, 0, passed, |app| {
+                message_handlers::handle_wm_tray_restart_recovery(app, passed);
+            });
         }
         WM_COMMAND => unsafe {
             message_handlers::handle_wm_command(wparam);

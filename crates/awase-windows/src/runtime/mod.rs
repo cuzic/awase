@@ -2396,7 +2396,7 @@ impl Runtime {
 ///
 /// Shift, Ctrl, Alt, Win の左右それぞれに対して KeyUp を送り、
 /// スタックした修飾キー状態を解消する。
-fn send_all_modifier_key_ups() {
+pub(crate) fn send_all_modifier_key_ups() {
     use windows::Win32::UI::Input::KeyboardAndMouse::{
         INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VIRTUAL_KEY,
     };

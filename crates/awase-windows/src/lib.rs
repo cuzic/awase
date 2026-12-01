@@ -60,6 +60,9 @@ pub mod single_thread_cell;
 #[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) mod startup_warning_text;
 pub mod state;
+// ADR-294 段階2: トレイの再起動の後始末・宛先の窓が無いときの belief の扱いの判断（純粋）。呼び出し元は `#[cfg(windows)]`。
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) mod tray_recovery;
 #[cfg(windows)]
 pub mod vk_windows;
 
@@ -384,6 +387,10 @@ pub const WM_HOOK_IME_MODE_DIAGNOSTIC: u32 = windows::Win32::UI::WindowsAndMessa
 /// (`ReleaseReason::code`)。`hold_id` が今の保持と一致するときだけ解放する。
 #[cfg(windows)]
 pub const WM_RESUME_HOLD_DONE: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 29;
+/// ADR-294 段階2: トレイから再起動された新しいプロセスが、メッセージループが動き出した後に状態をリセットする合図
+/// (`bootstrap::run_all` がループの前に 1 回だけ投函する)。lparam = 古いプロセスが控えた窓(`0` は無し)。
+#[cfg(windows)]
+pub const WM_TRAY_RESTART_RECOVERY: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 32;
 // ── RawKeyEventExt ───────────────────────────────────────────────────────────────
 
 /// `RawKeyEvent` の SendInput 再注入ヘルパー。

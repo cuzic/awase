@@ -1171,6 +1171,24 @@ pub(crate) fn handle_wm_reload_config() {
     reload_config();
 }
 
+/// WM_TRAY_RESTART_RECOVERY ハンドラ（ADR-294 段階2）: トレイの「再起動」「管理者として再起動」の後の新しいプロセスで、
+/// トレイの「状態をリセット」と同じ単一の入口 `Runtime::reset_all_for_recovery` を呼ぶ。宛先は古いプロセスがメニューを開く前に
+/// 控えた窓（`passed`、`0` は無し）で、もう無い窓（`IsWindow` が偽）なら宛先なし（ADR-294 決定8 の「窓が無いとき」: IME へは
+/// 書かず、belief も書かず、バルーンで伝える）。起動の時点の前面では代えない（`tray_recovery::restart_recovery_target`）。
+pub(crate) fn handle_wm_tray_restart_recovery(app: &mut Runtime, passed: isize) {
+    let passed = (passed != 0).then_some(passed);
+    // SAFETY: `IsWindow` は任意の値のハンドルを受け付ける問い合わせで、副作用は無い。
+    let is_window = passed.is_some_and(|raw| unsafe {
+        windows::Win32::UI::WindowsAndMessaging::IsWindow(Some(HWND(raw as *mut core::ffi::c_void)))
+            .as_bool()
+    });
+    let target = crate::tray_recovery::restart_recovery_target(passed, is_window);
+    tracing::info!(
+        "[recovery-key] tray-restart: 控えた窓={passed:?} is_window={is_window} → 宛先={target:?}"
+    );
+    app.reset_all_for_recovery(target.map(|raw| HWND(raw as *mut core::ffi::c_void)));
+}
+
 /// WM_COMMAND ハンドラ
 pub(crate) unsafe fn handle_wm_command(wparam: WPARAM) {
     // トレイメニューの IME コマンド（状態をリセット）は、メニュー表示前に捕捉したウィンドウ（`tray::menu_target_hwnd()`）
