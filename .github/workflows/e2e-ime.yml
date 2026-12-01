@@ -945,6 +945,17 @@ jobs:
               _c = imma(f'imma-cu-gji-{_w}-{_cv}', _AW[_w], 'gji', 0, _cv)
               _c.update(tsv=_CU)
               configs.append(_c)
+          # imma-th-*: 右親指を Space にして、変換(VK_CONVERT)を親指でない「通すモードキー」にする。Engine ON のまま変換が OS へ通り、
+          # awase のモードキー直後の直接読み([direct-follow]、kp_stage_mode_key_follow、Imm32Unavailable × GJI)が働く条件を作る
+          # (run 46577238640 の既定の配列では変換が右親指で Consume され、[direct-follow] は働かなかった)。
+          for _iname, (_ime, _km) in (('gji-msime', ('gji', 2)), ('gji-atok', ('gji', 1)), ('mozc', ('mozc', 1))):
+            for _w in ('chrome', 'edit'):
+              for _cv in ('c9', 'c19'):
+                if _iname != 'gji-msime' and (_w, _cv) != ('chrome', 'c19'):
+                  continue
+                _c = imma(f'imma-th-{_iname}-{_w}-{_cv}', _AW[_w], _ime, _km, _cv)
+                _c.update(general='right_thumb_key = "VK_SPACE"')
+                configs.append(_c)
           for _w in ('chrome', 'edit'):
             for _cv in ('c19', 'f2'):
               configs.append(imma(f'immn-gji-msime-{_w}-{_cv}', _AW[_w], 'gji', 2, _cv, awase=False))
