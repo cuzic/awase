@@ -11,7 +11,8 @@
 //!   閉の読みの保留([`CompositionEvidence::holds_closed_read`])だけは、追跡の段階 `Indeterminate`(決定1′)と観測の
 //!   composing(決定1″)を証拠に数えない。Z の段階は、殻が「今のフォーカスへ移ってから打鍵で書かれたもの」だけを渡す
 //!   (`ScopeBelief::focused_stage_since_focus`、決定1‴)。
-//!   ADR-294 の `recovery_key.rs` にも同じ形の型があり、後からマージされた側がこのモジュールを使う形に寄せる(PR 本文に記載)。
+//!   ADR-294 の `recovery_key.rs` は、この型と `stage_may_be_composing`・`gji_wrote_recently` を再公開して使う(PR #967 で統合)。
+//!   書き込みの止めでも、Z の段階と GJI の候補窓の可視は同じ「今のフォーカスへ移った後」の規則で殻が埋める。
 //!   **統合するときは 2 つの述語を両方残すこと**: 書き込みの止め(`may_be_composing`、`Indeterminate` を数える)と閉の保留
 //!   (`holds_closed_read`、数えない)は倒す向きが逆。
 //! - 保留する読み([`holds_closed_read`]): GJI 系(Google 版・Mozc 系)の IME のときの、IMM 系の源([`is_held_imm_source`])の

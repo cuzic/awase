@@ -821,6 +821,7 @@ mod tests {
                 Just(AssumedReason::UserHalfWidthAlnumToggleOff),
                 Just(AssumedReason::KeyEffectPrediction),
                 Just(AssumedReason::Startup),
+                Just(AssumedReason::RecoveryKey),
             ]
         }
 

@@ -137,6 +137,17 @@ fn post_effects_if_reinjected(delivery: KeyDelivery) {
     }
 }
 
+/// ADR-294 決定6: エンジンの打鍵処理(`kp_run_inner`)より前に返るキーの押下も、回復キーの「続けて」を切る
+/// (`RecoveryRepeat::note_other_key_down`。KeyDown だけ、注入は数えない)。
+fn note_key_outside_engine(app: &mut Runtime, event: &awase::types::RawKeyEvent) {
+    if matches!(event.event_type, awase::types::KeyEventType::KeyDown) && !event.injected {
+        app.platform_state.gate.recovery_repeat.note_other_key_down(
+            event.was_down,
+            crate::vk::classify_modifier(event.vk_code).is_some(),
+        );
+    }
+}
+
 /// フックスレッドから転送された物理キーイベントを処理する。
 ///
 /// `WM_EXECUTE_EFFECTS` の post は行わない（指摘8）。`KeyDelivery::Reinjected`
@@ -182,6 +193,7 @@ pub(crate) fn deliver_key_event(
             // （target_vk は再送しない）。HOOK_KEYS overflow で latch が
             // stale に残っていた場合でも、この分岐に例外を設けない
             // （latch 漏れ対策、T5 参照）。
+            note_key_outside_engine(app, &event);
             return KeyDelivery::Consumed;
         }
         app.platform_state
@@ -192,6 +204,7 @@ pub(crate) fn deliver_key_event(
     }
 
     if matches!(origin, KeyOrigin::Hook(PumpContext::Nested)) {
+        note_key_outside_engine(app, &event);
         app.executor.enqueue_reinject(event);
         return KeyDelivery::Reinjected;
     }
@@ -207,6 +220,7 @@ pub(crate) fn deliver_key_event(
     if app.platform_state.focus.focus_kind == FocusKind::NonText
         && !matches!(origin, KeyOrigin::ImeOffRescueReplay)
     {
+        note_key_outside_engine(app, &event);
         app.executor.enqueue_reinject(event);
         return KeyDelivery::Reinjected;
     }
@@ -225,6 +239,7 @@ pub(crate) fn deliver_key_event(
     // 意図的な v1 判断。
     if is_key_down {
         if let Some(delivery) = consume_keymap_match(app, event) {
+            note_key_outside_engine(app, &event);
             return delivery;
         }
     }
@@ -242,6 +257,7 @@ pub(crate) fn deliver_key_event(
     // 「フォーカス分類の誤判定で常時パススルーになる」広いガードとは性質が
     // 異なるため、ここは従来どおり適用する。
     if let Some(delivery) = consume_post_bypass(app, event, is_key_down) {
+        note_key_outside_engine(app, &event);
         return delivery;
     }
 
@@ -1157,16 +1173,10 @@ pub(crate) fn handle_wm_reload_config() {
 
 /// WM_COMMAND ハンドラ
 pub(crate) unsafe fn handle_wm_command(wparam: WPARAM) {
-    // トレイメニューの IME コマンドは、メニュー表示前に捕捉したウィンドウ
-    // （`tray::menu_target_hwnd()`）を対象にする。捕捉できていなければ
-    // `GetForegroundWindow()` にフォールバックする（メニュー選択後の呼び出し時点の
-    // フォアグラウンドはトレイ自身の可能性が高いため、あくまで最終手段）。
-    // 理由は `ime::set_ime_open_for_target` の doc を参照。
-    let ime_target = tray::menu_target_hwnd().or_else(|| {
-        use crate::win32::HwndExt as _;
-        windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow().non_null()
-    });
-
+    // トレイメニューの IME コマンド（状態をリセット）は、メニュー表示前に捕捉したウィンドウ（`tray::menu_target_hwnd()`）
+    // だけを対象にする（理由は `ime::set_ime_open_for_target` の doc）。呼び出し時点の前面はトレイ自身なので、
+    // `GetForegroundWindow()` で代えない（ADR-294 決定8、PR #965 の 5 回目のレビュー。以前の代わりの前面は、それを使う
+    // 唯一のコマンドだった状態をリセットから外したので撤去した）。
     match tray::handle_tray_command(wparam) {
         Some(tray::TrayCommand::Settings) => launch_settings(),
         Some(tray::TrayCommand::RestartAdmin) => tray::restart_as_admin(),
@@ -1260,21 +1270,11 @@ pub(crate) unsafe fn handle_wm_command(wparam: WPARAM) {
             if caps_lock_on {
                 crate::ime::toggle_caps_lock();
             }
-            // 2026-08-17、ADR-094 で charset 軸の追跡を撤去したのに伴い、書き込み
-            // マスクから IME_CMODE_ROMAN を外した（ユーザーの明示決定。romaji/JISかな
-            // の区別自体は ADR-091 決定3 §D3.4 により別軸として残るが、この
-            // リセット操作の対象からは外す）。
-            if let Some(hwnd) = ime_target {
-                let _ = crate::ime::set_ime_mode_for_target(
-                    hwnd,
-                    true,
-                    crate::imm::IME_CMODE_NATIVE | crate::imm::IME_CMODE_FULLSHAPE,
-                    crate::imm::IME_CMODE_KATAKANA,
-                );
-            }
-            // 無変換ソロ連打の緊急停止（ADR-055 追補）等で user_enabled が false に
-            // なっていても、この操作で必ず Engine ON まで復帰させる。
-            let _ = with_app(Runtime::force_engine_on);
+            // ADR-294 決定8（最後の手段）: 入力中でも書き込み、入力中なら先に未確定の文字を取り消す。panic_reset と後始末を
+            // 共有し、belief は ADR-294 の回復で書く（`Runtime::recovery_from_tray`）。
+            // 宛先はメニューを開く前に控えた窓だけ（代わりの前面〈GetForegroundWindow〉はトレイ自身なので使わない。
+            // 控えた窓が無ければ IME へは書かない。PR #965 の 5 回目のレビュー）。
+            let _ = with_app(|app| app.reset_all_for_recovery(tray::menu_target_hwnd()));
         }
         Some(tray::TrayCommand::KanaLockHelp) => tray::show_kana_lock_help_dialog(),
         Some(tray::TrayCommand::StartupWarnings) => tray::show_startup_warnings_dialog(),

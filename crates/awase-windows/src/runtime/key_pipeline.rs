@@ -221,6 +221,25 @@ impl Runtime {
             return CallbackResult::Consumed;
         }
 
+        // ADR-294: 回復キー（エンジン ON キー・`keys.ime_on` の修飾付きコンボ）か。`on_input` が `user_enabled`・active を
+        // 変える前に照合する。回復の前の開（ひらがなキーを送ってよいかの条件）も今の belief で控える。
+        let recovery_key = self.engine.recovery_key_of(&ctx, &event);
+        let recovery_was_open = belief.open;
+        // ADR-294 決定6(U4(a)): 回復キーを続けて押したか（間に他のキーの押下が無い。リピート・修飾キー単独は数えない）。
+        let recovery_consecutive = matches!(event.event_type, KeyEventType::KeyDown)
+            && !event.injected
+            && self.platform_state.gate.recovery_repeat.note_key_down(
+                crate::state::recovery_key::RepeatKeyFacts {
+                    // 窓の比較(同じプロセスの別の窓・タブでも切る)。前面の窓は回復キーのときだけ読む。
+                    recovery_window: recovery_key.map(|_| {
+                        crate::state::recovery_key::RepeatWindow::Foreground(
+                            crate::win32::foreground_scope().hwnd,
+                        )
+                    }),
+                    auto_repeat: event.was_down,
+                    modifier_only: crate::vk::classify_modifier(event.vk_code).is_some(),
+                },
+            );
         let state_before = self.engine.debug_state_label();
         let mut decision = self.engine.on_input(event, &ctx);
         // ADR-255: エンジンが素通しにした打鍵だけ、`[[keymap]]` の遅いルール（`ime = "off"`）を照合する。
@@ -268,7 +287,14 @@ impl Runtime {
             event.was_down,
         );
 
+        // ADR-294: 入力中かもしれないなら、回復キーの IME への書き込み（Engine の SetOpen）を取り除く。
+        let recovery = recovery_key
+            .map(|key| self.kp_recovery_key_gate(key, recovery_consecutive, &mut decision));
+
         self.kp_stage_post_decision(&decision, &event);
+        if let Some((trigger, plan)) = recovery {
+            self.kp_recovery_key_after_decision(trigger, plan, recovery_was_open);
+        }
 
         // Ctrl 系 KeyUp で chord barrier を解除する。
         // chord 状態の判断は ImeStateHub.on_ctrl_key_up() に集約（パイプラインは VK 分類のみ担う）。
@@ -1572,36 +1598,10 @@ impl Runtime {
                 }
             );
 
-            // IME-ON コンボの既定値 `Ctrl+変換`（Shift/Alt/Win 無し）と一致する場合のみ
-            // ひらがな＋ローマ字＋CapsLock OFF へのリセットを行う。
-            //
-            // 注意: Engine が出す SetOpen は IME-ON コンボだけでなく
-            // `Ctrl+Shift+変換`（EngineOn コンボ、`apply_active_transition` 経由）等の
-            // 他の明示操作も含む。それらを弾いているのは `is_default_ime_on_combo` の
-            // VK/modifier 判定（特に `!shift`）であり、削除できない。`keys.ime_on` をカスタマイズした
-            // 場合はこの判定も合わせて更新すること。
-            let is_default_ime_on_combo = event.vk_code == crate::vk::VK_CONVERT
-                && event.modifier_snapshot.ctrl
-                && !event.modifier_snapshot.shift
-                && !event.modifier_snapshot.alt
-                && !event.modifier_snapshot.win;
-            // BUG-50 (2026-08-05): 当初 `was_open_before`（belief）単独でこのリセット
-            // を条件付けていたが、belief が drift で誤って false になっている
-            // （IME は既にカタカナへ入っているのに belief は「まだ閉じている」と
-            // 誤認している）ケースでリセットが発火せず、カタカナから永久に復旧
-            // できないデッドロックになっていた（`docs/known-bugs.md` BUG-50）。
-            // 当時は「実際に観測されたカタカナ」を追加条件にして凌いでいたが、
-            // charset 軸の観測自体を 2026-08-17 ADR-094 で撤去したのに伴い、
-            // `was_open_before` の判定も含めて撤去し、IME-ON コンボ押下では
-            // 常にひらがなへ寄せる（この破壊的リセットは冪等——既にひらがな
-            // なら実質no-op）。BUG-50 の originally-undetermined だった発生原因は
-            // 追補（2026-08-17）で BUG-52 の機構と特定・修正済みであり、この
-            // 無条件化はその機構への対症療法ではなく、charset 軸撤去の帰結。
-            if applied && new_ime_on && is_default_ime_on_combo {
-                Self::kp_reset_to_hiragana_romaji_capsoff(
-                    self.platform.output.ime_mode_focus_gen.get(),
-                );
-            }
+            // IME-ON コンボを IME ON 中に押したときの「ひらがな＋ローマ字＋CapsLock OFF」へのリセット
+            // （2026-07-11 ユーザー要望、BUG-50。旧: 既定の `Ctrl+変換` の一致だけで `kp_reset_to_hiragana_romaji_capsoff`）は、
+            // ADR-294 で回復キー全体（`keys.engine_on`・`keys.ime_on` の修飾付きコンボ、カスタマイズした組を含む）の
+            // `kp_recovery_key_after_decision` → `recovery_mode_write` へ移した（入力中は書かない）。
 
             // SetOpen(true) 後 input_mode=ObservedEisu が残ると engine が NotRomajiInput で
             // inactive になり、VK_KANJI 送信後も 1500ms 間 NICOLA が処理されない。
@@ -1664,6 +1664,65 @@ impl Runtime {
         self.kp_stage_shift_conv_guard(event);
     }
 
+    /// ADR-294: 回復キーの計画を立て、入力中かもしれないなら Engine の `SetOpen` を取り除く（IME へ書かない）。
+    fn kp_recovery_key_gate(
+        &mut self,
+        key: awase::engine::RecoveryKey,
+        consecutive: bool,
+        decision: &mut awase::engine::Decision,
+    ) -> (
+        crate::state::recovery_key::RecoveryTrigger,
+        crate::state::recovery_key::RecoveryPlan,
+    ) {
+        use crate::state::recovery_key::RecoveryTrigger;
+        let trigger = match key {
+            awase::engine::RecoveryKey::EngineOn => RecoveryTrigger::EngineOnKey,
+            awase::engine::RecoveryKey::ImeOnCombo => RecoveryTrigger::ImeOnCombo,
+        };
+        let (plan, evidence) = self.recovery_plan(trigger, consecutive);
+        if !plan.ime_write && decision.remove_ime_set_open() {
+            tracing::info!(
+                "[recovery-key] trigger={} 入力中かもしれない → IME へ書かない (SetOpen を取り除いた) evidence={evidence:?}",
+                trigger.label()
+            );
+        }
+        if plan.ime_write {
+            // 決定2(U1): この押下の開は TsfNative でも already-matched を省略しない。
+            self.platform_state
+                .ime
+                .mark_recovery_press(decision.find_ime_set_open_press());
+            if consecutive && evidence.may_be_composing() {
+                tracing::info!(
+                    "[recovery-key] trigger={} 続けて 2 回目 → 入力中とみなされていても IME へ書く (決定6) evidence={evidence:?}",
+                    trigger.label()
+                );
+            }
+        }
+        (trigger, plan)
+    }
+
+    /// ADR-294: 回復キーの決定の後処理（`kp_stage_post_decision` の後。Engine の SetOpen 由来の belief の更新より後に、
+    /// 内側の回復で旧・Z の両方を開・かなへ揃える）。入力中でなければひらがなへの書き込みも行う。
+    fn kp_recovery_key_after_decision(
+        &mut self,
+        trigger: crate::state::recovery_key::RecoveryTrigger,
+        plan: crate::state::recovery_key::RecoveryPlan,
+        was_open_before: bool,
+    ) {
+        let overwrite_mode = self.recovery_overwrites_mode(was_open_before);
+        self.recovery_inner(
+            trigger,
+            true,
+            Some(crate::state::recovery_key::RecoveryBeliefWrite {
+                overwrite_mode,
+                ime_write: plan.ime_write,
+            }),
+        );
+        if plan.ime_write {
+            self.recovery_mode_write(was_open_before);
+        }
+    }
+
     /// IME-ON コンボ（既定: Ctrl+変換）を IME 既に ON の状態で押した場合のリセット動作。
     ///
     /// ユーザー要望 (2026-07-11):「Ctrl+変換 で IME-OFF のときは IME-ON だけど、
@@ -1675,7 +1734,9 @@ impl Runtime {
     /// (`TrayCommand::ResetState`、`tray.rs`) と同じ変換モードのマスクを使う。
     /// `focus_gen`（`Output::ime_mode_focus_gen`）は呼び出し元が起案時点で読んで渡す
     /// （ADR-086 §7-3: `ime.rs` は Runtime/Output の内部状態に依存しないため）。
-    fn kp_reset_to_hiragana_romaji_capsoff(focus_gen: crate::state::focus_gen::FocusGen) {
+    pub(super) fn kp_reset_to_hiragana_romaji_capsoff(
+        focus_gen: crate::state::focus_gen::FocusGen,
+    ) {
         // Caps Lock はトグル表示灯の読み取り (GetKeyState) + 条件付き SendInput のみで、
         // クロスプロセス IMM 呼び出しを含まないためフックスレッドから直接呼んで安全
         // （`is_physical_key_down`/`GetAsyncKeyState` 等、他の同期呼び出しと同水準）。
@@ -1861,7 +1922,14 @@ impl Runtime {
         };
         // ADR-188 案2: FSM がこの打鍵の前に送り直す親指（保留中の単独タップ）の効果を予測に重ねる。
         let resent = crate::state::key_effect_predictor::fsm_resent_mode_keys(decision);
-        self.kp_predict_key_effect(event.vk_code, passive_rule_eligible, &resent);
+        // ADR-294 決定3: 物理のひらがなキー（自動リピートを除く。修飾の扱いは予測と同じ〈ADR-281〉）は回復キー。
+        let hiragana_recovery = event.vk_code == crate::vk::VK_DBE_HIRAGANA && !event.was_down;
+        self.kp_predict_key_effect(
+            event.vk_code,
+            passive_rule_eligible,
+            &resent,
+            hiragana_recovery,
+        );
     }
 
     /// BUG-222（所有者決定 2026-10-26）: ADR-263 `ime_on_eisu` が入れた半角英数トグル中に、素のひらがなキー（F2）が
@@ -1989,13 +2057,18 @@ impl Runtime {
     /// `resent`（ADR-188 案2）: FSM がこの打鍵の前に IME へ送り直すモードキー（`fsm_resent_mode_keys`）。予測はその効果を
     /// 重ねた状態から引く（`predict_after_resent`）。重ねないと、送り直した無変換の効果が抜けた予測が付き、窓内の
     /// 正しい読みを予測優先のガード（`follow_direct_read_in_scope`、c353bcbb）が捨てる。
+    ///
+    /// `hiragana_recovery`（ADR-294 決定3）: 物理のひらがなキーの押下。予測が無ければ開・ひらがなとみなし
+    /// （`kp_recover_hiragana_without_table`）、表が開・かなを示せば表のまま内側の回復を行い、それ以外は表に従う。
     fn kp_predict_key_effect(
         &mut self,
         vk: awase::types::VkCode,
         passive_rule_eligible: bool,
         resent: &[u16],
+        hiragana_recovery: bool,
     ) {
         use crate::state::key_effect_predictor::PredictInput;
+        use crate::state::recovery_key::HiraganaKeyRecovery;
         use crate::tsf::observer::{tsf_obs, ActiveImeKind};
         let obs = tsf_obs();
         let now_ms = hook::current_tick_ms();
@@ -2010,69 +2083,102 @@ impl Runtime {
             ActiveImeKind::MicrosoftIme if obs.ms_ime_native_identified() => {
                 self.key_effect_keymap_native.get_native(now_ms)
             }
-            ActiveImeKind::MicrosoftIme => return,
+            ActiveImeKind::MicrosoftIme => None,
         };
-        let Some(keymap) = keymap else {
+        // 表が無い（IME が同定できない・キーマップが読めない）ときは予測しない。ADR-294 決定3: ひらがなキーだけは
+        // 下で「開・ひらがな」とみなす。
+        if keymap.is_none() && !hiragana_recovery {
             return;
-        };
-        // ADR-195段階4: 学習済み表（T3の永続化データ）が検証を通れば同梱表の代わりに使う。
-        // `KeyEffectPredicted`（belief更新）に使う。actuationの許可リストを広げる判定には使わない
-        // （半角/全角のToggleを外す縮小方向だけ`enrich_key_role`が役割判定の中で参照する、ADR-195追記・ADR-199決定6-2）。
-        let override_table = if self.use_learned_keymap_table {
-            self.key_effect_runtime_table.get_for_keymap(now_ms, keymap)
-        } else {
-            None
-        };
+        }
         let ime = &self.platform_state.ime;
-        // ADR-209: 窓の種類の判定だけをここで行い、規則そのものは純関数（`predict_with_override`）にある。
-        let unreadable = self.predict_henkan_open_in_unreadable_windows && {
-            let profile = self.platform.current_app_profile();
-            !profile.can_use_imm32_cross_process()
-                && profile != crate::focus::class_names::AppImeProfile::InputRelay
-        };
-        let input = PredictInput {
-            open: ime.effective_open(),
-            mode: ime.input_mode(),
-            conv_raw: self.platform_state.ime.belief.prev_conversion_mode(),
-            composing: crate::tsf::observer::ime_composition_active_now(),
-            // 持続半角英数トグル中は、awase が書いた conv=0 を知らない古い追跡を使わない（ADR-244 M-2、BUG-192）。
-            track: ime.model().key_track().without_conv_while_half_width_alnum(
-                self.platform_state.gate.half_width_alnum.is_toggle_active(),
-            ),
-            unreadable,
-            passive_rule_eligible,
-            observable_toggle_guard,
-        };
-        // ADR-282 V1: 候補 Z の shadow 自身の予測(観測のみ)。入力は Z の読み出しと Z のスコープの追跡で、それ以外は旧と同じ。
-        let z_view = ime.scope_shadow_view();
-        let z_input = PredictInput {
-            open: z_view.open,
-            mode: z_view.input_mode,
-            track: z_view.track.without_conv_while_half_width_alnum(
-                self.platform_state.gate.half_width_alnum.is_toggle_active(),
-            ),
-            ..input
-        };
-        let z_event = keymap
-            .predict_after_resent(resent, vk.0, &z_input, override_table)
-            .map(|p| {
-                crate::state::scope_belief::scope_event_of_prediction(
-                    crate::state::scope_belief::is_table_key(vk.0),
-                    &p,
-                    &z_view,
-                    now_ms,
+        let open_before = ime.effective_open();
+        let composing = crate::tsf::observer::ime_composition_active_now();
+        let (prediction, z_event) = match keymap {
+            None => (None, None),
+            Some(keymap) => {
+                // ADR-195段階4: 学習済み表（T3の永続化データ）が検証を通れば同梱表の代わりに使う。
+                // `KeyEffectPredicted`（belief更新）に使う。actuationの許可リストを広げる判定には使わない
+                // （半角/全角のToggleを外す縮小方向だけ`enrich_key_role`が役割判定の中で参照する、ADR-195追記・ADR-199決定6-2）。
+                let override_table = if self.use_learned_keymap_table {
+                    self.key_effect_runtime_table.get_for_keymap(now_ms, keymap)
+                } else {
+                    None
+                };
+                // ADR-209: 窓の種類の判定だけをここで行い、規則そのものは純関数（`predict_with_override`）にある。
+                let unreadable = self.predict_henkan_open_in_unreadable_windows && {
+                    let profile = self.platform.current_app_profile();
+                    !profile.can_use_imm32_cross_process()
+                        && profile != crate::focus::class_names::AppImeProfile::InputRelay
+                };
+                let input = PredictInput {
+                    open: open_before,
+                    mode: ime.input_mode(),
+                    conv_raw: self.platform_state.ime.belief.prev_conversion_mode(),
+                    composing,
+                    // 持続半角英数トグル中は、awase が書いた conv=0 を知らない古い追跡を使わない（ADR-244 M-2、BUG-192）。
+                    track: ime.model().key_track().without_conv_while_half_width_alnum(
+                        self.platform_state.gate.half_width_alnum.is_toggle_active(),
+                    ),
+                    unreadable,
+                    passive_rule_eligible,
+                    observable_toggle_guard,
+                };
+                // ADR-282 V1: 候補 Z の shadow 自身の予測(観測のみ)。入力は Z の読み出しと Z のスコープの追跡で、それ以外は旧と同じ。
+                let z_view = ime.scope_shadow_view();
+                let z_input = PredictInput {
+                    open: z_view.open,
+                    mode: z_view.input_mode,
+                    track: z_view.track.without_conv_while_half_width_alnum(
+                        self.platform_state.gate.half_width_alnum.is_toggle_active(),
+                    ),
+                    ..input
+                };
+                let z_event = keymap
+                    .predict_after_resent(resent, vk.0, &z_input, override_table)
+                    .map(|p| {
+                        crate::state::scope_belief::scope_event_of_prediction(
+                            crate::state::scope_belief::is_table_key(vk.0),
+                            &p,
+                            &z_view,
+                            now_ms,
+                        )
+                    });
+                (
+                    keymap.predict_after_resent(resent, vk.0, &input, override_table),
+                    z_event,
                 )
-            });
-        let Some(prediction) = keymap.predict_after_resent(resent, vk.0, &input, override_table)
-        else {
+            }
+        };
+        // ADR-294 決定3（所有者の決定）: ひらがなキーは、表に行が無い（分からない）なら開・ひらがなとみなす。表の行と同じ形で
+        // 旧・Z へ写し、下の共通の後処理（GjiFsm の開き直し・key_effect_open_hold の武装・Engine の再評価）を通す。
+        // 表が開・かな以外（トグル等）を示すなら表に従う。
+        let hiragana = hiragana_recovery.then(|| {
+            crate::state::recovery_key::hiragana_key_recovery(
+                prediction.as_ref().map(|p| &p.effect),
+                open_before,
+            )
+        });
+        let (prediction, z_event) = if hiragana == Some(HiraganaKeyRecovery::AssumeOpenKana) {
+            let (p, z) = self
+                .platform_state
+                .ime
+                .assumed_hiragana_prediction_events(crate::state::TickMs(now_ms));
+            tracing::info!(
+                "[key-effect-predict] vk=0xF2: 予測表に行が無い → 開・ひらがなとみなす (ADR-294)"
+            );
+            (Some(p), Some(z))
+        } else {
+            (prediction, z_event)
+        };
+        let Some(prediction) = prediction else {
             self.platform_state
                 .ime
                 .scope_shadow_key(z_event, crate::state::TickMs(now_ms));
             tracing::debug!(
                 "[key-effect-predict] vk=0x{:02X} open={} composing={} resent={:02X?}: no prediction",
                 vk.0,
-                input.open,
-                input.composing,
+                open_before,
+                composing,
                 resent
             );
             return;
@@ -2100,6 +2206,16 @@ impl Runtime {
         // 予測をEngineへ即反映する（active遷移の検知）。
         if !prediction.effect.is_noop() {
             self.notify_engine_refresh();
+        }
+        // ADR-294 決定3: 開・かなとみなした・表が開・かなを示すひらがなキーは、内側の回復も行う（表に従う場合は行わない）。
+        if hiragana.is_some_and(|h| h != HiraganaKeyRecovery::FollowTable) {
+            // 所有者の決定 U2: ひらがなキーは user_enabled を ON に戻さない。belief は上の予測で入れた（開の明示意図は書かない。
+            // 書くと予測〈key_effect〉が消えて BUG-233 の保持と柵が外れ、drift correction の授権にもなる。PR #965 レビュー 1・2）。
+            self.recovery_inner(
+                crate::state::recovery_key::RecoveryTrigger::HiraganaKey,
+                false,
+                None,
+            );
         }
     }
 
@@ -2634,7 +2750,7 @@ impl Runtime {
 
     /// GJI のひらがなキー(F2)が SET と確かめられるか(ADR-245 決定8)。予測器への 2 問は純ヘルパー
     /// `hiragana_key_is_set` の中。表は `kp_predict_key_effect` と同じ選び方(同梱表 + 検証済みの学習済み表)。
-    fn kp_hiragana_key_is_set_gji(&mut self) -> Option<bool> {
+    pub(super) fn kp_hiragana_key_is_set_gji(&mut self) -> Option<bool> {
         let now_ms = hook::current_tick_ms();
         let keymap = self.key_effect_keymap.get_gji(now_ms)?;
         let learned = if self.use_learned_keymap_table {

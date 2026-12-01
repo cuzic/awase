@@ -46,6 +46,9 @@ pub enum AssumedReason {
     /// （BUG-204 / ADR-266: 以前は `ObservedRomaji`＝「観測済み」と名乗っていた。挙動は同じ。
     /// `is_romaji_capable` は `ObservedRomaji` と `AssumedRomaji` を区別しない）。
     Startup,
+    /// 回復キー（エンジン ON キー・`keys.ime_on` の修飾付きコンボ・トレイの「状態をリセット」、ADR-294）を押した後の
+    /// 開・かな。観測ではない。後の観測が確認・訂正する（読めない窓では次の明示操作まで残る）。
+    RecoveryKey,
 }
 
 impl InputModeState {

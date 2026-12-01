@@ -115,6 +115,10 @@ pub struct ImeStateHub {
     /// まだ無く、Phase 3 本体のスコープ。
     intent_store: super::intent_store::IntentStore,
 
+    /// ADR-294 決定2(U1): awase の回復キーが出した開の `SetOpen` の押下 ID。`dispatch_set_open` がこの押下の開だけ、
+    /// 実質 TSF ネイティブの窓でも `applied` の already-matched 省略をしない(他の押下は ADR-208 L3' の A/B 待ちのまま)。
+    recovery_press: Option<awase::types::PressId>,
+
     /// 無変換/変換の生キーを IME 側へ通過させた直後だけ有効な一回マーク。
     ///
     /// ADR-187 follow 方式: 生キー配送の結果は awase には分からないため、短時間だけ
@@ -271,6 +275,7 @@ impl ImeStateHub {
             press_axes: None,
             conv_read_ok_scope: None,
             intent_store: super::intent_store::IntentStore::default(),
+            recovery_press: None,
             mode_key_pass_mark: ModeKeyPassLatch::new(),
             external_change_watch: super::external_change_watch::ExternalChangeWatch::new(),
             last_external_change_ms: 0,
@@ -2168,6 +2173,98 @@ impl ImeStateHub {
             .clear_on_focus_change(cur_fence);
     }
 
+    /// ADR-294 決定2(U1): 回復キーの開の押下を控える(`Decision::find_ime_set_open_press` の値)。
+    pub(crate) fn mark_recovery_press(&mut self, press: Option<awase::types::PressId>) {
+        self.recovery_press = press;
+    }
+
+    /// `dispatch_set_open` から: この押下の `SetOpen` が回復キーの開か(一致したら控えを消費する)。
+    pub(crate) fn take_recovery_open_press(
+        &mut self,
+        press: Option<awase::types::PressId>,
+        open: bool,
+    ) -> bool {
+        let hit = open && press.is_some() && self.recovery_press == press;
+        if hit {
+            self.recovery_press = None;
+        }
+        hit
+    }
+
+    /// ADR-294（回復キー）の内側の回復のうち belief の部分: 旧の belief と候補 Z の両方を、明示操作として開・かなにする。
+    /// IME へは何も送らない（IME への書き込みは殻が入力中でないときだけ別に行う）。
+    ///
+    /// - 開: `UserImeSetIntent{Command}`（`write_set_open_request`、IntentStore には記録しない）。ただし旧・Z の両方が既に開で、
+    ///   どちらかの追跡が入力中の段階なら書かない（`UserImeSetIntent` は入力中の段階を消すので、入力中の回復で段階を消さない）。
+    ///   この窓に残る閉の明示意図（IntentStore）は消す（`effective_open()` で優先されるため。開の意図は授権に効くので残す）。
+    /// - かな: `InputModeApplied{RecoveryKey}`。旧の reduce と Z の写像（`scope_belief::scope_event_of`）の両方が受ける。
+    /// - 直後の idle-conv-check が古い英数の読みで戻さないよう、明示操作として打刻する（`note_explicit_ime_action`）。
+    ///
+    /// `overwrite_mode`(決定4′、`recovery_key::overwrites_input_mode`): 偽なら入力モードは書かない(閉の GJI が英数を
+    /// 保持すると分かっているとき。BUG-159)。
+    pub(crate) fn apply_recovery_belief(
+        &mut self,
+        tick_ms: TickMs,
+        write: crate::state::recovery_key::RecoveryBeliefWrite,
+    ) {
+        use crate::state::recovery_key::{stage_may_be_composing, writes_open_intent};
+        let overwrite_mode = write.overwrite_mode;
+        let z = self.scope_shadow.view();
+        // Z の段階は「今のフォーカスへ移った後」のものだけ(PR #967、ADR-295 決定1‴ と同じ規則)。
+        let composing_stage = stage_may_be_composing(self.shadow_model.key_track().stage)
+            || stage_may_be_composing(self.scope_shadow.focused_stage_since_focus());
+        // 決定7: IME へ書き込むときは必ず書く（`UserImeSetIntent` の reduce が旧・Z の追跡の段階を `None` に消す）。
+        if writes_open_intent(
+            write.ime_write,
+            self.effective_open() && z.open,
+            composing_stage,
+        ) {
+            self.write_set_open_request(true, tick_ms);
+        }
+        if let Some(hwnd) = self.shadow_model.current_focus() {
+            if self
+                .intent_store
+                .lookup(hwnd, tick_ms)
+                .is_some_and(|r| !r.open)
+            {
+                self.intent_store.remove(hwnd);
+            }
+        }
+        if overwrite_mode {
+            self.dispatch_event(
+                ImeEvent::InputModeApplied {
+                    mode: crate::state::recovery_key::RECOVERED_MODE,
+                    strategy: InputModeApplyStrategy::RecoveryKey,
+                    result: InputModeApplyResult::Applied,
+                },
+                tick_ms,
+            );
+        }
+        self.note_explicit_ime_action(tick_ms);
+    }
+
+    /// ADR-294 決定3: 予測表に行が無いひらがなキーを開・ひらがなとみなす予測（`recovery_key::assumed_hiragana_prediction`）を、
+    /// 表の行と同じ形の旧の予測と候補 Z の事象（`scope_event_of_prediction` の明示操作）で返す（書かない。殻が表の予測と同じ
+    /// `apply_key_effect_prediction`・`scope_shadow_key` で反映する）。
+    pub(crate) fn assumed_hiragana_prediction_events(
+        &self,
+        tick_ms: TickMs,
+    ) -> (
+        crate::state::key_effect_predictor::Prediction,
+        crate::state::scope_belief::ScopeEvent,
+    ) {
+        use crate::state::recovery_key::assumed_hiragana_prediction;
+        let prediction = assumed_hiragana_prediction(self.shadow_model.key_track());
+        let z_view = self.scope_shadow.view();
+        let z_event = crate::state::scope_belief::scope_event_of_prediction(
+            true,
+            &assumed_hiragana_prediction(z_view.track),
+            &z_view,
+            tick_ms.0,
+        );
+        (prediction, z_event)
+    }
+
     /// `ImeUpdate` を belief / shadow_model に反映する。
     ///
     /// `observer::ime_observer::poll_and_classify_ime()` の結果を受け取り、
@@ -3080,6 +3177,8 @@ pub(crate) struct GateStore {
     /// BUG-173追補: `shadow_action` を持つ IME 系キーの最初の KeyDown の配送結果（scan_code, Suppress したか）。
     /// KeyUp を Down に揃えるためのラッチ（`key_effect_runtime::keyup_follows_keydown`）。
     pub shadow_key_down_disposition: Vec<(awase::types::ScanCode, bool)>,
+    /// ADR-294 決定6(U4(a)): 回復キーを続けて押したかの追跡。
+    pub recovery_repeat: crate::state::recovery_key::RecoveryRepeat,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -3098,6 +3197,7 @@ impl GateStore {
             half_width_alnum: crate::state::half_width_alnum::HalfWidthAlnumState::default(),
             idle_conv_check_in_flight_since_ms: None,
             shadow_key_down_disposition: Vec::new(),
+            recovery_repeat: crate::state::recovery_key::RecoveryRepeat::default(),
         }
     }
 }
@@ -3230,6 +3330,28 @@ impl std::fmt::Display for FlipDiag {
             Some(ms) => write!(f, "since_last_mode_key={ms}ms"),
             None => write!(f, "since_last_mode_key=none"),
         }
+    }
+}
+
+impl PlatformState {
+    /// ADR-294（回復キー）の内側の回復のうち、`PlatformState` が持つ部分（belief・半角英数のトグル・戻り待ち・言語検出の由来）。
+    /// IME へは何も送らない。保持（focus_switch_hold 等）・raw-tsf-literal の連続カウント・`user_enabled` は殻
+    /// （`runtime/recovery_key.rs`）が解く。
+    ///
+    /// `belief`: awase が持つ回復キーは `Some(RecoveryBeliefWrite)`（[`ImeStateHub::apply_recovery_belief`]）。物理のひらがなキーは
+    /// `None`: belief は打鍵の予測（`KeyEffectPredicted`、Z は `scope_event_of_prediction`）だけで入れ、開の明示意図を書かない
+    /// （書くと `UserImeSetIntent` が予測〈`key_effect`〉を消して BUG-233 の保持と予測の柵が外れ、`last_intent` が drift
+    /// correction の授権になって awase が開を書く。PR #965 レビュー 1・2）。
+    pub(crate) fn apply_recovery_inner(
+        &mut self,
+        tick_ms: TickMs,
+        belief: Option<crate::state::recovery_key::RecoveryBeliefWrite>,
+    ) -> crate::state::half_width_alnum::RecoveryClear {
+        let cleared = self.gate.half_width_alnum.clear_for_recovery();
+        if let Some(write) = belief {
+            self.ime.apply_recovery_belief(tick_ms, write);
+        }
+        cleared
     }
 }
 
@@ -5740,6 +5862,48 @@ mod tests {
     /// 追随は `direct_mode_key_watch_kind_for` が Imm32Unavailable の窓だけに限るので、この棄却は毎回起きる。旧 belief は
     /// かなへ戻るのに Z は `eisu`（`z-explicit`）のまま残り、Engine が `Inactive(NotRomajiInput)` で固まった
     /// （Outlook `_WwG`）。issue #948（GJI × Chrome、英数の読みを Z が捨てる）と同じ棄却条件。
+    /// ADR-294: 回復キーの内側の回復は、この窓に残る閉の明示意図（IntentStore、`effective_open()` で優先される）を消し、
+    /// 旧の belief を開・かなにする（消さないと TTL の間 IntentStore の閉が勝って Engine が戻らない）。開の明示意図は残す。
+    #[test]
+    fn adr294_recovery_belief_drops_a_closed_intent_store_row_and_keeps_an_open_one() {
+        let mut ps = ps_for_test();
+        dispatch_focus_changed(&mut ps, TARGET_HWND, 1, BASE_TICK);
+        dispatch_and_record_explicit_intent(&mut ps, false, BASE_TICK + 10);
+        assert!(!ps.ime.effective_open(), "前提: 閉の明示意図");
+        ps.ime.apply_recovery_belief(
+            TickMs(BASE_TICK + 20),
+            crate::state::recovery_key::RecoveryBeliefWrite {
+                overwrite_mode: true,
+                ime_write: true,
+            },
+        );
+        assert!(ps.ime.effective_open());
+        assert!(ps.ime.input_mode().is_romaji_capable());
+        assert!(ps
+            .ime
+            .intent_store
+            .lookup(TARGET_HWND, TickMs(BASE_TICK + 20))
+            .is_none());
+
+        let mut ps = ps_for_test();
+        dispatch_focus_changed(&mut ps, TARGET_HWND, 1, BASE_TICK);
+        dispatch_and_record_explicit_intent(&mut ps, true, BASE_TICK + 10);
+        ps.ime.apply_recovery_belief(
+            TickMs(BASE_TICK + 20),
+            crate::state::recovery_key::RecoveryBeliefWrite {
+                overwrite_mode: true,
+                ime_write: true,
+            },
+        );
+        assert!(
+            ps.ime
+                .intent_store
+                .lookup(TARGET_HWND, TickMs(BASE_TICK + 20))
+                .is_some_and(|r| r.open),
+            "開の明示意図は授権に効くので残す"
+        );
+    }
+
     #[test]
     fn bug241_direct_follow_to_kana_reaches_engine_belief_z_in_unreadable_window() {
         use crate::state::ime_event::{InputModeApplyResult, InputModeApplyStrategy};

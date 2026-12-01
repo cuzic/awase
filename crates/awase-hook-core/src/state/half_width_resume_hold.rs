@@ -55,6 +55,8 @@ pub enum ReleaseReason {
     PanicReset,
     /// 設定の再読み込み。
     ConfigReload,
+    /// 回復キー(ADR-294)の内側の回復。保持した打鍵は失わず再生する。
+    RecoveryKey,
 }
 
 impl ReleaseReason {
@@ -74,6 +76,7 @@ impl ReleaseReason {
             Self::FocusChanged => 9,
             Self::PanicReset => 10,
             Self::ConfigReload => 11,
+            Self::RecoveryKey => 12,
         }
     }
 
@@ -92,6 +95,7 @@ impl ReleaseReason {
             9 => Self::FocusChanged,
             10 => Self::PanicReset,
             11 => Self::ConfigReload,
+            12 => Self::RecoveryKey,
             _ => Self::Dropped,
         }
     }
@@ -112,6 +116,7 @@ impl ReleaseReason {
             Self::FocusChanged => "FocusChanged",
             Self::PanicReset => "PanicReset",
             Self::ConfigReload => "ConfigReload",
+            Self::RecoveryKey => "RecoveryKey",
         }
     }
 }
@@ -458,6 +463,7 @@ mod tests {
             ReleaseReason::FocusChanged,
             ReleaseReason::PanicReset,
             ReleaseReason::ConfigReload,
+            ReleaseReason::RecoveryKey,
         ] {
             assert_eq!(ReleaseReason::from_code(r.code()), r, "{}", r.label());
         }

@@ -26,7 +26,7 @@ pub mod timing;
 pub use conv::ConvMode;
 pub use decision::{
     ActivationState, Decision, Effect, EffectVec, EngineCommand, ImeEffect, InputContext,
-    InputEffect, SpecialKeyCombos, TimerEffect, UiEffect,
+    InputEffect, RecoveryKey, SpecialKeyCombos, TimerEffect, UiEffect,
 };
 pub use engine::Engine;
 pub use fsm_types::{

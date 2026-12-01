@@ -15,6 +15,9 @@ pub use awase_windows_plans::state::*;
 #[cfg_attr(not(windows), allow(dead_code))]
 pub mod platform_state;
 pub use platform_state::PlatformState;
+// ADR-294: 回復キーの性質テスト・既知の報告の型の回帰テスト（Linux で動く部分を殻と同じ順で呼ぶ）。
+#[cfg(test)]
+mod recovery_key_tests;
 
 // ADR-241 決定2: 同期経路の actuation の判断（`ImeController::apply` の本体・`dispatch_ime_set_open` の判断）の核。
 // 本番の呼び出し元（`ime_controller.rs`・`runtime/executor.rs`）は `#[cfg(windows)]`、Linux ではテストだけが使う。

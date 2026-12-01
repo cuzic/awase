@@ -297,6 +297,7 @@
 | [290](290-half-width-alnum-exit-via-mode-key-and-gji-confirm.md) | 半角英数トグルをモードキー(ひらがなキー等)で抜けたときも toggle_held を正しく解除し、GJI 側の抜け出し送信にも Mozc の実際の切替完了の確認を足す(BUG-230) | D1″実装済み・Opusレビューround1〜3通過・developマージ済み(2026-11-10、#933)。D2(GJI確認)は未着手、実機確認は未着手(新しい遅延をBUG-231で観測) |
 | [291](291-mozc-shm-push-notify-and-engine-recheck.md) | belief_v2(候補Z)にmozc-shm追随の手放しを反映させ、Engineの活性再評価を明示的に呼ぶ(BUG-231)。mozc-shmのsettle機構の穴を塞ぐ(BUG-232) | D1′(BUG-231)はdevelopマージ済み(PR #938、`96fa5e40d`、2026-11-13)。D5(BUG-232)はdevelopマージ済み(PR #935、`97d849bfe`、2026-11-12)。`tickchurn`CIシナリオもマージ済み(PR #934、`6b29383d8`)。実機デプロイ後の再確認は未着手 |
 | [292](292-key-effect-prediction-vs-observation-priority.md) | KeyEffectPredictionがmozc-shm実測の裏取り前にローマ字を送りリテラル化する(BUG-233)。settle起点の訂正(G3)と未照合の物理キー保留(P) | G3・Pともコード実装・developマージ済み(PR #936、`6439bc7d2`、2026-11-12)。round5 Opusレビューで、Pの既知の限界(cold Mozcが`tsf_open`公開に遅れる場面で保持した打鍵を誤変換かなにしてしまう、BUG-233とは逆の症状)を発見・記録。R6(i)「開き直し」・実機確認(dragonflyg4、現在オフライン)・本ADRドキュメント自体のマージは未着手 |
+| [294](294-recovery-keys.md) | 回復キーの約束: エンジン ON キー・Ctrl+変換 等・トレイのリセット・ひらがなキーで、belief(旧・Z)・持ち越し状態を必ず戻す。IME への書き込みは入力中でないとき(または続けて 2 回目)だけ | 段階1 実装(2026-12-01、PR #965。所有者の決定 U1〜U4 反映)。実機・e2e 未確認 |
 | [295](295-hold-closed-imm-read-while-composing.md) | 入力中・変換中の IMM 系の「閉」の読みは GJI 系の IME では belief(旧・Z)を閉に倒さない。捨てて入力の終了後の読みで決める | 実装(2026-12-01、PR #967)。U1〜U5 反映、実機未確認 |
 
 上表の ADR はすべて日本語・本ディレクトリ（`docs/adr/`）配下にある（旧来「ADR-009〜029

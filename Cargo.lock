@@ -604,6 +604,7 @@ dependencies = [
  "awase-scancode",
  "awase-vkmap",
  "awase-windows-plans",
+ "proptest",
  "quanta",
  "serde",
  "serde_json",

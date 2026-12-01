@@ -22,6 +22,7 @@ examine_globs = [
     "crates/awase-ime-core/src/state/eisu_candidate.rs",
     "crates/awase-ime-core/src/state/snapshot_input_mode.rs",
     "crates/awase-ime-core/src/state/eisu_recovery.rs",
+    "crates/awase-ime-core/src/state/recovery_key.rs",
     "crates/awase-ime-core/src/state/composition_evidence.rs",
     "crates/awase-ime-core/src/state/force_guard.rs",
     "crates/awase-ime-core/src/state/belief.rs",
