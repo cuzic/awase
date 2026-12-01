@@ -5917,6 +5917,45 @@ mod tests {
         );
     }
 
+    /// ADR-294 決定9(PR #969 のレビュー 推奨2): 閉じる方向の回復キー(Ctrl+無変換)は、この窓の IntentStore に残る開の明示意図
+    /// (chord フィルタで Engine の閉が IntentStore に記録されなかった場合など)を消し、`effective_open()` を偽にする(IntentStore の
+    /// 行は `effective_open()` で優先されるので、残すと閉の明示操作が効かない)。閉の明示意図は残す。
+    #[test]
+    fn adr294_close_recovery_drops_an_open_intent_store_row() {
+        let close = crate::state::recovery_key::RecoveryBeliefWrite {
+            open: false,
+            overwrite_mode: false,
+            ime_write: true,
+        };
+        let mut ps = ps_for_test();
+        dispatch_focus_changed(&mut ps, TARGET_HWND, 1, BASE_TICK);
+        dispatch_and_record_explicit_intent(&mut ps, true, BASE_TICK + 10);
+        assert!(ps.ime.effective_open(), "前提: 開の明示意図");
+        ps.ime.apply_recovery_belief(TickMs(BASE_TICK + 20), close);
+        assert!(
+            !ps.ime.effective_open(),
+            "開の IntentStore の行を消し、閉の明示操作が効く"
+        );
+        assert!(ps
+            .ime
+            .intent_store
+            .lookup(TARGET_HWND, TickMs(BASE_TICK + 20))
+            .is_none());
+
+        let mut ps = ps_for_test();
+        dispatch_focus_changed(&mut ps, TARGET_HWND, 1, BASE_TICK);
+        dispatch_and_record_explicit_intent(&mut ps, false, BASE_TICK + 10);
+        ps.ime.apply_recovery_belief(TickMs(BASE_TICK + 20), close);
+        assert!(!ps.ime.effective_open());
+        assert!(
+            ps.ime
+                .intent_store
+                .lookup(TARGET_HWND, TickMs(BASE_TICK + 20))
+                .is_some_and(|r| !r.open),
+            "閉の明示意図は残す"
+        );
+    }
+
     #[test]
     fn bug241_direct_follow_to_kana_reaches_engine_belief_z_in_unreadable_window() {
         use crate::state::ime_event::{InputModeApplyResult, InputModeApplyStrategy};

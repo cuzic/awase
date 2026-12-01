@@ -240,7 +240,8 @@ GJI は閉→開で変換モードを保持する(BUG-159)。回復の前に bel
 - **TSF ネイティブの窓でも「閉じる」を省略しない**(U1 の解禁を閉じる方向へ広げる): 殻は押下 ID を書く向きとともに控え
   (`ImeStateHub::mark_recovery_press(press, open)`)、`dispatch_set_open` はその押下のその向きだけ `applied` を未知にする
   (`take_recovery_press`)。WT × GJI で「@」が出るおそれは閉じる方向でも未確認で、所有者が容認する(開く方向と同じ)。
-- Engine は修飾付きの `keys.ime_off` で `SetOpen{false}` を必ず 1 つ含める(遷移先が `NotRomajiInput` で出ない場合の保険)。押下 ID が載る。
+- Engine の修飾付きの `keys.ime_off` の決定は、既存の経路で `SetOpen{false}` を必ず含む(閉の仮の文脈では状態が `NotRomajiInput` に
+  ならないので、`ime_set_open_effects` は遷移の有無に関わらず出す。開く方向の保険のようなコードは足していない)。押下 ID が載る。
 - **自動リピートの Down は消費だけ**(物理のひらがなキーと同様、`SetOpen` を足さない)。
 - **続けて押したかの追跡(決定6)には数えない**: 閉じる方向は常に書くので不要。他のキーとして続きを切る(`RecoveryTrigger::counts_for_repeat`)。
 - 新しい actuation の order の起案入口は足さない(閉は Engine の `SetOpen{false}` を既存の `kp_stage_post_decision` → executor →
@@ -251,11 +252,14 @@ GJI は閉→開で変換モードを保持する(BUG-159)。回復の前に bel
 - テスト: 性質テスト `recovery_key_tests.rs::one_recovery_key_press_recovers` に `ImeOffCombo` を加えた(押した後は旧・Z とも閉、段階 None、
   持ち越し状態の解除、`user_enabled` は変わらず、入力中でも書き込みの指令〈`SetOpen{false}`〉あり)。回帰テスト
   `ime_off_combo_writes_once_even_while_composing`・`ime_off_combo_clears_toggle_and_stage_and_keeps_user_enabled`・
-  `bare_ime_off_and_auto_repeat_are_not_close_recovery_keys`・`ime_off_combo_cuts_the_consecutive_chain`、
+  `bare_ime_off_and_auto_repeat_are_not_close_recovery_keys`・`ime_off_combo_cuts_the_consecutive_chain`・
+  `platform_state.rs::adr294_close_recovery_drops_an_open_intent_store_row`(窓に残った開の明示意図〈IntentStore〉を消し `effective_open()` が偽になる)、
   `sync_actuation.rs::dispatch_writes_recovery_close_even_when_applied_matches_in_tsf_native`(awase が閉と思い込み実 IME が開いている
   TSF ネイティブの窓で applied=閉 のとき、閉が省略されずに送られる)、Engine の `modified_ime_off_combo_is_a_close_recovery_key_and_keeps_user_enabled`・
-  `ime_off_combo_always_emits_set_open_false_even_when_belief_is_closed`、核の `close_recovery_always_writes_the_intent`・
+  `ime_off_combo_emits_set_open_false_even_when_belief_is_closed`(振る舞いの固定)、核の `close_recovery_always_writes_the_intent`・
   `ime_off_combo_closes_and_does_not_count_for_repeat`。
+- 既知の限界: 回復の押下を控える欄(`ImeStateHub::recovery_press`)は 1 つだけ。控えた押下の `SetOpen` が `dispatch_set_open` に届く前に
+  別の回復キーを押すと前の控えが上書きされ、前の押下の書き込みは TsfNative で従来どおり already-matched の省略を受けうる(PR #969 のレビュー)。
 - 未確認(実機): WT × GJI × PSReadLine で閉じる方向の省略しない書き込みが「@」を出すか。入力中に閉じたとき、GJI・MS-IME が未確定の文字を
   確定するか破棄するか。
 

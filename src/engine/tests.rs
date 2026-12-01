@@ -6772,10 +6772,11 @@ mod engine_integration_tests {
         );
     }
 
-    /// ADR-294 決定9: belief が既に閉でも(Engine が非活性のまま)、Ctrl+無変換 は `SetOpen{false}` を必ず出す
-    /// (awase が閉と思い込んで実 IME が開いているずれを直す)。
+    /// ADR-294 決定9(振る舞いの固定): belief が既に閉で Engine が非活性のままでも、Ctrl+無変換 の決定は `SetOpen{false}` を含む
+    /// (awase が閉と思い込んで実 IME が開いているずれを直す前提)。既存の経路(`ime_set_open_effects`: 閉の仮の文脈は
+    /// `NotRomajiInput` にならず、遷移が無ければ `SetOpen` を足す)で出る。回復キーのために足したコードは無い。
     #[test]
-    fn ime_off_combo_always_emits_set_open_false_even_when_belief_is_closed() {
+    fn ime_off_combo_emits_set_open_false_even_when_belief_is_closed() {
         let mut special = recovery_special();
         special.ime_off = vec![ctrl_nonconvert()];
         let mut engine = make_engine_with_special(special);

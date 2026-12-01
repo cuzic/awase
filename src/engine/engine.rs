@@ -1215,8 +1215,9 @@ impl Engine {
             }
             SpecialKeyMatch::ImeOff => {
                 tracing::info!("IME OFF (key combo)");
-                // ADR-294 決定9: 修飾付きの `keys.ime_off` は閉じる方向の回復キー。`SetOpen{false}` を必ず含めるのは
-                // 呼び出し元（`check_special_keys`、打鍵で設定の値を照合する）。`user_enabled` は変えない。
+                // ADR-294 決定9: 修飾付きの `keys.ime_off` は閉じる方向の回復キー。`SetOpen{false}` は既存の経路で必ず含まれる
+                // （閉の仮の文脈〈`ime_on = false`〉では状態が `NotRomajiInput` にならないので、`ime_set_open_effects` は遷移の
+                // 有無に関わらず `SetOpen{false}` を出す。開く方向の `ImeOn` の保険は要らない）。`user_enabled` は変えない。
                 self.build_ime_set_open_decision(ctx, false)
             }
             SpecialKeyMatch::ImeToggle => {
@@ -1251,18 +1252,6 @@ impl Engine {
             return Some(Decision::consumed());
         }
         let mut decision = self.apply_special_key_match(&m, ctx);
-        // ADR-294 決定9: 修飾付きの `keys.ime_off`（既定 Ctrl+無変換）は閉じる方向の回復キー。`SetOpen{false}` を必ず含める
-        // （`ime_set_open_effects` は遷移先が `NotRomajiInput` の非活性だと出さないことがある）。`user_enabled` は変えない
-        // （ON にも OFF にもしない）。
-        if matches!(m, SpecialKeyMatch::ImeOff)
-            && self.is_modified_ime_off_combo(ctx, event)
-            && decision.find_ime_set_open().is_none()
-        {
-            decision.push_effect(Effect::Ime(ImeEffect::SetOpen {
-                open: false,
-                press: None,
-            }));
-        }
         // ADR-208 決定2 D1: コンボ（Ctrl+変換等）・`keys.ime_*` の `SetOpen` に、その打鍵の押下 ID を載せる。
         // 自動リピートの Down は `event.press_id` が `None` なので載らない（特殊キー照合はリピートでも一致するが、
         // 従来どおり `applied` の already-matched 省略に任せる）。
