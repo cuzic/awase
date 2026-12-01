@@ -200,15 +200,14 @@ impl Runtime {
 
     /// トレイの「状態をリセット」（ADR-294 決定8: どんな状態からでも 1 回でモード固着から脱却する、最後の手段）。
     ///
-    /// panic_reset と後始末を共有する（`reset_input_state_head`/`reset_input_state_tail`）: 保留のフラッシュ、入力中なら未確定の
-    /// 文字の取り消し、読める窓での OFF→ON→ひらがな（直列の async）、修飾キー・物理キー・`[[keymap]]` のラッチの解放、
-    /// chord barrier・sync key gate の解除、IME 状態の再取得。belief は panic_reset の `apply_panic_reset` ではなく ADR-294 の
-    /// 回復（旧・Z とも明示操作の開・かな、段階を消す）で書く（二重に書かない）。開は、読めない窓では Engine の
-    /// `SetOpen(true)`（押下 ID 付き、回復キーの開として控える。BUG-182 の経路）、読める窓では上の async と対象の窓への IMM の
-    /// 書き込み（`set_ime_mode_for_target`）。メニューの操作中は前面の窓が定まらないので、ひらがなキー・捕獲した窓への IMC の
-    /// 書き込み（[`Self::recovery_mode_write`]）は使わない。最後に、IME がかな入力モード（BUG-106）と分かれば案内を出す
-    /// （別スレッドのダイアログ）。
-    #[allow(unsafe_code)] // set_ime_mode_for_target が Win32 IMM API を呼ぶ
+    /// panic_reset と後始末を共有する（`reset_input_state_head`/`reset_input_state_tail`）: 保留のフラッシュ、IME への書き込み、
+    /// 修飾キー・物理キー・`[[keymap]]` のラッチの解放、chord barrier・sync key gate の解除、IME 状態の再取得。IME への宛先は
+    /// メニューを開く前に控えた窓（`ime_target`、前面はトレイ自身・メニューなので使わない）で、読める窓かも控えた窓の種類で
+    /// 決める。読める窓では控えた窓へ閉→開・ひらがな、読めない窓では Engine の `SetOpen(true)`（押下 ID 付き、回復キーの開として
+    /// 控える。BUG-182 の経路）。控えた窓の未確定の文字は取り消せない（閉→開で IME に任せる、ADR-294 決定8）。belief は
+    /// panic_reset の `apply_panic_reset` ではなく ADR-294 の回復（旧・Z とも明示操作の開・かな、段階を消す）で書く（二重に
+    /// 書かない）。ひらがなキー・捕獲した窓への IMC の書き込み（[`Self::recovery_mode_write`]）は使わない。最後に、IME がかな入力
+    /// モード（BUG-106）と分かれば案内を出す（別スレッドのダイアログ）。
     pub(crate) fn recovery_from_tray(
         &mut self,
         plan: RecoveryPlan,
@@ -218,23 +217,19 @@ impl Runtime {
             self.platform.tray.kana_lock_warned(),
             crate::tsf::read_os_kana_lock(),
         );
-        self.reset_input_state_head(plan.cancel_composition);
-        // 2026-08-17、ADR-094 で charset 軸の追跡を撤去したのに伴い、書き込みマスクから IME_CMODE_ROMAN を外した
-        // （ユーザーの明示決定。romaji/JISかな の区別自体は ADR-091 決定3 §D3.4 により別軸として残るが、この
-        // リセット操作の対象からは外す）。
-        if let Some(hwnd) = ime_target {
-            // SAFETY: Win32 IMM API を呼ぶ。メッセージループ上（メインスレッド）から呼んでいる。
-            let _ = unsafe {
-                crate::ime::set_ime_mode_for_target(
-                    hwnd,
-                    true,
-                    crate::imm::IME_CMODE_NATIVE | crate::imm::IME_CMODE_FULLSHAPE,
-                    crate::imm::IME_CMODE_KATAKANA,
-                )
-            };
-        }
+        // 宛先はメニューを開く前に控えた窓（前面はトレイ自身・メニュー。PR #965 の 4 回目のレビュー）。読める窓かも控えた窓の
+        // 種類で決める（今のフォーカスで決めると、Chrome 等で BUG-182 の経路の SetOpen が出ない）。
+        let target = crate::state::recovery_key::reset_target(
+            crate::state::recovery_key::ResetCaller::TrayReset,
+            ime_target.map(|h| h.0 as isize),
+        );
+        self.reset_input_state_head(target, plan.cancel_composition);
         // 最後の手段なので閉の GJI の英数の保持（決定4′）も上書きする（読める窓では上の書き込みがひらがなにする）。
-        let readable = self.can_use_imm32_cross_process();
+        let readable = ime_target.is_some_and(|hwnd| {
+            self.platform
+                .app_profile_for_hwnd(hwnd)
+                .can_use_imm32_cross_process()
+        });
         self.recovery_inner(
             RecoveryTrigger::TrayReset,
             true,

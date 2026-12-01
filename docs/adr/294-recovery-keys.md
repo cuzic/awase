@@ -145,9 +145,17 @@ GJI は閉→開で変換モードを保持する(BUG-159)。回復の前に bel
   (1 回で必ず書く)。本当に入力中かもしれない(決定2 の証拠)ときは、**未確定の文字を取り消してから**リセットする
   (`cancel_ime_composition`、panic_reset と同じ。打ちかけの文字は消えてよい、と所有者が決めた)。`recovery_key::plan_recovery` の
   `cancel_composition`。
-- 書き込みは、読める窓では OFF→ON→ひらがな(panic_reset と同じ直列の async)と、メニューを開く前の対象の窓への IMM の書き込み
-  (`set_ime_mode_for_target`、従来から)。読めない窓では Engine の `SetOpen(true)` を executor へ積む(BUG-182 の経路、押下 ID 付きで
-  回復キーの開として控える = U1 で already-matched を省略しない)。
+- **宛先はメニューを開く前に控えた窓**(`tray::menu_target_hwnd`。`recovery_key::reset_target` の `ResetTarget::Window`):
+  トレイの操作中の前面はトレイ自身かメニューの一時ウィンドウなので、前面を宛先にする panic_reset の書き込み
+  (`cancel_ime_composition` の `GetGUIThreadInfo(0)`、`set_ime_open_cross_process_async`)は使わない(PR #965 の 4 回目のレビュー。
+  `MENU_TARGET_HWND` の doc の 2026-07-24 の実機の事故と同じ)。読める窓か読めない窓かも、今のフォーカスではなく控えた窓の種類で
+  決める(`FocusTracker::profile_for_hwnd`: 静的な分類 + 実測学習の降格)。
+- 書き込みは、読める窓では控えた窓へ閉→開(`set_ime_open_for_target`)とひらがな(`set_ime_mode_for_target`)を直列(同期の
+  `SendMessageTimeout`)で書く。読めない窓では Engine の `SetOpen(true)` を executor へ積む(BUG-182 の経路、押下 ID 付きで回復キーの開
+  として控える = U1 で already-matched を省略しない)。
+- **未確定の文字の取り消しは、トレイからは控えた窓に効かない**: `ImmNotifyIME(CPS_CANCEL)` は他のプロセスの HIMC に効かず、
+  `WM_IME_CONTROL` に取り消しの命令は無い(既存のクロスプロセスの手段が無い)。読める窓では上の閉→開で、未確定の文字の扱い
+  (確定・破棄)を IME に任せる(どちらになるかは IME による、未確認)。確実な取り消しは段階2。
 - **panic_reset の後始末を全部含める**: 保留のフラッシュ(`invalidate_engine_context`)、`send_all_modifier_key_ups`・
   `hook::reset_physical_key_state`、`keymap_latch.release_all`、`clear_input_barrier`・`sync_key_gate.clear`、最後の
   `refresh_ime_state_cache`。panic_reset と共通の `Runtime::reset_input_state_head`(前半)・`reset_input_state_tail`(後半)に
@@ -174,7 +182,9 @@ GJI は閉→開で変換モードを保持する(BUG-159)。回復の前に bel
 - **入力中の判定の取りこぼし**(PR #965 レビュー 7): belief が閉で実 IME が開・入力中のとき、Engine は非活性で打鍵の追跡(段階)が進まないので、追跡の段階は入力中を示さない。観測の composing(composition window の可視)・GJI の候補窓・直近の GJI の書き込みが拾えなければ入力中と判定されず、IME へ書く(開の書き込みは開の IME には冪等だが、IMC のひらがなの書き込み・ひらがなキーは入力中の文字に効きうる。ひらがなキーは回復の前に belief が開のときだけなので、この場面では送らない)。
 - **ひらがなキーの送信が開の書き込みより先に出る**(PR #965 レビュー 8): `recovery_mode_write` は打鍵の処理の中で同期にひらがなキーを送り、Engine の `SetOpen` は後で executor が送る。条件の「回復の前に belief が開」は belief なので、belief が開・実 IME が閉のずれでは、閉の IME にひらがなキーが先に届きうる(BUG-15 追補7 の同族のハザード)。順序づけは段階2。
 - 閉の GJI が英数を保持する組では入力モードを戻さない(決定4′)。この組の実 IME をかなにするのは段階2。
-- 回復キーの「続けて」(決定6)は、マウスのクリックでは切れない(awase はマウスを見ていない)。前面の窓が同じなら、子窓・欄の間をクリックで移っても続きのまま(窓の比較は前面の窓の hwnd で、子窓は見ない)。
+- 回復キーの「続けて」(決定6)は、マウスのクリックでは切れない(awase はマウスを見ていない)。前面の窓(トップレベル)が同じなら、
+  同じ窓の中のタブ(Chrome・Windows Terminal)・子窓・欄の間をマウスで移っても続きのまま(窓の比較は前面の窓の hwnd で、タブ・子窓は
+  見ない)。
 
 - **トレイのリセットでも、読めない窓(Chrome・Windows Terminal など IMM が効かない窓)では入力モードが戻らないことがある**:
   開は Engine の `SetOpen` で書けるが、ひらがなへの書き込み(OFF→ON→ひらがな・IMM の書き込み)は IMM 経由なので効かない。
@@ -189,6 +199,7 @@ GJI は閉→開で変換モードを保持する(BUG-159)。回復の前に bel
   再起動された」ことを示す引数を渡し、新しいプロセスはフックを入れた後に共通の後始末の単一の入口
   (`Runtime::reset_all_for_recovery`)で IME を開・かなにし、エンジンを ON にする(IME の書き込みは非同期なので古いプロセス側では
   行わない)。普通の起動(ログイン時の自動起動など)では IME の状態を変えない。
+- トレイの「状態をリセット」で、控えた窓の未確定の文字を確実に取り消す手段(今は閉→開で IME に任せる)。
 - トレイの「状態をリセット」で、IMM が効かない窓(Chrome・Windows Terminal 等)をひらがなに戻す仕組み: 対象の窓を前面に戻してから、
   窓に合った経路(IME 自身のキー等)で書き、読める窓では効いたかを確かめる(別の PR)。
 - e2e: `tools/e2e/ime_key_matrix/` に「半角英数(または英数の belief)にずらしてから回復キー → NICOLA の文字が出る」を `expect='observe'`(`until=` 付き)で足す(エンジン ON キー・Ctrl+変換・ひらがなキー × GJI・MS-IME × 読める窓・実 Chrome)。今回は足していない(擬似窓の上でずれを作る手順と、awase の本体の入りの組み立てが段階1の範囲を超えるため)。

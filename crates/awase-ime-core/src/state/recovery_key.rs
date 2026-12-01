@@ -218,6 +218,37 @@ impl RecoveryRepeat {
     }
 }
 
+/// panic_reset とトレイの「状態をリセット」が共有する後始末(`Runtime::reset_input_state_head`)の IME への宛先(ADR-294 決定8)。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResetTarget {
+    /// その時点の前面の窓(フォーカス)。キーで呼ぶ panic_reset だけ(前面がユーザーの窓)。
+    Foreground,
+    /// 控えておいた窓(トレイではメニューを開く前のフォーカスの窓)。トレイの操作中の前面はトレイ自身かメニューの一時ウィンドウ
+    /// なので(`tray.rs::MENU_TARGET_HWND` の doc、2026-07-24 の実機)、前面を宛先にしない。
+    Window(isize),
+    /// 宛先が無い(トレイで窓を控えられなかった)。IME への後始末の書き込みはしない。
+    Nothing,
+}
+
+/// 後始末を呼ぶ入口。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResetCaller {
+    /// IME 関連キー連打の panic_reset。
+    PanicReset,
+    /// トレイの「状態をリセット」(`captured` はメニューを開く前に控えた窓、0 は無し)。
+    TrayReset,
+}
+
+/// 後始末の宛先を決める。トレイは決して前面を宛先にしない。
+#[must_use]
+pub const fn reset_target(caller: ResetCaller, captured: Option<isize>) -> ResetTarget {
+    match (caller, captured) {
+        (ResetCaller::PanicReset, _) => ResetTarget::Foreground,
+        (ResetCaller::TrayReset, Some(h)) if h != 0 => ResetTarget::Window(h),
+        (ResetCaller::TrayReset, _) => ResetTarget::Nothing,
+    }
+}
+
 /// awase が持つ回復キーの belief の書き方(ADR-294 決定2・決定4′・決定7)。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RecoveryBeliefWrite {
@@ -496,6 +527,27 @@ mod tests {
         assert!(press_unknowns_applied(false, true));
         assert!(press_unknowns_applied(true, false));
         assert!(!press_unknowns_applied(false, false));
+    }
+
+    /// 決定8(PR #965 の 4 回目のレビュー): トレイの後始末は前面(トレイ自身・メニュー)ではなく控えた窓へ書く。
+    #[test]
+    fn tray_reset_never_targets_the_foreground() {
+        assert_eq!(
+            reset_target(ResetCaller::PanicReset, None),
+            ResetTarget::Foreground
+        );
+        assert_eq!(
+            reset_target(ResetCaller::TrayReset, Some(0x1234)),
+            ResetTarget::Window(0x1234)
+        );
+        assert_eq!(
+            reset_target(ResetCaller::TrayReset, None),
+            ResetTarget::Nothing
+        );
+        assert_eq!(
+            reset_target(ResetCaller::TrayReset, Some(0)),
+            ResetTarget::Nothing
+        );
     }
 
     /// 決定8: かな入力モードの検出は、既存のヒステリシスの警告か OS のかな入力ロックだけ。

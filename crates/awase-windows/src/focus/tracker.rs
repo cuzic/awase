@@ -79,6 +79,27 @@ impl FocusTracker {
         self.current.app_profile
     }
 
+    /// ADR-294 決定8（PR #965 の 4 回目のレビュー）: 今のフォーカスではなく、与えた窓（トレイのメニューを開く前に控えた窓）の
+    /// IME 制御プロファイル。`update_with_process_name` と同じ規則（クラス名・プロセス名・InputRelay の設定からの静的な分類に、
+    /// 実測学習の降格を重ねる）で引く。フォーカスの状態は変えない。
+    pub(crate) fn profile_for_hwnd(
+        &self,
+        hwnd: windows::Win32::Foundation::HWND,
+    ) -> crate::focus::class_names::AppImeProfile {
+        let pid = crate::focus::classify::get_window_process_id(hwnd);
+        let process_name = crate::focus::classify::get_process_name(pid).to_lowercase();
+        let class_name = crate::focus::classify::get_class_name_string(hwnd);
+        let static_profile = crate::focus::class_names::AppImeProfile::from_class_and_process(
+            &class_name,
+            &process_name,
+            self.overrides.input_relay_apps(),
+        );
+        Self::apply_learned_imm_capability(
+            static_profile,
+            self.imm_learning.get(&process_name, &class_name),
+        )
+    }
+
     /// `app_overrides.input_relay_apps`（issue #136 / BUG-90 決定4）。
     ///
     /// 正規ルート。`focus/classifier.rs` のプロセスグローバル

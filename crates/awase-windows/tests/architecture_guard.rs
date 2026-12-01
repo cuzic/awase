@@ -10124,7 +10124,14 @@ fn adr294_tray_reset_shares_the_panic_reset_cleanup() {
         production_code_only(&rk_src),
         "fn recovery_from_tray(",
     )));
-    assert!(tray.contains("self.reset_input_state_head(plan.cancel_composition);"));
+    // 宛先は控えた窓(前面ではない)、読める窓かも控えた窓の種類で決める(PR #965 の 4 回目のレビュー)。
+    assert!(tray.contains("ResetCaller::TrayReset,ime_target.map(|h|h.0asisize),"));
+    assert!(tray.contains("self.reset_input_state_head(target,plan.cancel_composition);"));
+    assert!(tray.contains(".app_profile_for_hwnd(hwnd)"));
+    assert!(
+        !tray.contains("self.can_use_imm32_cross_process()"),
+        "トレイは今のフォーカスで読める窓かを決めない"
+    );
     assert!(tray.contains("self.reset_input_state_tail();"));
     assert!(tray.contains("self.recovery_inner("));
     assert!(
@@ -10136,7 +10143,28 @@ fn adr294_tray_reset_shares_the_panic_reset_cleanup() {
         production_code_only(&mod_src),
         "fn panic_reset(",
     )));
-    assert!(panic.contains("self.reset_input_state_head(true);"));
+    assert!(panic.contains(
+        "self.reset_input_state_head(crate::state::recovery_key::ResetTarget::Foreground,true);"
+    ));
+    // 後始末の控えた窓への書き込みは、その窓の種類で読める窓かを決め、宛先を指定する関数で書く。
+    let head = squash(&non_comment_lines(extract_fn_body(
+        production_code_only(&mod_src),
+        "fn reset_input_state_head(",
+    )));
+    let window_arm = &head[head
+        .find("ResetTarget::Window(raw)=>")
+        .expect("控えた窓の分岐")..];
+    let window_arm = &window_arm[..window_arm
+        .find("ResetTarget::Nothing")
+        .unwrap_or(window_arm.len())];
+    assert!(window_arm.contains(".app_profile_for_hwnd(hwnd)"));
+    assert!(window_arm.contains("set_ime_open_for_target(hwnd,false)"));
+    assert!(window_arm.contains("set_ime_mode_for_target("));
+    assert!(
+        !window_arm.contains("cross_process_async")
+            && !window_arm.contains("cancel_ime_composition()"),
+        "控えた窓の分岐で前面宛ての書き込み・取り消しを使わない"
+    );
     assert!(panic.contains("self.reset_input_state_tail();"));
     assert!(panic.contains("apply_panic_reset(tick_ms);"));
 }

@@ -2271,7 +2271,7 @@ impl Runtime {
     pub fn panic_reset(&mut self) {
         tracing::warn!("Panic reset triggered!");
 
-        self.reset_input_state_head(true);
+        self.reset_input_state_head(crate::state::recovery_key::ResetTarget::Foreground, true);
 
         // 4. PlatformState を全面リセット
         // panic_reset 直後に refresh_ime_state_cache() が走ると、ここで書いた
@@ -2303,30 +2303,70 @@ impl Runtime {
     }
 
     /// panic_reset とトレイの「状態をリセット」（ADR-294 決定8）が共有する前半: 保留のフラッシュ、未確定の文字の取り消し
-    /// （`cancel_composition`）、読める窓での OFF→ON→ひらがな（直列の async）、修飾キー・物理キーの状態・`[[keymap]]` の
-    /// ラッチの解放。belief は書かない（呼び出し元が書く）。
-    #[allow(unsafe_code)] // cancel_ime_composition() が Win32 IMM API を呼ぶ
-    pub(crate) fn reset_input_state_head(&mut self, cancel_composition: bool) {
+    /// （`cancel_composition`）、読める窓での OFF→ON→ひらがな、修飾キー・物理キーの状態・`[[keymap]]` のラッチの解放。
+    /// belief は書かない（呼び出し元が書く）。
+    ///
+    /// `target`（`recovery_key::reset_target`）: panic_reset は前面（キーで呼ぶので前面がユーザーの窓）。トレイは控えた窓
+    /// （前面はトレイ自身かメニューの一時ウィンドウ）。控えた窓へは、取り消し（`ImmNotifyIME` は他のプロセスの HIMC に
+    /// 効かない）は行えないので、`set_ime_open_for_target` の閉→開と `set_ime_mode_for_target` のひらがなを直列（同期の
+    /// `SendMessageTimeout`）で書く。閉じる操作で未確定の文字をどう扱うか（確定・破棄）は IME による（未確認）。
+    #[allow(unsafe_code)] // cancel_ime_composition()・set_ime_*_for_target が Win32 IMM API を呼ぶ
+    pub(crate) fn reset_input_state_head(
+        &mut self,
+        target: crate::state::recovery_key::ResetTarget,
+        cancel_composition: bool,
+    ) {
+        use crate::state::recovery_key::ResetTarget;
         // 1. エンジンの保留状態をフラッシュ
         self.invalidate_engine_context(ContextChange::InputLanguageChanged);
 
-        // 2. IME 未確定文字列をキャンセル → OFF → ON
-        if cancel_composition {
-            // SAFETY: `cancel_ime_composition` は Win32 IMM API を呼ぶ unsafe fn。
-            //         呼び出し元はメッセージループ上（メインスレッド）。
-            unsafe { cancel_ime_composition() };
-        }
-        // OFF → ON を順序保証付きで実行する。`WindowsPlatform::set_ime_open` は
-        // 内部で spawn_local して fire-and-forget するため、2 連発で呼ぶと async race で
-        // 順序が逆転しうる (true→false の終端で IME OFF のまま残るリスク)。単一の
-        // spawn_local タスク内で 2 回 await する形にして OFF → ON を直列化する。
-        if self.can_use_imm32_cross_process() {
-            win32_async::spawn_local(async {
-                let _ = crate::ime::set_ime_open_cross_process_async(false).await;
-                let _ = crate::ime::set_ime_open_cross_process_async(true).await;
-                // カタカナ・半角カタカナ状態でリセットした場合でもひらがなに戻す
-                let _ = crate::ime::set_ime_hiragana_mode_cross_process_async().await;
-            });
+        match target {
+            ResetTarget::Foreground => {
+                // 2. IME 未確定文字列をキャンセル → OFF → ON
+                if cancel_composition {
+                    // SAFETY: `cancel_ime_composition` は Win32 IMM API を呼ぶ unsafe fn。
+                    //         呼び出し元はメッセージループ上（メインスレッド）。
+                    unsafe { cancel_ime_composition() };
+                }
+                // OFF → ON を順序保証付きで実行する。`WindowsPlatform::set_ime_open` は
+                // 内部で spawn_local して fire-and-forget するため、2 連発で呼ぶと async race で
+                // 順序が逆転しうる (true→false の終端で IME OFF のまま残るリスク)。単一の
+                // spawn_local タスク内で 2 回 await する形にして OFF → ON を直列化する。
+                if self.can_use_imm32_cross_process() {
+                    win32_async::spawn_local(async {
+                        let _ = crate::ime::set_ime_open_cross_process_async(false).await;
+                        let _ = crate::ime::set_ime_open_cross_process_async(true).await;
+                        // カタカナ・半角カタカナ状態でリセットした場合でもひらがなに戻す
+                        let _ = crate::ime::set_ime_hiragana_mode_cross_process_async().await;
+                    });
+                }
+            }
+            ResetTarget::Window(raw) => {
+                let hwnd = windows::Win32::Foundation::HWND(raw as *mut core::ffi::c_void);
+                if cancel_composition {
+                    tracing::info!(
+                        "[recovery-key] 控えた窓の未確定の文字は取り消せない（ImmNotifyIME は他のプロセスに効かない）。\
+                         閉→開で IME に任せる（ADR-294 決定8、段階2）"
+                    );
+                }
+                if self
+                    .platform
+                    .app_profile_for_hwnd(hwnd)
+                    .can_use_imm32_cross_process()
+                {
+                    // SAFETY: Win32 IMM API を呼ぶ（`SendMessageTimeout` のラッパー）。メインスレッドから呼んでいる。
+                    unsafe {
+                        let _ = crate::ime::set_ime_open_for_target(hwnd, false);
+                        let _ = crate::ime::set_ime_mode_for_target(
+                            hwnd,
+                            true,
+                            crate::imm::IME_CMODE_NATIVE | crate::imm::IME_CMODE_FULLSHAPE,
+                            crate::imm::IME_CMODE_KATAKANA,
+                        );
+                    }
+                }
+            }
+            ResetTarget::Nothing => {}
         }
 
         // 3. 全修飾キーの KeyUp を送信（スタック解消）
