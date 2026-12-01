@@ -802,7 +802,9 @@ fn input_mode_applied_construction_sites_are_accounted_for() {
         // PanicReset + CacheRestore（本番、直接構築、対象外）+ 3（ADR-291 D1′/BUG-231の回帰テスト
         // `scope_shadow_tests::engine_belief_z_follows_user_half_width_alnum_toggle_but_ignores_user_turn_on_eisu_reset`
         // が`#[cfg(test)]`内でHub直結で構築する分、本番の呼び出し元は増えていない）。
-        ("src/state/platform_state.rs", 5),
+        // + 1(BUG-241 の回帰テスト `tests::bug241_direct_follow_to_kana_reaches_engine_belief_z_in_unreadable_window`
+        // がトグル ON を Hub 直結で構築する分。本番の呼び出し元は増えていない)。
+        ("src/state/platform_state.rs", 6),
         // 7箇所すべて apply_input_mode_correction 経由になったため key_pipeline.rs / ime_refresh.rs はゼロ。
         ("src/runtime/key_pipeline.rs", 0),
         ("src/runtime/ime_refresh.rs", 0),
@@ -4778,6 +4780,59 @@ fn ms_ime_native_direct_follow_takes_only_closed_to_open() {
     );
 }
 
+/// issue #948・#949(BUG-240・241、PR #960 Opus レビュー 2): 候補 Z が読めない窓の IMM 系の観測を捨てる規則
+/// (`scope_belief.rs::evolve` の `imm_family && !facts.imm_trusted`)の例外の入口を、直接観測の入力モードの読み
+/// (`follow_direct_read_in_scope`)の 1 か所に固定する。別の IMM の読み(ポーリング・プローブ、BUG-223(a)・BUG-219)が
+/// この例外を通って Z へ入らないようにするため。
+/// - `scope_event_of_direct_mode_read(` の本番の呼び出しは全 crate で 1 件、`follow_direct_read_in_scope` の中だけ。
+/// - 既定の写像を迂回する `ScopeRoute::Deferred` は `platform_state.rs` に 2 件(`dispatch_event_with_scope` の分岐と、
+///   `follow_direct_read_in_scope` の呼び出し)。`.dispatch_event_with_scope(` の呼び出しは 2 件(`dispatch_event` の
+///   `ScopeRoute::Mapped` と `follow_direct_read_in_scope`)。
+#[test]
+fn scope_belief_direct_mode_read_exception_is_limited_to_follow_direct_read() {
+    let mut direct_calls = Vec::new();
+    for (rel, content) in all_src_merged() {
+        let prod = non_comment_lines(production_code_only(&content));
+        let n = count_real_calls(&prod, "scope_event_of_direct_mode_read(");
+        if n > 0 {
+            direct_calls.push((rel.clone(), n));
+        }
+        if rel != "state/platform_state.rs" {
+            assert!(
+                !prod.contains("ScopeRoute::") && !prod.contains("dispatch_event_with_scope"),
+                "Z の既定の写像を迂回する入口は platform_state.rs の外に作らない: {rel}"
+            );
+        }
+    }
+    assert_eq!(
+        direct_calls,
+        vec![("state/platform_state.rs".to_string(), 1)],
+        "scope_event_of_direct_mode_read の本番の呼び出しは follow_direct_read_in_scope の 1 件だけ"
+    );
+    let ps = non_comment_lines(production_code_only(&read_crate_file(
+        "src/state/platform_state.rs",
+    )));
+    let follow = extract_fn_body(&ps, "fn follow_direct_read_in_scope(");
+    assert_eq!(
+        count_real_calls(follow, "scope_event_of_direct_mode_read("),
+        1,
+        "呼び出しは follow_direct_read_in_scope の中にあること"
+    );
+    assert_eq!(ps.matches("ScopeRoute::Deferred").count(), 2);
+    assert_eq!(follow.matches("ScopeRoute::Deferred").count(), 1);
+    let with_scope = extract_fn_body(&ps, "fn dispatch_event_with_scope(");
+    assert_eq!(with_scope.matches("ScopeRoute::Deferred").count(), 1);
+    assert_eq!(ps.matches(".dispatch_event_with_scope(").count(), 2);
+    assert_eq!(follow.matches(".dispatch_event_with_scope(").count(), 1);
+    let dispatch = extract_fn_body(&ps, "pub fn dispatch_event(");
+    let dispatch_squashed: String = dispatch.split_whitespace().collect();
+    assert!(
+        dispatch_squashed
+            .contains("self.dispatch_event_with_scope(event,tick_ms,ScopeRoute::Mapped)"),
+        "dispatch_event は既定の写像を使う: {dispatch}"
+    );
+}
+
 /// ADR-256（BUG-199）: 直接観測の窓は、arm より前の、まだ読みで確かめられていない awase 自身の SendInput の書き込みを守る。配線を固定する。
 ///
 /// - 控えるのは `record_ime_apply_result_in_scope` の `ImeOpenOutcome::Applied`（SendInput）だけ。ImmCross（`AppliedWithoutSendInput`）を
@@ -4797,9 +4852,9 @@ fn direct_follow_holds_reads_for_unconfirmed_awase_write() {
         "未確認の書き込みを控えるのは record_ime_apply_result_in_scope の1箇所だけ"
     );
     let dispatch = ps
-        .split("pub fn dispatch_event")
+        .split("fn dispatch_event_with_scope")
         .nth(1)
-        .expect("dispatch_event が無い");
+        .expect("dispatch_event の本体(dispatch_event_with_scope、issue #948)が無い");
     let dispatch = &dispatch[..dispatch.find("\n    }\n").unwrap_or(dispatch.len())];
     let dispatch_squashed: String = dispatch.split_whitespace().collect();
     assert!(

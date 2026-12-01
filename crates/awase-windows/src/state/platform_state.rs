@@ -186,6 +186,15 @@ pub(crate) struct ImePollState {
 pub(crate) use super::drift_correction::DriftCorrection;
 
 /// ADR-283 G2(観測のみ、2026-10-28 Opus レビューを受けて直接配線から戻した): 字形(タスクバーの入力インジケーター)を
+/// `ImeStateHub::dispatch_event_with_scope` が候補 Z へ事象をどう渡すか(issue #948・#949)。
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ScopeRoute {
+    /// 既定: `scope_belief::scope_event_of` で写して渡し、旧と比べる。
+    Mapped,
+    /// 渡さず比べない。呼び出し元が旧の reduce の結果を見てから `scope_shadow_after_dispatch` で渡す。
+    Deferred,
+}
+
 /// 候補 Z([`ImeStateHub::scope_shadow`])の証拠に入れたら、という**試算専用**の方針。本番の `scope_shadow` には付けない
 /// ([`ImeStateHub::scope_shadow_glyph_preview`] がこの方針を付けたクローンで試算するだけ)。
 ///
@@ -260,6 +269,13 @@ impl ImeStateHub {
     ///
     /// 閉ループのハーネス（`tests/support/harness.rs`）からも呼ぶ。本番の呼び出し元は crate 内だけ。
     pub fn dispatch_event(&mut self, event: ImeEvent, tick_ms: TickMs) {
+        self.dispatch_event_with_scope(event, tick_ms, ScopeRoute::Mapped);
+    }
+
+    /// [`Self::dispatch_event`] の本体。`route` が [`ScopeRoute::Deferred`] なら、候補 Z へは何も渡さず比較もしない
+    /// (呼び出し元が旧の reduce の結果を見てから [`Self::scope_shadow_after_dispatch`] で渡す)。issue #948・#949 の
+    /// 直接観測の入力モードの読み(`follow_direct_read_in_scope`)だけが使う(`architecture_guard` が 1 件に固定)。
+    fn dispatch_event_with_scope(&mut self, event: ImeEvent, tick_ms: TickMs, route: ScopeRoute) {
         // ユーザー明示の IME OFF/ON を永続タイムスタンプに反映する。
         // FocusChanged で last_intent がクリアされても guard が機能し続けるよう、
         // ImeStateHub 側で独自に保持する。
@@ -306,7 +322,10 @@ impl ImeStateHub {
             }
             _ => false,
         };
-        let (scope_event, compare) = self.scope_shadow_map(&event, tick_ms);
+        let (scope_event, compare) = match route {
+            ScopeRoute::Mapped => self.scope_shadow_map(&event, tick_ms),
+            ScopeRoute::Deferred => (None, false),
+        };
         let time = self
             .event_log
             .record_at(&event, tick_ms, self.clock.now_instant());
@@ -909,20 +928,37 @@ impl ImeStateHub {
                     reason: awase::engine::AssumedReason::ImmBridgeBroken,
                 }
             };
-            self.dispatch_event(
+            // issue #948・#949(BUG-240・241): 候補 Z へは既定の写像(IMM 系として読めない窓で捨てる)を通さず、旧の reduce が
+            // 受け入れたときだけ直接観測の事象として渡す(下)。
+            self.dispatch_event_with_scope(
                 ImeEvent::InputModeObserved {
                     mode,
                     source: ObservationSource::ConvBitsInference,
                     confidence: ObservationConfidence::Medium,
                 },
                 tick_ms,
+                ScopeRoute::Deferred,
             );
             // ADR-260（Opus レビュー R1）: reduce の fence（`KEY_EFFECT_SETTLE_MS`）が、前の打鍵から持ち越された未照合の
             // 入力モードの予測を理由に、この観測を拒否することがある。その軸は「採った」ことにしない（戻り値・ログ・
             // ADR-245 の持続トグルの手放しが、実際には動いていない belief を前提にしないため）。窓が続く間の次の読みで採られる。
-            if (self.input_mode() == InputModeState::ObservedEisu) != eisu {
+            let accepted = (self.input_mode() == InputModeState::ObservedEisu) == eisu;
+            if !accepted {
                 follow.eisu = None;
             }
+            // Z も旧と同じ読みだけを受ける(旧が拒否した読みで Z だけがかなへ戻ると、持続トグルの手放し
+            // 〈`should_abandon_on_observed_follow`〉が動かずトグルが残る。PR #960 Opus レビュー 3)。
+            let scope_event = if accepted {
+                crate::state::scope_belief::scope_event_of_direct_mode_read(
+                    mode,
+                    ObservationSource::ConvBitsInference,
+                    ObservationConfidence::Medium,
+                    tick_ms.0,
+                )
+            } else {
+                None
+            };
+            self.scope_shadow_after_dispatch(scope_event, true, tick_ms);
         }
         if follow.is_none() {
             return None;
@@ -5382,6 +5418,64 @@ mod tests {
         ));
     }
 
+    /// issue #948(BUG-240): GJI × 読めない窓(Chrome・Edge)で英数を押した直後の直接観測の英数の読みは、旧の belief だけでなく
+    /// 候補 Z(Engine が読む)の入力モードも英数にする。IMM 系の写像(読めない窓では捨てる)を通すと Z はかなのまま残り、
+    /// `asdf` が「うしてけ」になった。開閉の軸は Z へ写さない(ADR-282 §4.4 の信頼表)。
+    #[test]
+    fn follow_direct_read_moves_scope_belief_mode_in_unreadable_window() {
+        use crate::state::scope_belief::{kana_on, WindowFacts};
+        const UNREADABLE: WindowFacts = WindowFacts {
+            imm_trusted: false,
+            inherit_open_on_entry: false,
+            new_thread: false,
+            on_lean: true,
+        };
+        let mut ps = ps_for_test();
+        dispatch_focus_changed(&mut ps, TARGET_HWND, 1, 0);
+        ps.ime.scope_shadow_focus(7, UNREADABLE, TickMs(0));
+        ps.ime.scope_shadow_end_focus(TickMs(0));
+        dispatch_and_record_explicit_intent(&mut ps, true, 100);
+        let z = ps.ime.scope_shadow_view();
+        assert!(kana_on(z.open, z.input_mode), "前提: Z は開・かな");
+        ps.ime.arm_direct_external_change_watch_in_scope(
+            1000,
+            crate::state::external_change_watch::HoldAdmission::Unknown,
+            test_foreground_scope(),
+        );
+        let read = |ps: &mut PlatformState, open: bool, conv: u32, t: u64| {
+            ps.ime.follow_direct_read_in_scope(
+                Some(open),
+                Some(conv),
+                t,
+                TickMs(t),
+                follow_fence(),
+                crate::state::ime_kind::ImeKindId::Gji,
+                test_foreground_scope(),
+            )
+        };
+        assert_eq!(
+            read(&mut ps, true, 16, 1025),
+            Some(direct_follow(None, Some(true)))
+        );
+        assert_eq!(ps.ime.input_mode(), InputModeState::ObservedEisu);
+        let z = ps.ime.scope_shadow_view();
+        assert_eq!(
+            z.input_mode,
+            InputModeState::ObservedEisu,
+            "Z も英数に追随する(Engine が親指シフトを止める)"
+        );
+        assert!(!kana_on(z.open, z.input_mode));
+        assert_eq!(
+            read(&mut ps, true, 25, 1100),
+            Some(direct_follow(None, Some(false)))
+        );
+        let z = ps.ime.scope_shadow_view();
+        assert!(
+            kana_on(z.open, z.input_mode),
+            "かなへ戻った読みにも追随する"
+        );
+    }
+
     /// ADR-244 D4: MS-IME 本体は英数の軸（と「閉→開」の開閉）だけを採る。閉の読み（「開いているのに 0」の型を含む）では belief の開閉を
     /// 動かさず、トグル中（`ObservedEisu`）の NATIVE の読みでは英数を外す（BUG-186）。
     #[test]
@@ -5424,6 +5518,81 @@ mod tests {
             ps.ime.input_mode(),
             InputModeState::AssumedRomaji { .. }
         ));
+    }
+
+    /// BUG-241（issue #949）: 半角英数トグル中に、ADR-244 D3 の直接観測（MS-IME 本体・読めない窓）でかなへ追随したら、
+    /// Engine が読む候補Z（`general.belief_v2`）もかなへ戻ること。
+    ///
+    /// 修正前は失敗する: 追随が書く `InputModeObserved{ConvBitsInference}` は IMM 系の源で、候補Z は読めない窓
+    /// （`imm_trusted=false`）ではそれを捨てる（`scope_belief.rs::evolve` の `imm_family && !facts.imm_trusted`）。直接観測の
+    /// 追随は `direct_mode_key_watch_kind_for` が Imm32Unavailable の窓だけに限るので、この棄却は毎回起きる。旧 belief は
+    /// かなへ戻るのに Z は `eisu`（`z-explicit`）のまま残り、Engine が `Inactive(NotRomajiInput)` で固まった
+    /// （Outlook `_WwG`）。issue #948（GJI × Chrome、英数の読みを Z が捨てる）と同じ棄却条件。
+    #[test]
+    fn bug241_direct_follow_to_kana_reaches_engine_belief_z_in_unreadable_window() {
+        use crate::state::ime_event::{InputModeApplyResult, InputModeApplyStrategy};
+        use crate::state::ime_kind::ImeKindId;
+        use crate::state::scope_belief::{mode_class_of, ModeClass, WindowFacts};
+        let mut ps = ps_for_test();
+        ps.ime.set_engine_belief_z(true);
+        dispatch_focus_changed(&mut ps, TARGET_HWND, 1, 0);
+        // Outlook の `_WwG`（学習で Imm32Unavailable へ降格済み）: IMM 系の観測を反証に使えない窓。
+        ps.ime.scope_shadow_focus(
+            TARGET_HWND.0 as u64,
+            WindowFacts {
+                imm_trusted: false,
+                inherit_open_on_entry: false,
+                new_thread: false,
+                on_lean: true,
+            },
+            TickMs(0),
+        );
+        ps.ime.scope_shadow_end_focus(TickMs(0));
+        dispatch_and_record_explicit_intent(&mut ps, true, 100);
+        // 左 Shift 単独タップ → 半角英数トグル ON（`kp_shift_conv_guard_key_up` と同じ事象）。
+        ps.ime.dispatch_event(
+            ImeEvent::InputModeApplied {
+                mode: InputModeState::ObservedEisu,
+                strategy: InputModeApplyStrategy::UserHalfWidthAlnumToggle,
+                result: InputModeApplyResult::Applied,
+            },
+            TickMs(200),
+        );
+        assert_eq!(
+            ps.ime.engine_belief().input_mode,
+            InputModeState::ObservedEisu,
+            "前提: トグル ON で Z が英数になる"
+        );
+        // 無変換の通過で直接観測の窓を開き、窓の中で NATIVE（conv=25）を読む。
+        ps.ime.arm_direct_external_change_watch_in_scope(
+            1000,
+            crate::state::external_change_watch::HoldAdmission::Unknown,
+            test_foreground_scope(),
+        );
+        assert_eq!(
+            ps.ime.follow_direct_read_in_scope(
+                Some(true),
+                Some(25),
+                1108,
+                TickMs(1108),
+                follow_fence(),
+                ImeKindId::MsIme,
+                test_foreground_scope(),
+            ),
+            Some(direct_follow(None, Some(false)))
+        );
+        assert!(
+            ps.ime.input_mode().is_romaji_capable(),
+            "旧 belief はかなへ追随する"
+        );
+        let z = ps.ime.engine_belief();
+        assert!(z.open, "開閉は変えない");
+        assert_eq!(
+            mode_class_of(z.input_mode),
+            Some(ModeClass::Kana),
+            "BUG-241: Z もかな（romaji-capable）へ戻ること。英数のままだと Engine が非活性で固まる: {:?}",
+            z.input_mode
+        );
     }
 
     /// ADR-244 D4 の方向限定の緩和: MS-IME 本体でも「閉→開」は開閉の軸を採る。Custom 表に予測の無いコードを持つと、
@@ -6031,6 +6200,60 @@ mod tests {
             "fence の後の読みで採られる"
         );
         assert_eq!(ps.ime.input_mode(), InputModeState::ObservedEisu);
+    }
+
+    /// PR #960 Opus レビュー 3: 旧の reduce が fence で拒否した直接観測の読みは、候補 Z にも渡さない(旧と Z の非対称を作らない。
+    /// Z だけがかなへ戻ると、持続トグルの手放し〈`should_abandon_on_observed_follow`〉が動かずトグルが残る)。fence の後の読みは両方が採る。
+    #[test]
+    fn follow_direct_read_rejected_by_old_reduce_is_not_given_to_scope_belief() {
+        use crate::state::ime_kind::ImeKindId;
+        use crate::state::scope_belief::WindowFacts;
+        let mut ps = ps_for_test();
+        dispatch_focus_changed(&mut ps, TARGET_HWND, 1, 0);
+        ps.ime.scope_shadow_focus(
+            7,
+            WindowFacts {
+                imm_trusted: false,
+                inherit_open_on_entry: false,
+                new_thread: false,
+                on_lean: true,
+            },
+            TickMs(0),
+        );
+        ps.ime.scope_shadow_end_focus(TickMs(0));
+        ps.ime
+            .apply_key_effect_prediction(predicted(None, Some(kana())), TickMs(900));
+        ps.ime.arm_direct_external_change_watch_in_scope(
+            1000,
+            crate::state::external_change_watch::HoldAdmission::Unknown,
+            test_foreground_scope(),
+        );
+        ps.ime
+            .apply_key_effect_prediction(predicted(Some(true), None), TickMs(1001));
+        let read = |ps: &mut PlatformState, t: u64| {
+            ps.ime.follow_direct_read_in_scope(
+                Some(true),
+                Some(16),
+                t,
+                TickMs(t),
+                follow_fence(),
+                ImeKindId::Gji,
+                test_foreground_scope(),
+            )
+        };
+        assert_eq!(read(&mut ps, 1032), None, "前提: 旧の reduce が拒否する");
+        assert_ne!(
+            ps.ime.scope_shadow_view().input_mode,
+            InputModeState::ObservedEisu,
+            "旧が拒否した読みは Z にも入らない"
+        );
+        let t = 1001 + crate::tuning::KEY_EFFECT_SETTLE_MS + 1;
+        assert_eq!(read(&mut ps, t), Some(direct_follow(None, Some(true))));
+        assert_eq!(
+            ps.ime.scope_shadow_view().input_mode,
+            InputModeState::ObservedEisu,
+            "旧が採った読みは Z も採る"
+        );
     }
 
     /// ADR-260 決定2: MS-IME 本体は従来どおり、予測が付いた打鍵の読みを軸を問わず採らない（回帰を測るまで範囲外）。
