@@ -347,6 +347,7 @@ mod tests {
         use PendingStep::{GiveUp, Wait, Write};
         use ScopeRoot::{Awase, Window};
         let write = crate::state::recovery_key::RecoveryBeliefWrite {
+            open: true,
             overwrite_mode: true,
             ime_write: true,
         };

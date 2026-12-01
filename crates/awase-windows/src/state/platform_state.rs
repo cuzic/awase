@@ -115,9 +115,10 @@ pub struct ImeStateHub {
     /// まだ無く、Phase 3 本体のスコープ。
     intent_store: super::intent_store::IntentStore,
 
-    /// ADR-294 決定2(U1): awase の回復キーが出した開の `SetOpen` の押下 ID。`dispatch_set_open` がこの押下の開だけ、
-    /// 実質 TSF ネイティブの窓でも `applied` の already-matched 省略をしない(他の押下は ADR-208 L3' の A/B 待ちのまま)。
-    recovery_press: Option<awase::types::PressId>,
+    /// ADR-294 決定2(U1)・決定9: awase の回復キーが出した `SetOpen` の押下 ID と向き(開く方向は開、閉じる方向〈Ctrl+無変換〉は
+    /// 閉)。`dispatch_set_open` がこの押下のこの向きだけ、実質 TSF ネイティブの窓でも `applied` の already-matched 省略をしない
+    /// (他の押下は ADR-208 L3' の A/B 待ちのまま)。
+    recovery_press: Option<(awase::types::PressId, bool)>,
 
     /// 無変換/変換の生キーを IME 側へ通過させた直後だけ有効な一回マーク。
     ///
@@ -2178,18 +2179,19 @@ impl ImeStateHub {
             .clear_on_focus_change(cur_fence);
     }
 
-    /// ADR-294 決定2(U1): 回復キーの開の押下を控える(`Decision::find_ime_set_open_press` の値)。
-    pub(crate) fn mark_recovery_press(&mut self, press: Option<awase::types::PressId>) {
-        self.recovery_press = press;
+    /// ADR-294 決定2(U1)・決定9: 回復キーの押下を、書く向き(`open`: 開く方向は真、閉じる方向は偽)とともに控える
+    /// (`Decision::find_ime_set_open_press` の値)。
+    pub(crate) fn mark_recovery_press(&mut self, press: Option<awase::types::PressId>, open: bool) {
+        self.recovery_press = press.map(|p| (p, open));
     }
 
-    /// `dispatch_set_open` から: この押下の `SetOpen` が回復キーの開か(一致したら控えを消費する)。
-    pub(crate) fn take_recovery_open_press(
+    /// `dispatch_set_open` から: この押下のこの向きの `SetOpen` が回復キーの書き込みか(一致したら控えを消費する)。
+    pub(crate) fn take_recovery_press(
         &mut self,
         press: Option<awase::types::PressId>,
         open: bool,
     ) -> bool {
-        let hit = open && press.is_some() && self.recovery_press == press;
+        let hit = press.is_some_and(|p| self.recovery_press == Some((p, open)));
         if hit {
             self.recovery_press = None;
         }
@@ -2207,35 +2209,39 @@ impl ImeStateHub {
     ///
     /// `overwrite_mode`(決定4′、`recovery_key::overwrites_input_mode`): 偽なら入力モードは書かない(閉の GJI が英数を
     /// 保持すると分かっているとき。BUG-159)。
+    ///
+    /// 閉じる方向(`write.open == false`、決定9、Ctrl+無変換): 閉の明示意図(`UserImeSetIntent{Command}`)を必ず書く(旧・Z とも
+    /// 閉、追跡の段階を消す。閉じる方向は入力中でも IME へ書くので、決定7 と同じく段階を残さない)。この窓に残る開の明示意図
+    /// (IntentStore)は消す。入力モードは書かない。ADR-295(入力中の閉の保留)は IMM 系の観測の閉だけが対象で、この明示操作の
+    /// 閉はすぐ効く。
     pub(crate) fn apply_recovery_belief(
         &mut self,
         tick_ms: TickMs,
         write: crate::state::recovery_key::RecoveryBeliefWrite,
     ) {
-        use crate::state::recovery_key::{stage_may_be_composing, writes_open_intent};
-        let overwrite_mode = write.overwrite_mode;
+        use crate::state::recovery_key::{recovery_writes_intent, stage_may_be_composing};
+        let open = write.open;
         let z = self.scope_shadow.view();
         // Z の段階は「今のフォーカスへ移った後」のものだけ(PR #967、ADR-295 決定1‴ と同じ規則)。
         let composing_stage = stage_may_be_composing(self.shadow_model.key_track().stage)
             || stage_may_be_composing(self.scope_shadow.focused_stage_since_focus());
-        // 決定7: IME へ書き込むときは必ず書く（`UserImeSetIntent` の reduce が旧・Z の追跡の段階を `None` に消す）。
-        if writes_open_intent(
-            write.ime_write,
-            self.effective_open() && z.open,
-            composing_stage,
-        ) {
-            self.write_set_open_request(true, tick_ms);
+        // 決定7・決定9: IME へ書き込むとき(閉じる方向は常に)は必ず書く(`UserImeSetIntent` の reduce が旧・Z の追跡の段階を
+        // `None` に消す)。
+        if recovery_writes_intent(write, self.effective_open() && z.open, composing_stage) {
+            self.write_set_open_request(open, tick_ms);
         }
+        // この窓に残る逆向きの明示意図(IntentStore)は消す(`effective_open()` で優先されるため。同じ向きの意図は授権に効くので残す)。
         if let Some(hwnd) = self.shadow_model.current_focus() {
             if self
                 .intent_store
                 .lookup(hwnd, tick_ms)
-                .is_some_and(|r| !r.open)
+                .is_some_and(|r| r.open != open)
             {
                 self.intent_store.remove(hwnd);
             }
         }
-        if overwrite_mode {
+        // 入力モードは開く方向だけ書く(閉じる方向は書かない)。
+        if open && write.overwrite_mode {
             self.dispatch_event(
                 ImeEvent::InputModeApplied {
                     mode: crate::state::recovery_key::RECOVERED_MODE,
@@ -5878,6 +5884,7 @@ mod tests {
         ps.ime.apply_recovery_belief(
             TickMs(BASE_TICK + 20),
             crate::state::recovery_key::RecoveryBeliefWrite {
+                open: true,
                 overwrite_mode: true,
                 ime_write: true,
             },
@@ -5896,6 +5903,7 @@ mod tests {
         ps.ime.apply_recovery_belief(
             TickMs(BASE_TICK + 20),
             crate::state::recovery_key::RecoveryBeliefWrite {
+                open: true,
                 overwrite_mode: true,
                 ime_write: true,
             },

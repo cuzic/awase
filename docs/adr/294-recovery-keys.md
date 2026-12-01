@@ -12,6 +12,8 @@ summary: |-
   入力中でも未確定の文字を取り消して書き、panic_reset の後始末を全部行う(belief・SetOpen は控えた窓を前面に戻してから書く。控えた窓が
   無い・前面に戻せないときは書かず、窓を選び直して押し直せば必ず戻る。トレイの再起動も同じ後始末をする)。物理のひらがなキーは IME に素通しし、表に行が無くても開・ひらがなの
   予測として belief に入れ、内側の回復だけを行う(user_enabled は戻さない)。
+  追補(決定9): Ctrl+無変換(`keys.ime_off` の修飾付きコンボ)を閉じる方向の回復キーにする。旧・Z とも明示操作の閉、段階・持ち越し状態の解除、
+  入力中でも 1 回で IME へ「閉じる」を書き、TSF ネイティブの窓でも省略しない。user_enabled は変えない。
 status: |-
   段階1 実装(PR #965、2026-12-01。所有者の決定 U1〜U4 と Opus レビューを反映): 判断の核 `crates/awase-ime-core/src/state/recovery_key.rs`、
   内側の回復、ひらがなキー、awase のキーの入力中の書き込み止め・続けて 2 回目の書き込み・ひらがなの書き込みの一般化、回復キーの開の
@@ -19,6 +21,7 @@ status: |-
   Linux の性質テスト・回帰テスト。実機・CI の e2e は未確認。
   段階2 の一部(PR #968): トレイの再起動の後始末(元の引数の引き継ぎ・Caps Lock の解除の共有を含む)、トレイのリセットの書き込みの
   範囲(控えた窓を前面に戻し、スコープがその窓になってから belief と Engine の SetOpen を出す)。
+  追補(決定9、閉じる方向の回復キー Ctrl+無変換): 実装(PR 番号は本 PR、2026-12-01)。実機・e2e は未確認。
   段階2(未着手): 閉の IME へのひらがなの書き込みの順序(と閉の GJI の英数の保持の上書き)、トレイで IMM が効かない窓をひらがなに戻す仕組み、e2e の構成。
 related_adr:
   - "ADR-282"
@@ -218,6 +221,44 @@ GJI は閉→開で変換モードを保持する(BUG-159)。回復の前に bel
   かな入力ロック(`GetKeyState(VK_KANA)`、`tsf::read_os_kana_lock`)が ON なら、リセットの後に既存の
   `tray::show_kana_lock_help_dialog`(別スレッドのダイアログ)を自動で出す(`recovery_key::kana_input_detected`)。
 
+### 決定9: Ctrl+無変換(`keys.ime_off` の修飾付きコンボ)は閉じる方向の回復キー(所有者の決定 U5、2026-12-01)
+
+所有者の言葉: 「Ctrl+変換は IME ON の既定キー、Ctrl+無変換は IME OFF の既定キーで、両方とも冪等なキー」。以前の Ctrl+無変換 は
+`SpecialKeyMatch::ImeOff` → `build_ime_set_open_decision(ctx, false)` で `SetOpen(false)` を出すだけで、(1) TSF ネイティブの窓では
+`applied` が閉と一致すると送信を省略しうる(awase が閉と思い込み実 IME が開いているずれが残る。U1 の解禁は開く方向だけだった)、
+(2) 追跡の段階・半角英数のトグル・保持を解かない、の 2 つの穴があった。
+
+- **対象**: `keys.ime_off` のうち**修飾(Ctrl・Shift・Alt)付き**のコンボとして設定したもの(既定 Ctrl+無変換、`RecoveryTrigger::ImeOffCombo`・
+  `RecoveryKey::ImeOffCombo`)。設定の値で照合する(`Engine::is_modified_ime_off_combo`。開閉の役割由来の一致〈Shift だけを押した親指キーを
+  bare とみなす `thumb_open_role_action`〉は含めない)。修飾なしの単独キー(無変換単独など)は ImeOnCombo と同じ理由(ADR-206・BUG-159、U3)で対象外。
+- **押したら**: 旧の belief と候補 Z の両方を、明示操作(`UserImeSetIntent{Command}`、`write_set_open_request(false)`)として閉にする。
+  reduce が旧・Z の追跡の段階を `None` に消す(決定7 と同じ仕組み。`recovery_key::recovery_writes_intent` は閉じる方向で常に真)。
+  この窓に残る開の明示意図(IntentStore)は消す。入力モードは書かない。半角英数のトグル・戻り待ち・言語検出の由来・保持・raw-tsf-literal の
+  連続カウントを解く(`recovery_inner`)。**`user_enabled` は変えない**(ON にも OFF にもしない)。ひらがなの書き込み(`recovery_mode_write`)はしない。
+- **入力中でも 1 回で IME へ「閉じる」を書く**(`plan_recovery` の `ime_write` が常に真、`cancel_composition` は偽)。ImeOnCombo の入力中の
+  書き込みの止め・続けて 2 回目の規則(決定6、U4(a))は掛けない。閉じたときの未確定の文字の扱い(確定・破棄)は IME に任せる。
+- **TSF ネイティブの窓でも「閉じる」を省略しない**(U1 の解禁を閉じる方向へ広げる): 殻は押下 ID を書く向きとともに控え
+  (`ImeStateHub::mark_recovery_press(press, open)`)、`dispatch_set_open` はその押下のその向きだけ `applied` を未知にする
+  (`take_recovery_press`)。WT × GJI で「@」が出るおそれは閉じる方向でも未確認で、所有者が容認する(開く方向と同じ)。
+- Engine は修飾付きの `keys.ime_off` で `SetOpen{false}` を必ず 1 つ含める(遷移先が `NotRomajiInput` で出ない場合の保険)。押下 ID が載る。
+- **自動リピートの Down は消費だけ**(物理のひらがなキーと同様、`SetOpen` を足さない)。
+- **続けて押したかの追跡(決定6)には数えない**: 閉じる方向は常に書くので不要。他のキーとして続きを切る(`RecoveryTrigger::counts_for_repeat`)。
+- 新しい actuation の order の起案入口は足さない(閉は Engine の `SetOpen{false}` を既存の `kp_stage_post_decision` → executor →
+  `dispatch_set_open` で押下 ID 付きで送る)。
+- ADR-295(入力中の閉の保留)は IMM 系の観測の閉だけが対象で、明示操作の閉は今までどおりすぐ効く(この追補でも変えない)。
+- **Ctrl+変換(ImeOnCombo)は変えない**: 閉じていた GJI が英数を覚えていた場合は、開くだけで英数のまま(決定4′)。所有者が確認した
+  (2026-12-01: 「Ctrl+変換は開くだけ、英数は英数のまま」)。
+- テスト: 性質テスト `recovery_key_tests.rs::one_recovery_key_press_recovers` に `ImeOffCombo` を加えた(押した後は旧・Z とも閉、段階 None、
+  持ち越し状態の解除、`user_enabled` は変わらず、入力中でも書き込みの指令〈`SetOpen{false}`〉あり)。回帰テスト
+  `ime_off_combo_writes_once_even_while_composing`・`ime_off_combo_clears_toggle_and_stage_and_keeps_user_enabled`・
+  `bare_ime_off_and_auto_repeat_are_not_close_recovery_keys`・`ime_off_combo_cuts_the_consecutive_chain`、
+  `sync_actuation.rs::dispatch_writes_recovery_close_even_when_applied_matches_in_tsf_native`(awase が閉と思い込み実 IME が開いている
+  TSF ネイティブの窓で applied=閉 のとき、閉が省略されずに送られる)、Engine の `modified_ime_off_combo_is_a_close_recovery_key_and_keeps_user_enabled`・
+  `ime_off_combo_always_emits_set_open_false_even_when_belief_is_closed`、核の `close_recovery_always_writes_the_intent`・
+  `ime_off_combo_closes_and_does_not_count_for_repeat`。
+- 未確認(実機): WT × GJI × PSReadLine で閉じる方向の省略しない書き込みが「@」を出すか。入力中に閉じたとき、GJI・MS-IME が未確定の文字を
+  確定するか破棄するか。
+
 ## 実装(段階1)
 
 - 核(awase-ime-core、純粋): `state/recovery_key.rs`(`RecoveryTrigger`・`CompositionEvidence`・`plan_recovery`・`RecoveryRepeat`・`press_unknowns_applied`・`overwrites_input_mode`・`hiragana_key_recovery`・`assumed_hiragana_prediction`・`plan_mode_write`・`RECOVERED_MODE`)。
@@ -299,7 +340,16 @@ GJI は閉→開で変換モードを保持する(BUG-159)。回復の前に bel
 - **U1**(2026-12-01): 回復キーの「開」の方向だけ、TSF ネイティブの窓でも already-matched の省略をしない(先に解禁)。それ以外の打鍵は ADR-208 L3' の A/B を待つ。「@」の害が回復キーで出るかは未確認。所有者が容認(Windows Terminal × GJI で「@」が出るおそれ〈ADR-208 L3'、実機の A/B は未実施〉の退行を容認する)。→ 決定2。
 - **U2**(2026-12-01): 物理のひらがなキーでは `user_enabled` を ON に戻さない。`user_enabled` を ON にするのは awase が持つ回復キーだけ。→ 決定1(d)・決定3。
 - **U3**(2026-12-01): 修飾なしの `keys.ime_on` は回復キーにしない(現状どおり)。→ 決定4。
+- **U5**(2026-12-01): Ctrl+無変換(`keys.ime_off` の修飾付きコンボ)を閉じる方向の回復キーにする。入力中でも 1 回で書く、TSF ネイティブでも
+  省略しない(「@」のおそれは容認)、`user_enabled` は変えない、修飾なしは対象外。Ctrl+変換は開くだけで英数は英数のまま(決定4′)。→ 決定9。
 - **U4**(2026-12-01): (a) 続けて 2 回押したら入力中でも書く。他の選択肢は (b) 段階の古さ(最後の打鍵からの経過)で入力中の判定から外す、(c) 現状のまま、だった。→ 決定6。
+
+## 未決(決定9 の実装で生じた点)
+
+- 閉じる方向の回復キーを、続けて押したかの追跡(決定6)で「他のキー」として扱い、続きを切るようにした(Ctrl+変換 → Ctrl+無変換 → Ctrl+変換 の
+  3 回目は 1 回目)。閉じた後は段階が消え実 IME も閉じるので、3 回目は入力中とみなされにくく実害は小さいと見たが、所有者の確認を待つ。
+- 開閉の役割由来の一致(エンジン非活性で Shift だけを押した親指キー。`is_bare_thumb` は Shift を修飾に数えない)は、開く方向では
+  従来どおり `ImeOnCombo` に数えられる(`has_combo_modifier` が Shift を見る。コードを読んだ推測で、テストでは確かめていない)。閉じる方向は設定の値で照合するので数えない。開く方向もそろえるかは未決(この PR では変えない)。
 
 ## 関連
 

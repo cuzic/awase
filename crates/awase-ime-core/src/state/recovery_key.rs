@@ -9,6 +9,10 @@
 //! - **IME への書き込み**(開・ひらがなの書き込み): 入力中・変換中は行わない。「入力中かもしれない」証拠が 1 つでも
 //!   あれば入力中とみなす([`CompositionEvidence::may_be_composing`])。
 //!
+//! 閉じる方向の回復キー(決定9、`keys.ime_off` の修飾付きコンボ、既定 Ctrl+無変換)は、旧・Z とも明示操作として閉にし、
+//! 持ち越し状態を解き、入力中でも IME へ「閉じる」を 1 回で書く(閉じたときの未確定の文字の扱いは IME に任せる)。
+//! `user_enabled` は変えない。
+//!
 //! 物理のひらがなキー(決定3)はキー自体を IME へ素通しし、awase からは何も足さない(IME への書き込みは常に無し)。
 //! 予測表に行が無い(分からない)ときも開・ひらがなとみなす([`hiragana_key_recovery`]・[`assumed_hiragana_prediction`])。
 //!
@@ -25,6 +29,9 @@ pub enum RecoveryTrigger {
     EngineOnKey,
     /// `keys.ime_on` のうち修飾付きのコンボ(既定 Ctrl+変換)。修飾なしの単独キー(ADR-206 の役割)は含めない。
     ImeOnCombo,
+    /// `keys.ime_off` のうち修飾付きのコンボ(既定 Ctrl+無変換)。閉じる方向の回復キー(決定9)。修飾なしの単独キー
+    /// (無変換単独など、ADR-206 の役割)は含めない。
+    ImeOffCombo,
     /// トレイの「状態をリセット」。
     TrayReset,
     /// 物理のひらがなキー(VK_DBE_HIRAGANA、自動リピートを除く)。
@@ -38,12 +45,27 @@ impl RecoveryTrigger {
         !matches!(self, Self::HiraganaKey)
     }
 
+    /// IME を開く方向の回復か(閉じる方向は [`Self::ImeOffCombo`] だけ)。belief の書き方(開・かな/閉)と、回復の押下として
+    /// 控える `SetOpen` の向き(U1 の already-matched の解禁)を決める。
+    #[must_use]
+    pub const fn opens_ime(self) -> bool {
+        !matches!(self, Self::ImeOffCombo)
+    }
+
+    /// 回復キーを続けて押したかの追跡(決定6)で回復キーとして数えるか。決定6 は開く方向の入力中の書き込みの止めを越える規則
+    /// なので、閉じる方向(常に書く)は数えず、他のキーとして続きを切る。物理のひらがなキーも数えない。
+    #[must_use]
+    pub const fn counts_for_repeat(self) -> bool {
+        matches!(self, Self::EngineOnKey | Self::ImeOnCombo | Self::TrayReset)
+    }
+
     /// ログ・journal 用の短い名前。
     #[must_use]
     pub const fn label(self) -> &'static str {
         match self {
             Self::EngineOnKey => "engine-on-key",
             Self::ImeOnCombo => "ime-on-combo",
+            Self::ImeOffCombo => "ime-off-combo",
             Self::TrayReset => "tray-reset",
             Self::HiraganaKey => "hiragana-key",
         }
@@ -77,6 +99,9 @@ pub struct RecoveryPlan {
 ///
 /// トレイの「状態をリセット」は最後の手段(決定8、所有者の決定): 入力中の判定で書き込みを止めず、常に書く(`consecutive` は
 /// 使わない)。入力中かもしれないなら、書く前に未確定の文字を取り消す(打ちかけの文字は消えてよい)。
+///
+/// 閉じる方向の回復キー(決定9、所有者の決定): 入力中でも 1 回で IME へ「閉じる」を書く(`consecutive` は使わない)。未確定の
+/// 文字を awase から取り消さない(閉じたときの確定・破棄は IME に任せる)。
 #[must_use]
 pub const fn plan_recovery(
     trigger: RecoveryTrigger,
@@ -93,6 +118,11 @@ pub const fn plan_recovery(
         RecoveryTrigger::HiraganaKey => RecoveryPlan {
             inner: true,
             ime_write: false,
+            cancel_composition: false,
+        },
+        RecoveryTrigger::ImeOffCombo => RecoveryPlan {
+            inner: true,
+            ime_write: true,
             cancel_composition: false,
         },
         RecoveryTrigger::EngineOnKey | RecoveryTrigger::ImeOnCombo => RecoveryPlan {
@@ -218,9 +248,12 @@ pub const fn reset_target(caller: ResetCaller, captured: Option<isize>) -> Reset
     }
 }
 
-/// awase が持つ回復キーの belief の書き方(ADR-294 決定2・決定4′・決定7)。
+/// awase が持つ回復キーの belief の書き方(ADR-294 決定2・決定4′・決定7・決定9)。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RecoveryBeliefWrite {
+    /// 開く方向(開・かな)か、閉じる方向(閉、決定9)か([`RecoveryTrigger::opens_ime`])。閉じる方向は入力モードを書かず
+    /// (`overwrite_mode` を見ない)、閉の明示意図を必ず書いて旧・Z の追跡の段階を消す。
+    pub open: bool,
     /// 入力モードをかなへ上書きするか([`overwrites_input_mode`])。
     pub overwrite_mode: bool,
     /// この回復で IME へ書き込むか([`RecoveryPlan::ime_write`])。書くなら追跡の段階を消す(決定7)。
@@ -239,11 +272,23 @@ pub const fn writes_open_intent(ime_write: bool, both_open: bool, composing_stag
     ime_write || !(both_open && composing_stage)
 }
 
-/// 押下の書き込みで `applied` を未知にするか(ADR-208 D1 の `engine_press_unknowns_applied` に ADR-294 決定2(U1) を重ねる)。
-/// 回復キーの開(`recovery_open`)は実質 TSF ネイティブの窓でも未知にする(already-matched の省略をしない)。
+/// 回復の belief の書き込みで、明示意図(`UserImeSetIntent{Command}`、向きは `write.open`)を書くか(決定7・決定9)。
+/// 開く方向は [`writes_open_intent`]。閉じる方向は常に書く(入力中でも IME へ閉を書くので、旧・Z の追跡の段階を残さない)。
 #[must_use]
-pub const fn press_unknowns_applied(engine_unknowns_applied: bool, recovery_open: bool) -> bool {
-    engine_unknowns_applied || recovery_open
+pub const fn recovery_writes_intent(
+    write: RecoveryBeliefWrite,
+    both_open: bool,
+    composing_stage: bool,
+) -> bool {
+    !write.open || writes_open_intent(write.ime_write, both_open, composing_stage)
+}
+
+/// 押下の書き込みで `applied` を未知にするか(ADR-208 D1 の `engine_press_unknowns_applied` に ADR-294 決定2(U1) を重ねる)。
+/// 回復キーの押下の書き込み(`recovery_press`: 開く方向の開、閉じる方向〈決定9〉の閉)は実質 TSF ネイティブの窓でも未知にする
+/// (already-matched の省略をしない)。
+#[must_use]
+pub const fn press_unknowns_applied(engine_unknowns_applied: bool, recovery_press: bool) -> bool {
+    engine_unknowns_applied || recovery_press
 }
 
 /// 回復キーが入力モードの belief をかなへ上書きしてよいか(ADR-294 決定4′)。
@@ -417,6 +462,15 @@ mod tests {
             assert_eq!(plan_recovery(t, &ev(), false), plan(true, false));
             assert_eq!(plan_recovery(t, &composing, false), plan(false, false));
         }
+        // 決定9: 閉じる方向は入力中でも 1 回で書き、未確定の文字を awase から取り消さない。
+        for e in [ev(), composing] {
+            for consecutive in [false, true] {
+                assert_eq!(
+                    plan_recovery(RecoveryTrigger::ImeOffCombo, &e, consecutive),
+                    plan(true, false)
+                );
+            }
+        }
         for e in [ev(), composing] {
             assert_eq!(
                 plan_recovery(RecoveryTrigger::HiraganaKey, &e, true),
@@ -491,7 +545,24 @@ mod tests {
         assert!(!plan_recovery(RecoveryTrigger::HiraganaKey, &ev(), true).ime_write);
     }
 
-    /// U1: 回復キーの開は TsfNative(D1 が止まっている窓)でも applied を未知にする。他の押下は変えない。
+    /// 決定9: 閉じる方向だけが開かない方向で、続けて押したかの追跡に数えない。
+    #[test]
+    fn ime_off_combo_closes_and_does_not_count_for_repeat() {
+        assert!(!RecoveryTrigger::ImeOffCombo.opens_ime());
+        assert!(!RecoveryTrigger::ImeOffCombo.counts_for_repeat());
+        assert!(RecoveryTrigger::ImeOffCombo.awase_owned());
+        for t in [
+            RecoveryTrigger::EngineOnKey,
+            RecoveryTrigger::ImeOnCombo,
+            RecoveryTrigger::TrayReset,
+            RecoveryTrigger::HiraganaKey,
+        ] {
+            assert!(t.opens_ime(), "{t:?}");
+        }
+        assert!(!RecoveryTrigger::HiraganaKey.counts_for_repeat());
+    }
+
+    /// U1: 回復キーの押下は TsfNative(D1 が止まっている窓)でも applied を未知にする。他の押下は変えない。
     #[test]
     fn recovery_open_unknowns_applied_even_where_d1_is_held() {
         assert!(press_unknowns_applied(false, true));
@@ -537,6 +608,31 @@ mod tests {
         assert!(!writes_open_intent(false, true, true));
         assert!(writes_open_intent(false, false, true));
         assert!(writes_open_intent(false, true, false));
+    }
+
+    /// 決定9: 閉じる方向は、IME へ書くか・両方開か・入力中の段階かに依らず、閉の明示意図を書く。
+    #[test]
+    fn close_recovery_always_writes_the_intent() {
+        for (ime_write, both_open, composing_stage) in [
+            (true, true, true),
+            (false, true, true),
+            (false, false, false),
+        ] {
+            let close = RecoveryBeliefWrite {
+                open: false,
+                overwrite_mode: false,
+                ime_write,
+            };
+            assert!(recovery_writes_intent(close, both_open, composing_stage));
+            let open = RecoveryBeliefWrite {
+                open: true,
+                ..close
+            };
+            assert_eq!(
+                recovery_writes_intent(open, both_open, composing_stage),
+                writes_open_intent(ime_write, both_open, composing_stage)
+            );
+        }
     }
 
     /// 決定4′: 閉の GJI で英数を追跡しているときだけ、入力モードを上書きしない(BUG-159)。

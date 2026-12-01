@@ -221,17 +221,21 @@ impl Runtime {
             return CallbackResult::Consumed;
         }
 
-        // ADR-294: 回復キー（エンジン ON キー・`keys.ime_on` の修飾付きコンボ）か。`on_input` が `user_enabled`・active を
-        // 変える前に照合する。回復の前の開（ひらがなキーを送ってよいかの条件）も今の belief で控える。
-        let recovery_key = self.engine.recovery_key_of(&ctx, &event);
+        // ADR-294: 回復キー（エンジン ON キー・`keys.ime_on`/`keys.ime_off` の修飾付きコンボ）か。`on_input` が `user_enabled`・
+        // active を変える前に照合する。回復の前の開（ひらがなキーを送ってよいかの条件）も今の belief で控える。
+        let recovery_key = self
+            .engine
+            .recovery_key_of(&ctx, &event)
+            .map(Self::recovery_trigger_of);
         let recovery_was_open = belief.open;
         // ADR-294 決定6(U4(a)): 回復キーを続けて押したか（間に他のキーの押下が無い。リピート・修飾キー単独は数えない）。
+        // 閉じる方向の回復キー（決定9、常に書く）は数えず、他のキーとして続きを切る（`counts_for_repeat`）。
         let recovery_consecutive = matches!(event.event_type, KeyEventType::KeyDown)
             && !event.injected
             && self.platform_state.gate.recovery_repeat.note_key_down(
                 crate::state::recovery_key::RepeatKeyFacts {
                     // 窓の比較(同じプロセスの別の窓・タブでも切る)。前面の窓は回復キーのときだけ読む。
-                    recovery_window: recovery_key.map(|_| {
+                    recovery_window: recovery_key.filter(|t| t.counts_for_repeat()).map(|_| {
                         crate::state::recovery_key::RepeatWindow::Foreground(
                             crate::win32::foreground_scope().hwnd,
                         )
@@ -1664,21 +1668,29 @@ impl Runtime {
         self.kp_stage_shift_conv_guard(event);
     }
 
+    /// Engine の回復キーの種類を核の回復の種類へ写す（ADR-294）。
+    const fn recovery_trigger_of(
+        key: awase::engine::RecoveryKey,
+    ) -> crate::state::recovery_key::RecoveryTrigger {
+        use crate::state::recovery_key::RecoveryTrigger;
+        match key {
+            awase::engine::RecoveryKey::EngineOn => RecoveryTrigger::EngineOnKey,
+            awase::engine::RecoveryKey::ImeOnCombo => RecoveryTrigger::ImeOnCombo,
+            awase::engine::RecoveryKey::ImeOffCombo => RecoveryTrigger::ImeOffCombo,
+        }
+    }
+
     /// ADR-294: 回復キーの計画を立て、入力中かもしれないなら Engine の `SetOpen` を取り除く（IME へ書かない）。
+    /// 閉じる方向の回復キー（決定9）は入力中でも書く（計画の `ime_write` が常に真）。
     fn kp_recovery_key_gate(
         &mut self,
-        key: awase::engine::RecoveryKey,
+        trigger: crate::state::recovery_key::RecoveryTrigger,
         consecutive: bool,
         decision: &mut awase::engine::Decision,
     ) -> (
         crate::state::recovery_key::RecoveryTrigger,
         crate::state::recovery_key::RecoveryPlan,
     ) {
-        use crate::state::recovery_key::RecoveryTrigger;
-        let trigger = match key {
-            awase::engine::RecoveryKey::EngineOn => RecoveryTrigger::EngineOnKey,
-            awase::engine::RecoveryKey::ImeOnCombo => RecoveryTrigger::ImeOnCombo,
-        };
         let (plan, evidence) = self.recovery_plan(trigger, consecutive);
         if !plan.ime_write && decision.remove_ime_set_open() {
             tracing::info!(
@@ -1687,11 +1699,16 @@ impl Runtime {
             );
         }
         if plan.ime_write {
-            // 決定2(U1): この押下の開は TsfNative でも already-matched を省略しない。
+            // 決定2(U1)・決定9: この押下の開（閉じる方向は閉）は TsfNative でも already-matched を省略しない。
             self.platform_state
                 .ime
-                .mark_recovery_press(decision.find_ime_set_open_press());
-            if consecutive && evidence.may_be_composing() {
+                .mark_recovery_press(decision.find_ime_set_open_press(), trigger.opens_ime());
+            if !trigger.opens_ime() && evidence.may_be_composing() {
+                tracing::info!(
+                    "[recovery-key] trigger={} 入力中かもしれないが閉じる方向は 1 回で IME へ書く (決定9、未確定の文字の扱いは IME に任せる) evidence={evidence:?}",
+                    trigger.label()
+                );
+            } else if consecutive && evidence.may_be_composing() {
                 tracing::info!(
                     "[recovery-key] trigger={} 続けて 2 回目 → 入力中とみなされていても IME へ書く (決定6) evidence={evidence:?}",
                     trigger.label()
@@ -1703,17 +1720,33 @@ impl Runtime {
 
     /// ADR-294: 回復キーの決定の後処理（`kp_stage_post_decision` の後。Engine の SetOpen 由来の belief の更新より後に、
     /// 内側の回復で旧・Z の両方を開・かなへ揃える）。入力中でなければひらがなへの書き込みも行う。
+    ///
+    /// 閉じる方向（決定9、Ctrl+無変換）: 旧・Z の両方を明示操作として閉にし（段階を消す）、持ち越し状態を解く。`user_enabled` は
+    /// 変えず、ひらがなへの書き込みもしない（閉は Engine の `SetOpen{false}` が押下 ID 付きで書く）。
     fn kp_recovery_key_after_decision(
         &mut self,
         trigger: crate::state::recovery_key::RecoveryTrigger,
         plan: crate::state::recovery_key::RecoveryPlan,
         was_open_before: bool,
     ) {
+        if !trigger.opens_ime() {
+            self.recovery_inner(
+                trigger,
+                false,
+                Some(crate::state::recovery_key::RecoveryBeliefWrite {
+                    open: false,
+                    overwrite_mode: false,
+                    ime_write: plan.ime_write,
+                }),
+            );
+            return;
+        }
         let overwrite_mode = self.recovery_overwrites_mode(was_open_before);
         self.recovery_inner(
             trigger,
             true,
             Some(crate::state::recovery_key::RecoveryBeliefWrite {
+                open: true,
                 overwrite_mode,
                 ime_write: plan.ime_write,
             }),

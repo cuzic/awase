@@ -7,6 +7,9 @@
 //! Engine の `user_enabled`・入力中か否か）から、回復キーを 1 回押すと次がそろうことを固定する（ADR-294 決定1・5）:
 //! (b) 旧と Z の両方が開・かな、(c) 半角英数のトグル・戻り待ち・言語検出の由来が無い、(d) `user_enabled` が ON・Engine が活性、
 //! 入力中かもしれないなら IME への書き込みの指令（`SetOpen`）が出ない。
+//!
+//! 閉じる方向の回復キー（決定9、Ctrl+無変換 = `RecoveryTrigger::ImeOffCombo`）は、1 回押すと旧・Z とも閉、追跡の段階が
+//! None、持ち越し状態の解除、`user_enabled` は変わらず、入力中でも書き込みの指令（`SetOpen{false}`）が出る。
 
 use super::foreground_scope::ForegroundScope;
 use super::hub_clock::HubClock;
@@ -73,7 +76,13 @@ fn engine() -> Engine {
             engine_on: vec![combo(true, true)],
             engine_off: vec![],
             ime_on: vec![combo(true, false)],
-            ime_off: vec![],
+            // 決定9: 既定の Ctrl+無変換。
+            ime_off: vec![ParsedKeyCombo {
+                ctrl: true,
+                shift: false,
+                alt: false,
+                vk: VK_NONCONVERT,
+            }],
             ime_toggle: vec![],
         },
     );
@@ -100,13 +109,40 @@ fn ctx_of(ps: &PlatformState, ctrl: bool, shift: bool) -> InputContext {
 }
 
 fn convert_down(ctrl: bool, shift: bool) -> RawKeyEvent {
+    thumb_down(
+        VK_CONVERT,
+        ScanCode(0x79),
+        KeyClassification::RightThumb,
+        ctrl,
+        shift,
+    )
+}
+
+/// 無変換の Down（決定9 の Ctrl+無変換）。
+fn nonconvert_down(ctrl: bool) -> RawKeyEvent {
+    thumb_down(
+        VK_NONCONVERT,
+        ScanCode(0x7B),
+        KeyClassification::LeftThumb,
+        ctrl,
+        false,
+    )
+}
+
+fn thumb_down(
+    vk_code: VkCode,
+    scan_code: ScanCode,
+    key_classification: KeyClassification,
+    ctrl: bool,
+    shift: bool,
+) -> RawKeyEvent {
     RawKeyEvent {
-        vk_code: VK_CONVERT,
-        scan_code: ScanCode(0x79),
+        vk_code,
+        scan_code,
         event_type: KeyEventType::KeyDown,
         extra_info: 0,
         timestamp: 1_000,
-        key_classification: KeyClassification::RightThumb,
+        key_classification,
         physical_pos: None,
         ime_relevance: ImeRelevance::default(),
         modifier_key: None,
@@ -207,6 +243,7 @@ fn arb_trigger() -> impl Strategy<Value = RecoveryTrigger> {
     prop_oneof![
         Just(RecoveryTrigger::EngineOnKey),
         Just(RecoveryTrigger::ImeOnCombo),
+        Just(RecoveryTrigger::ImeOffCombo),
         Just(RecoveryTrigger::TrayReset),
         Just(RecoveryTrigger::HiraganaKey),
     ]
@@ -317,11 +354,49 @@ fn press(
     let was_open_before = ps.ime.engine_belief().open;
     // ひらがなキーは IME 自身がかなへ SET する（表の予測と同じ）ので、決定4′ の対象外。
     // ひらがなキーは IME 自身がかなへ SET する（表の予測と同じ）、トレイは最後の手段（決定8）なので、決定4′ の対象外。
-    let overwrite = matches!(
-        trigger,
-        RecoveryTrigger::HiraganaKey | RecoveryTrigger::TrayReset
-    ) || overwrites_input_mode(was_open_before, gji_retains);
+    let overwrite = trigger.opens_ime()
+        && (matches!(
+            trigger,
+            RecoveryTrigger::HiraganaKey | RecoveryTrigger::TrayReset
+        ) || overwrites_input_mode(was_open_before, gji_retains));
     let wrote = match trigger {
+        RecoveryTrigger::ImeOffCombo => {
+            // 決定9: Ctrl+無変換。入力中でも書き(`SetOpen{false}` を取り除かない)、belief は旧・Z とも閉の明示操作。
+            // `user_enabled` は変えない。
+            let user_enabled_before = engine.is_user_enabled();
+            let ctx = ctx_of(ps, true, false);
+            let ev = nonconvert_down(true);
+            assert_eq!(
+                engine.recovery_key_of(&ctx, &ev),
+                Some(RecoveryKey::ImeOffCombo),
+                "閉じる方向の回復キーとして照合される"
+            );
+            let mut d = engine.on_input(ev, &ctx);
+            assert!(d.is_consumed());
+            if !plan.ime_write {
+                let _ = d.remove_ime_set_open();
+            }
+            assert_eq!(d.find_ime_set_open(), Some(false), "閉を書く指令");
+            assert_eq!(
+                d.find_ime_set_open_press(),
+                Some(PressId::new(42)),
+                "押下 ID が載る(殻が回復の閉として控える)"
+            );
+            ps.apply_recovery_inner(
+                tick,
+                Some(RecoveryBeliefWrite {
+                    open: false,
+                    overwrite_mode: false,
+                    ime_write: plan.ime_write,
+                }),
+            );
+            assert_eq!(
+                engine.is_user_enabled(),
+                user_enabled_before,
+                "閉じる方向は user_enabled を変えない"
+            );
+            has_set_open(&d)
+        }
         RecoveryTrigger::EngineOnKey | RecoveryTrigger::ImeOnCombo => {
             let shift = trigger == RecoveryTrigger::EngineOnKey;
             let ctx = ctx_of(ps, true, shift);
@@ -344,6 +419,7 @@ fn press(
             ps.apply_recovery_inner(
                 tick,
                 Some(RecoveryBeliefWrite {
+                    open: true,
                     overwrite_mode: overwrite,
                     ime_write: plan.ime_write,
                 }),
@@ -361,6 +437,7 @@ fn press(
             ps.apply_recovery_inner(
                 tick,
                 Some(RecoveryBeliefWrite {
+                    open: true,
                     overwrite_mode: overwrite,
                     ime_write: plan.ime_write,
                 }),
@@ -402,6 +479,10 @@ fn assert_recovered(
     overwrite: bool,
 ) {
     let now = TickMs(BASE_TICK + 10_000);
+    if trigger == RecoveryTrigger::ImeOffCombo {
+        assert_closed(ps, engine, before);
+        return;
+    }
     // (b) 旧と Z の両方が開・かな（決定4′: 閉の GJI が英数を保持する組は入力モードを上書きしない）。
     assert!(ps.ime.effective_open_at(now), "旧の開");
     let z = ps.ime.scope_shadow_view();
@@ -447,6 +528,25 @@ fn assert_recovered(
     }
 }
 
+/// 決定9: 閉じる方向の回復キーの後の状態。旧・Z とも閉(明示操作)、追跡の段階が None、持ち越し状態の解除、
+/// `user_enabled` は押す前のまま、Engine は非活性。
+fn assert_closed(ps: &PlatformState, engine: &Engine, before: BeliefBefore) {
+    let now = TickMs(BASE_TICK + 10_000);
+    assert!(!ps.ime.effective_open_at(now), "旧の閉");
+    let z = ps.ime.scope_shadow_view();
+    assert!(!z.open, "Z の閉: {z:?}");
+    assert_eq!(z.basis, "z-explicit", "Z は明示操作として閉");
+    assert_eq!(ps.ime.model().key_track().stage, Stage::None, "旧の段階");
+    assert_eq!(z.track.stage, Stage::None, "Z の段階");
+    assert_eq!(ps.ime.explicit_intent(), Some(false), "閉の明示意図");
+    let hwa = &ps.gate.half_width_alnum;
+    assert!(!hwa.is_toggle_active());
+    assert!(!hwa.has_return_pending());
+    assert!(!hwa.is_entered_by_lang_detect());
+    assert_eq!(engine.is_user_enabled(), before.user_enabled);
+    assert!(!engine.compute_active(&ctx_of(ps, false, false)));
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(512))]
 
@@ -474,7 +574,7 @@ proptest! {
         assert_recovered(&ps, &engine, trigger, before, overwrite);
         let expect_write = match trigger {
             RecoveryTrigger::HiraganaKey => false,
-            RecoveryTrigger::TrayReset => true,
+            RecoveryTrigger::TrayReset | RecoveryTrigger::ImeOffCombo => true,
             RecoveryTrigger::EngineOnKey | RecoveryTrigger::ImeOnCombo => !composing || consecutive,
         };
         prop_assert_eq!(
@@ -1065,6 +1165,7 @@ fn recovery_belief_without_ime_write_clears_stale_z_stage_after_window_round_tri
     ps.ime.apply_recovery_belief(
         at,
         RecoveryBeliefWrite {
+            open: true,
             overwrite_mode: true,
             ime_write: false,
         },
@@ -1074,5 +1175,137 @@ fn recovery_belief_without_ime_write_clears_stale_z_stage_after_window_round_tri
         ps.ime.scope_shadow_view().track.stage,
         Stage::None,
         "Z の古い段階を消す"
+    );
+}
+
+// ── ADR-294 決定9: 閉じる方向の回復キー(Ctrl+無変換) ──
+
+fn before_closing(stage: Stage, toggle: Option<bool>, user_enabled: bool) -> Before {
+    Before {
+        old_open_intent: Some(true),
+        z_explicit_eisu: false,
+        old_mode_observed: None,
+        stage,
+        toggle,
+        return_pending: toggle.is_some(),
+        user_enabled,
+        observed_composing: false,
+        gji_candidate_visible: false,
+        gji_recent_write: false,
+    }
+}
+
+/// 決定9: 入力中(Typing の追跡・観測の composing)に 1 回押しても、閉の指令が出て(続けて 2 回目を待たない)、旧・Z の段階が消える。
+#[test]
+fn ime_off_combo_writes_once_even_while_composing() {
+    let (mut ps, mut engine) = build(&before_closing(Stage::Typing, None, true));
+    let evidence = CompositionEvidence {
+        observed_composing: true,
+        tracked_stage: ps.ime.model().key_track().stage,
+        z_tracked_stage: ps.ime.scope_shadow_view().track.stage,
+        ..CompositionEvidence::default()
+    };
+    assert!(evidence.may_be_composing(), "前提: 入力中");
+    let plan = plan_recovery(RecoveryTrigger::ImeOffCombo, &evidence, false);
+    assert!(plan.ime_write && !plan.cancel_composition);
+    let before = belief_before(&ps, &engine);
+    let (wrote, _) = press(
+        &mut ps,
+        &mut engine,
+        RecoveryTrigger::ImeOffCombo,
+        &evidence,
+        false,
+        false,
+    );
+    assert!(wrote, "入力中でも 1 回で閉を書く");
+    assert_closed(&ps, &engine, before);
+}
+
+/// 決定9: 半角英数のトグル(言語検出の由来を含む)・戻り待ち・追跡の段階が解ける。user_enabled は変わらない(OFF のままも ON のままも)。
+#[test]
+fn ime_off_combo_clears_toggle_and_stage_and_keeps_user_enabled() {
+    for user_enabled in [true, false] {
+        for lang_detect in [false, true] {
+            let (mut ps, mut engine) = build(&before_closing(
+                Stage::ConvSpace,
+                Some(lang_detect),
+                user_enabled,
+            ));
+            assert!(
+                ps.gate.half_width_alnum.is_toggle_active(),
+                "前提: トグル中"
+            );
+            let before = belief_before(&ps, &engine);
+            let (wrote, _) = press(
+                &mut ps,
+                &mut engine,
+                RecoveryTrigger::ImeOffCombo,
+                &CompositionEvidence::default(),
+                false,
+                false,
+            );
+            assert!(wrote);
+            assert_closed(&ps, &engine, before);
+        }
+    }
+}
+
+/// 決定9: 修飾なしの `keys.ime_off`(無変換単独)は閉じる方向の回復キーではない(ADR-206・BUG-159、U3 と同じ理由)。
+/// 自動リピートの Down は消費だけで閉の指令を作らない。
+#[test]
+fn bare_ime_off_and_auto_repeat_are_not_close_recovery_keys() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../layout/nicola.yab");
+    let content = std::fs::read_to_string(path).expect("nicola.yab");
+    let layout = YabLayout::parse(&content, KeyboardModel::Jis).expect("nicola.yab");
+    let fsm = NicolaFsm::new(layout, VK_NONCONVERT, VK_CONVERT, 100, ConfirmMode::Wait, 0);
+    let bare = Engine::new(
+        fsm,
+        SpecialKeyCombos {
+            engine_on: vec![],
+            engine_off: vec![],
+            ime_on: vec![],
+            ime_off: vec![ParsedKeyCombo {
+                ctrl: false,
+                shift: false,
+                alt: false,
+                vk: VK_NONCONVERT,
+            }],
+            ime_toggle: vec![],
+        },
+    );
+    let ps = ps();
+    assert_eq!(
+        bare.recovery_key_of(&ctx_of(&ps, false, false), &nonconvert_down(false)),
+        None,
+        "修飾なしの無変換は対象外"
+    );
+    let mut engine = engine();
+    let ctx = ctx_of(&ps, true, false);
+    let mut repeat = nonconvert_down(true);
+    repeat.was_down = true;
+    repeat.press_id = None;
+    assert_eq!(engine.recovery_key_of(&ctx, &repeat), None);
+    let d = engine.on_input(repeat, &ctx);
+    assert!(d.is_consumed());
+    assert_eq!(d.find_ime_set_open(), None, "リピートは閉の指令を作らない");
+}
+
+/// 決定9: 閉じる方向は続けて押したかの追跡に数えない(他のキーとして続きを切る)。殻は `counts_for_repeat` が偽の回復キーで
+/// `recovery_window: None` を渡す。Ctrl+変換 → Ctrl+無変換 → Ctrl+変換 の 3 回目は 1 回目に戻る。
+#[test]
+fn ime_off_combo_cuts_the_consecutive_chain() {
+    const A: RepeatWindow = RepeatWindow::Foreground(0xA);
+    let facts = |t: RecoveryTrigger| RepeatKeyFacts {
+        recovery_window: t.counts_for_repeat().then_some(A),
+        auto_repeat: false,
+        modifier_only: false,
+    };
+    let mut ps = ps();
+    let r = &mut ps.gate.recovery_repeat;
+    assert!(!r.note_key_down(facts(RecoveryTrigger::ImeOnCombo)));
+    assert!(!r.note_key_down(facts(RecoveryTrigger::ImeOffCombo)));
+    assert!(
+        !r.note_key_down(facts(RecoveryTrigger::ImeOnCombo)),
+        "閉じる方向を挟むと 1 回目"
     );
 }

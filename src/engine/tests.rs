@@ -6701,6 +6701,93 @@ mod engine_integration_tests {
         }
     }
 
+    fn ctrl_nonconvert() -> ParsedKeyCombo {
+        ParsedKeyCombo {
+            ctrl: true,
+            shift: false,
+            alt: false,
+            vk: VK_NONCONVERT,
+        }
+    }
+
+    /// ADR-294 決定9: 修飾付きの `keys.ime_off`(Ctrl+無変換)は閉じる方向の回復キー。修飾なしの `keys.ime_off`・自動リピートは
+    /// 対象外。押すと `SetOpen{false}`(押下 ID 付き)を必ず出して消費し、`user_enabled` は ON にも OFF にもしない。
+    #[test]
+    fn modified_ime_off_combo_is_a_close_recovery_key_and_keeps_user_enabled() {
+        let special = || {
+            let mut special = recovery_special();
+            special.ime_off = vec![
+                ctrl_nonconvert(),
+                ParsedKeyCombo {
+                    ctrl: false,
+                    shift: false,
+                    alt: false,
+                    vk: VK_A,
+                },
+            ];
+            special
+        };
+        for user_enabled in [true, false] {
+            let mut engine = make_engine_with_special(special());
+            if !user_enabled {
+                engine.on_command(EngineCommand::ToggleEngine, &ime_on_ctx());
+            }
+            let ctx = with_mods(ime_on_ctx(), true, false);
+            let mut ev = Ev::down(VK_NONCONVERT).at(100).build();
+            ev.press_id = Some(crate::types::PressId::new(9));
+            assert_eq!(
+                engine.recovery_key_of(&ctx, &ev),
+                Some(RecoveryKey::ImeOffCombo)
+            );
+            let d = engine.on_input(ev, &ctx);
+            assert!(d.is_consumed());
+            assert_eq!(d.find_ime_set_open(), Some(false));
+            assert_eq!(
+                d.find_ime_set_open_press(),
+                Some(crate::types::PressId::new(9))
+            );
+            assert_eq!(
+                engine.is_user_enabled(),
+                user_enabled,
+                "閉じる方向は user_enabled を変えない"
+            );
+        }
+        let engine = make_engine_with_special(special());
+        assert_eq!(
+            engine.recovery_key_of(&ime_on_ctx(), &Ev::down(VK_A).at(100).build()),
+            None,
+            "修飾なしの keys.ime_off は回復キーではない"
+        );
+        let mut engine = make_engine_with_special(special());
+        let mut repeat = Ev::down(VK_NONCONVERT).at(100).build();
+        repeat.was_down = true;
+        let ctx = with_mods(ime_on_ctx(), true, false);
+        assert_eq!(engine.recovery_key_of(&ctx, &repeat), None);
+        let d = engine.on_input(repeat, &ctx);
+        assert!(d.is_consumed());
+        assert_eq!(
+            d.find_ime_set_open(),
+            None,
+            "自動リピートは消費だけ(閉の指令を作らない)"
+        );
+    }
+
+    /// ADR-294 決定9: belief が既に閉でも(Engine が非活性のまま)、Ctrl+無変換 は `SetOpen{false}` を必ず出す
+    /// (awase が閉と思い込んで実 IME が開いているずれを直す)。
+    #[test]
+    fn ime_off_combo_always_emits_set_open_false_even_when_belief_is_closed() {
+        let mut special = recovery_special();
+        special.ime_off = vec![ctrl_nonconvert()];
+        let mut engine = make_engine_with_special(special);
+        let _ = engine.on_command(EngineCommand::RefreshState, &ime_off_ctx());
+        assert!(!engine.compute_active(&ime_off_ctx()));
+        let d = engine.on_input(
+            Ev::down(VK_NONCONVERT).at(100).build(),
+            &with_mods(ime_off_ctx(), true, false),
+        );
+        assert_eq!(d.find_ime_set_open(), Some(false));
+    }
+
     /// ADR-294: `EnableForRecovery` は `user_enabled` を ON にするだけで `SetOpen` を出さない(ひらがなキー・入力中の回復)。
     #[test]
     fn enable_for_recovery_does_not_write_ime() {

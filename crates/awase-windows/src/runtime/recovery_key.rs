@@ -7,7 +7,11 @@
 //! `dispatch_set_open`〉、ひらがなは [`Runtime::recovery_mode_write`]）も行う。入力中かもしれない証拠が 1 つでもあれば書かない
 //! （[`Runtime::recovery_composition_evidence`]）。
 //!
-//! 新しい actuation の order の起案入口は足さない（開は Engine の `SetOpen` を既存の経路で送るだけ）。
+//! 閉じる方向の回復キー（決定9、`keys.ime_off` の修飾付きコンボ、既定 Ctrl+無変換）は、旧・Z とも明示操作として閉にし、
+//! 持ち越し状態を解き、入力中でも Engine の `SetOpen{false}`（押下 ID 付き、TsfNative でも already-matched を省略しない）で書く。
+//! `user_enabled` は変えない（`key_pipeline.rs::kp_recovery_key_after_decision`）。
+//!
+//! 新しい actuation の order の起案入口は足さない（開閉は Engine の `SetOpen` を既存の経路で送るだけ）。
 
 use super::Runtime;
 use crate::hook;
@@ -258,6 +262,7 @@ impl Runtime {
         let pending = crate::tray_recovery::PendingTrayWrite {
             target_root: target_root.unwrap_or(0),
             write: crate::state::recovery_key::RecoveryBeliefWrite {
+                open: true,
                 overwrite_mode: true,
                 ime_write: plan.ime_write,
             },

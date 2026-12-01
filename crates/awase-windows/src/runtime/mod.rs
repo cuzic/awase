@@ -1029,7 +1029,7 @@ impl Runtime {
         // ADR-294 決定2(U1): 回復キーの開として控える（TsfNative でも already-matched を省略しない）。
         self.platform_state
             .ime
-            .mark_recovery_press(decision.find_ime_set_open_press());
+            .mark_recovery_press(decision.find_ime_set_open_press(), true);
         self.execute_decision(decision);
     }
 

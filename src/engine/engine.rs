@@ -1133,11 +1133,12 @@ impl Engine {
         decision
     }
 
-    /// ADR-294: この打鍵が awase の回復キー（`keys.engine_on`、`keys.ime_on` の修飾付きコンボ）か（副作用なし）。
+    /// ADR-294: この打鍵が awase の回復キー（`keys.engine_on`、`keys.ime_on`・`keys.ime_off` の修飾付きコンボ）か（副作用なし）。
     ///
     /// Platform 層が `on_input` の**前**に呼ぶ（`on_input` が `user_enabled`・active を変えると照合の条件が変わるため）。
-    /// 自動リピートの Down（`was_down`）・KeyUp は対象外。修飾なしの `keys.ime_on`（無変換/変換の単独キー、ADR-206 の
-    /// 役割を含む）は対象外（単独タップの開は ADR-206 決定5 の GJI の英数の保持を守る）。
+    /// 自動リピートの Down（`was_down`）・KeyUp は対象外。修飾なしの `keys.ime_on`・`keys.ime_off`（無変換/変換の単独キー、
+    /// ADR-206 の役割を含む）は対象外（単独タップの開は ADR-206 決定5 の GJI の英数の保持を守る。閉じる方向も同じ理由で
+    /// 単独キーを含めない、ADR-294 決定9）。
     #[must_use]
     pub fn recovery_key_of(&self, ctx: &InputContext, event: &RawKeyEvent) -> Option<RecoveryKey> {
         if !matches!(event.event_type, KeyEventType::KeyDown) || event.was_down {
@@ -1148,8 +1149,20 @@ impl Engine {
             SpecialKeyMatch::ImeOn if Self::has_combo_modifier(ctx.modifiers) => {
                 Some(RecoveryKey::ImeOnCombo)
             }
+            SpecialKeyMatch::ImeOff if self.is_modified_ime_off_combo(ctx, event) => {
+                Some(RecoveryKey::ImeOffCombo)
+            }
             _ => None,
         }
+    }
+
+    /// ADR-294 決定9: この打鍵が `keys.ime_off` に設定した**修飾付き**のコンボ（既定 Ctrl+無変換）に一致するか。
+    /// 開閉の役割由来の一致（`thumb_open_role_action`、Shift だけを押した親指キーも bare とみなす）は含めず、設定の値で見る。
+    fn is_modified_ime_off_combo(&self, ctx: &InputContext, event: &RawKeyEvent) -> bool {
+        self.special_keys
+            .ime_off
+            .iter()
+            .any(|c| (c.ctrl || c.shift || c.alt) && matches_key_combo(*c, event, ctx.modifiers))
     }
 
     /// コンボの修飾（Ctrl・Shift・Alt）のどれかが押されているか（`matches_key_combo` が比べる 3 つ）。
@@ -1202,6 +1215,8 @@ impl Engine {
             }
             SpecialKeyMatch::ImeOff => {
                 tracing::info!("IME OFF (key combo)");
+                // ADR-294 決定9: 修飾付きの `keys.ime_off` は閉じる方向の回復キー。`SetOpen{false}` を必ず含めるのは
+                // 呼び出し元（`check_special_keys`、打鍵で設定の値を照合する）。`user_enabled` は変えない。
                 self.build_ime_set_open_decision(ctx, false)
             }
             SpecialKeyMatch::ImeToggle => {
@@ -1223,16 +1238,31 @@ impl Engine {
             return Some(Decision::consumed());
         }
         let m = self.match_special_keys(ctx, event)?;
-        // ADR-294（PR #965 レビュー 3）: 回復キー（エンジン ON キー・修飾付きの `keys.ime_on`）の自動リピートの Down は消費だけ
-        // （開の指令も `user_enabled` の変更も作らない）。回復は最初の Down が行い、殻の入力中の止め（`recovery_key_of` は
-        // リピートで `None`）を素通りして IME へ書かないようにする。
+        // ADR-294（PR #965 レビュー 3）: 回復キー（エンジン ON キー・修飾付きの `keys.ime_on`・`keys.ime_off`）の自動リピートの
+        // Down は消費だけ（開閉の指令も `user_enabled` の変更も作らない）。回復は最初の Down が行い、殻の入力中の止め
+        // （`recovery_key_of` はリピートで `None`）を素通りして IME へ書かないようにする。閉じる方向（決定9）も物理の
+        // ひらがなキーと同様にリピートでは何も足さない。
         if event.was_down
             && (matches!(m, SpecialKeyMatch::EngineOn)
-                || (matches!(m, SpecialKeyMatch::ImeOn) && Self::has_combo_modifier(ctx.modifiers)))
+                || (matches!(m, SpecialKeyMatch::ImeOn) && Self::has_combo_modifier(ctx.modifiers))
+                || (matches!(m, SpecialKeyMatch::ImeOff)
+                    && self.is_modified_ime_off_combo(ctx, event)))
         {
             return Some(Decision::consumed());
         }
         let mut decision = self.apply_special_key_match(&m, ctx);
+        // ADR-294 決定9: 修飾付きの `keys.ime_off`（既定 Ctrl+無変換）は閉じる方向の回復キー。`SetOpen{false}` を必ず含める
+        // （`ime_set_open_effects` は遷移先が `NotRomajiInput` の非活性だと出さないことがある）。`user_enabled` は変えない
+        // （ON にも OFF にもしない）。
+        if matches!(m, SpecialKeyMatch::ImeOff)
+            && self.is_modified_ime_off_combo(ctx, event)
+            && decision.find_ime_set_open().is_none()
+        {
+            decision.push_effect(Effect::Ime(ImeEffect::SetOpen {
+                open: false,
+                press: None,
+            }));
+        }
         // ADR-208 決定2 D1: コンボ（Ctrl+変換等）・`keys.ime_*` の `SetOpen` に、その打鍵の押下 ID を載せる。
         // 自動リピートの Down は `event.press_id` が `None` なので載らない（特殊キー照合はリピートでも一致するが、
         // 従来どおり `applied` の already-matched 省略に任せる）。
