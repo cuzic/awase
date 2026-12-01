@@ -137,6 +137,17 @@ fn post_effects_if_reinjected(delivery: KeyDelivery) {
     }
 }
 
+/// ADR-294 決定6: エンジンの打鍵処理(`kp_run_inner`)より前に返るキーの押下も、回復キーの「続けて」を切る
+/// (`RecoveryRepeat::note_other_key_down`。KeyDown だけ、注入は数えない)。
+fn note_key_outside_engine(app: &mut Runtime, event: &awase::types::RawKeyEvent) {
+    if matches!(event.event_type, awase::types::KeyEventType::KeyDown) && !event.injected {
+        app.platform_state.gate.recovery_repeat.note_other_key_down(
+            event.was_down,
+            crate::vk::classify_modifier(event.vk_code).is_some(),
+        );
+    }
+}
+
 /// フックスレッドから転送された物理キーイベントを処理する。
 ///
 /// `WM_EXECUTE_EFFECTS` の post は行わない（指摘8）。`KeyDelivery::Reinjected`
@@ -182,6 +193,7 @@ pub(crate) fn deliver_key_event(
             // （target_vk は再送しない）。HOOK_KEYS overflow で latch が
             // stale に残っていた場合でも、この分岐に例外を設けない
             // （latch 漏れ対策、T5 参照）。
+            note_key_outside_engine(app, &event);
             return KeyDelivery::Consumed;
         }
         app.platform_state
@@ -192,6 +204,7 @@ pub(crate) fn deliver_key_event(
     }
 
     if matches!(origin, KeyOrigin::Hook(PumpContext::Nested)) {
+        note_key_outside_engine(app, &event);
         app.executor.enqueue_reinject(event);
         return KeyDelivery::Reinjected;
     }
@@ -207,6 +220,7 @@ pub(crate) fn deliver_key_event(
     if app.platform_state.focus.focus_kind == FocusKind::NonText
         && !matches!(origin, KeyOrigin::ImeOffRescueReplay)
     {
+        note_key_outside_engine(app, &event);
         app.executor.enqueue_reinject(event);
         return KeyDelivery::Reinjected;
     }
@@ -225,6 +239,7 @@ pub(crate) fn deliver_key_event(
     // 意図的な v1 判断。
     if is_key_down {
         if let Some(delivery) = consume_keymap_match(app, event) {
+            note_key_outside_engine(app, &event);
             return delivery;
         }
     }
@@ -242,6 +257,7 @@ pub(crate) fn deliver_key_event(
     // 「フォーカス分類の誤判定で常時パススルーになる」広いガードとは性質が
     // 異なるため、ここは従来どおり適用する。
     if let Some(delivery) = consume_post_bypass(app, event, is_key_down) {
+        note_key_outside_engine(app, &event);
         return delivery;
     }
 

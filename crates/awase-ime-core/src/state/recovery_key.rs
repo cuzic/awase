@@ -148,6 +148,21 @@ impl RecoveryRepeat {
         consecutive
     }
 
+    /// エンジンの打鍵処理(`kp_run_inner`)より前に返ったキーの押下(NonText の窓・`[[keymap]]` に一致したキー・
+    /// `[[post_bypass]]` のキー・入れ子の再注入)。回復キーではないので続きを切る。自動リピート・修飾キー単独は数えない。
+    pub fn note_other_key_down(&mut self, auto_repeat: bool, modifier_only: bool) {
+        let _ = self.note_key_down(RepeatKeyFacts {
+            recovery_key: false,
+            auto_repeat,
+            modifier_only,
+        });
+    }
+
+    /// フォーカスの変化(窓の切り替え)で続きを切る。別の窓での 1 回目を「2 回目」にしない。
+    pub fn reset_on_focus_change(&mut self) {
+        self.last_was_recovery = false;
+    }
+
     /// キー以外の回復(トレイの「状態をリセット」)。戻り値は [`Self::note_key_down`] と同じ。
     pub fn note_tray_reset(&mut self) -> bool {
         let consecutive = self.last_was_recovery;
@@ -383,6 +398,15 @@ mod tests {
         assert!(!r.note_key_down(key(true, false, false)));
         // トレイも回復として数える。
         assert!(r.note_tray_reset());
+        // 窓の切り替えで切れる(別の窓での 1 回目は 1 回目)。
+        r.reset_on_focus_change();
+        assert!(!r.note_key_down(key(true, false, false)));
+        // エンジンより前に返ったキー(NonText の窓等)も他のキーとして切る。リピート・修飾キー単独は切らない。
+        r.note_other_key_down(true, false);
+        r.note_other_key_down(false, true);
+        assert!(r.note_key_down(key(true, false, false)));
+        r.note_other_key_down(false, false);
+        assert!(!r.note_key_down(key(true, false, false)));
         // ひらがなキーは続けて押しても書かない。
         assert!(!plan_recovery(RecoveryTrigger::HiraganaKey, &ev(), true).ime_write);
     }

@@ -534,6 +534,22 @@ fn second_consecutive_recovery_key_writes_while_composing() {
         !push(&mut ps, &mut engine, key(true, false, false)),
         "間に文字キーを挟むと 1 回目に戻る"
     );
+    // PR #965 再レビュー: 窓を切り替えた後の 1 回目は書かない（窓 A の 1 回目の続きにしない）。
+    assert!(
+        push(&mut ps, &mut engine, key(true, false, false)),
+        "前提: 続けて 2 回目"
+    );
+    ps.gate.recovery_repeat.reset_on_focus_change();
+    assert!(
+        !push(&mut ps, &mut engine, key(true, false, false)),
+        "窓を切り替えた後の 1 回目は書かない"
+    );
+    // エンジンより前に返ったキー（NonText の窓・`[[keymap]]`・`[[post_bypass]]`）も続きを切る。
+    ps.gate.recovery_repeat.note_other_key_down(false, false);
+    assert!(
+        !push(&mut ps, &mut engine, key(true, false, false)),
+        "エンジンより前に返ったキーの後の回復キーは 1 回目"
+    );
 }
 
 /// PR #965 レビュー 1・2: 物理のひらがなキーの回復は開の明示意図を書かない。打鍵の予測（`key_effect`、BUG-233 の保持の武装と
