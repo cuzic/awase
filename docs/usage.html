@@ -797,7 +797,7 @@ force_bypass = [
 
     <div class="card">
       <h3>アプリ別の出力モード上書き（廃止）</h3>
-      <p class="note">文字はすべてのアプリに VK キーストローク（IME 経由）で送ります（表に無い文字と、<code>.yab</code> で <code>\u</code> などを使って直接指定した文字だけは Unicode で直接送ります）。以前の <code>force_vk</code>・<code>force_tsf</code>（送り方の指定）は不要になったため廃止しました（書いてあっても無視されます。空でないときは起動時に「不要になった」と通知します）。</p>
+      <p class="note">文字はすべてのアプリに VK キーストローク（IME 経由）で送ります（IME 経由で送る記号の表に無い文字〈<code>－</code>・<code>［</code>・<code>／</code> など〉だけは Unicode で直接送ります。表にある記号は、<code>.yab</code> でクォートや <code>\u</code> で書いても IME 経由で送るため、IME の記号の設定に従います（クォートなしの <code>／</code> は <code>/</code> キーとして IME へ送ります）。同じキーで IME が出し分ける <code>・</code> と <code>／</code> は、<code>・</code> を IME 経由、<code>／</code> を Unicode にして打ち分けられるようにしています）。以前の <code>force_vk</code>・<code>force_tsf</code>（送り方の指定）は不要になったため廃止しました（書いてあっても無視されます。空でないときは起動時に「不要になった」と通知します）。</p>
     </div>
 
     <div class="card">

@@ -52,6 +52,7 @@ const IDM_RESTART: u16 = 56;
 const IDM_ABOUT: u16 = 57;
 const IDM_BUG_REPORT: u16 = 58;
 const IDM_UPDATE: u16 = 59;
+const IDM_STARTUP_WARNINGS: u16 = 60;
 const IDM_TOGGLE: u16 = 1001;
 const IDM_EXIT: u16 = 1002;
 
@@ -83,6 +84,8 @@ pub enum TrayCommand {
     About,
     BugReport,
     OpenUpdatePage,
+    /// 起動時の警告の一覧を表示する（issue #953）
+    StartupWarnings,
     /// 配列選択（インデックスは `IDM_LAYOUT_BASE` からのオフセット）
     SelectLayout(usize),
     CapsLock,
@@ -341,15 +344,18 @@ impl SystemTray {
 
     /// バルーン通知を表示する
     pub fn show_balloon(&mut self, title: &str, message: &str) {
-        // szInfoTitle に UTF-16 タイトルをコピー
+        // szInfoTitle に UTF-16 タイトルをコピー（長すぎれば切り詰め、必ず NUL で終える）
         let title_wide = crate::win32::to_wide(title);
         let title_len = title_wide.len().min(self.nid.szInfoTitle.len());
         self.nid.szInfoTitle[..title_len].copy_from_slice(&title_wide[..title_len]);
+        self.nid.szInfoTitle[title_len - 1] = 0;
 
         // szInfo に UTF-16 メッセージをコピー
+        // 長すぎる本文は切り詰め、必ず NUL で終える（256 要素ちょうどで切ると終端が無くなる）。
         let msg_wide = crate::win32::to_wide(message);
         let msg_len = msg_wide.len().min(self.nid.szInfo.len());
         self.nid.szInfo[..msg_len].copy_from_slice(&msg_wide[..msg_len]);
+        self.nid.szInfo[msg_len - 1] = 0;
 
         // バルーン表示用フラグを設定
         self.nid.uFlags = NIF_INFO;
@@ -631,6 +637,18 @@ pub fn handle_tray_message(
             append_menu_sep(hmenu);
         }
 
+        // 起動時の警告があるときだけ、その一覧を開く項目を出す（issue #953。
+        // バルーンの「一覧: トレイのメニュー「起動時の警告を見る」」の行き先）。
+        let startup_warning_count = crate::app::startup_warnings().len();
+        if startup_warning_count > 0 {
+            append_menu_item(
+                hmenu,
+                IDM_STARTUP_WARNINGS,
+                &crate::startup_warning_text::menu_label(startup_warning_count),
+            );
+            append_menu_sep(hmenu);
+        }
+
         if kana_lock_warned {
             append_menu_item(
                 hmenu,
@@ -736,6 +754,7 @@ pub fn handle_tray_command(wparam: WPARAM) -> Option<TrayCommand> {
         IDM_ABOUT => Some(TrayCommand::About),
         IDM_BUG_REPORT => Some(TrayCommand::BugReport),
         IDM_UPDATE => Some(TrayCommand::OpenUpdatePage),
+        IDM_STARTUP_WARNINGS => Some(TrayCommand::StartupWarnings),
         IDM_CAPSLOCK => Some(TrayCommand::CapsLock),
         IDM_RESET_STATE => Some(TrayCommand::ResetState),
         IDM_KANA_LOCK_HELP => Some(TrayCommand::KanaLockHelp),
@@ -744,6 +763,16 @@ pub fn handle_tray_command(wparam: WPARAM) -> Option<TrayCommand> {
         }
         _ => None,
     }
+}
+
+/// 起動時（または直近の設定の再読み込み時）の警告の一覧を表示する（issue #953）。
+///
+/// 本文はここ（メインスレッド）で組み立て、`MessageBoxW` は別スレッドで出す
+/// （`spawn_ok_dialog`）。メインスレッドのモーダルループはスレッドタイマー（同時打鍵の
+/// 判定期限など）と `WM_HOTKEY` を止めるため。`architecture_guard` が固定している。
+pub fn show_startup_warnings_dialog() {
+    let text = crate::startup_warning_text::dialog_text(&crate::app::startup_warnings());
+    crate::msime_key_assignment::spawn_ok_dialog("awase: 起動時の警告", text);
 }
 
 /// かな入力ロックの解除案内ダイアログを表示する。
@@ -790,10 +819,35 @@ pub fn is_elevated() -> bool {
     unsafe { IsUserAnAdmin() != 0 }
 }
 
+/// トレイの再起動で新しいプロセスへ渡す、メニューを開く前に控えた窓とそのプロセス ID（ADR-294 段階2）。窓のハンドルは同じ
+/// セッションの中ならプロセスをまたいでも有効。新しいプロセスは窓がまだあり同じプロセスの窓か（UAC で数分待つと窓が閉じて
+/// ハンドルが使い回されうる）を確かめてから宛先にする（`tray_recovery::restart_recovery_target`）。
+fn restart_target() -> Option<crate::tray_recovery::RestartTarget> {
+    menu_target_hwnd().map(|h| crate::tray_recovery::RestartTarget {
+        hwnd: h.0 as isize,
+        pid: crate::focus::classify::get_window_process_id(h),
+    })
+}
+
+/// 今のプロセスの引数（実行ファイルを除く）。トレイの再起動で新しいプロセスへ引き継ぐ（設定ファイルのパス・`--debug` 等。
+/// 前の再起動の組は `tray_recovery::restart_args` が除く）。
+fn current_args() -> Vec<String> {
+    std::env::args().skip(1).collect()
+}
+
+/// 古いプロセスの終了の直前の後始末（ADR-294 段階2）: 押しっぱなしの修飾キーを離す。`SendInput` は同期なので終了前に済む。
+/// 物理キーの記録など awase 内部の状態は終了で消えるので扱わない。IME の書き込みは非同期なので、ここでは行わず新しいプロセスが
+/// `Runtime::reset_all_for_recovery` で行う。新しいプロセスの起動に成功した後にだけ呼ぶ（UAC のキャンセルでは古いプロセスが
+/// 続くので離さない）。
+fn release_before_exit_for_restart() {
+    crate::runtime::send_all_modifier_key_ups();
+}
+
 /// 管理者権限で自身を再起動する。
 ///
-/// `ShellExecuteW` の "runas" verb で UAC ダイアログを表示し、
-/// 成功したら現在のプロセスを終了する。
+/// `ShellExecuteW` の "runas" verb で UAC ダイアログを表示し、成功したら（ADR-294 段階2）修飾キーを離してから現在のプロセスを
+/// 終了する。新しいプロセスには元の起動の引数と「トレイから再起動された」こと・控えた窓を `lpParameters` で渡す（Windows の
+/// 引用規則で引用する）。
 pub fn restart_as_admin() {
     let exe = match std::env::current_exe() {
         Ok(e) => e,
@@ -805,21 +859,30 @@ pub fn restart_as_admin() {
 
     let exe_wide = crate::win32::to_wide(&exe.to_string_lossy());
     let verb = crate::win32::to_wide("runas");
+    let params = crate::tray_recovery::restart_parameters(&current_args(), restart_target());
+    let params_wide = crate::win32::to_wide(&params);
+    // 昇格したプロセスの作業ディレクトリは既定で System32 になりうるので、引き継いだ相対パスのために今の作業ディレクトリを渡す。
+    let dir_wide = std::env::current_dir()
+        .ok()
+        .map(|d| crate::win32::to_wide(&d.to_string_lossy()));
 
-    // SAFETY: `exe_wide` と `verb` は直上で NUL 終端済みの有効な UTF-16 文字列。
+    // SAFETY: `exe_wide`・`verb`・`params_wide`・`dir_wide` は直上で NUL 終端済みの有効な UTF-16 文字列。
     //         `PCWSTR` ポインタは `ShellExecuteW` 呼び出し中はスタック上に生存している。
     unsafe {
         let result = ShellExecuteW(
             None,
             PCWSTR(verb.as_ptr()),
             PCWSTR(exe_wide.as_ptr()),
-            PCWSTR::null(),
-            PCWSTR::null(),
+            PCWSTR(params_wide.as_ptr()),
+            dir_wide
+                .as_ref()
+                .map_or(PCWSTR::null(), |d| PCWSTR(d.as_ptr())),
             SW_SHOWNORMAL,
         );
-        // ShellExecuteW returns HINSTANCE > 32 on success
+        // ShellExecuteW returns HINSTANCE > 32 on success（UAC のキャンセルは 5 = SE_ERR_ACCESSDENIED）
         if result.0 as isize > 32 {
-            tracing::info!("Restarting as admin, exiting current process");
+            tracing::info!("Restarting as admin ({params}), exiting current process");
+            release_before_exit_for_restart();
             std::process::exit(0);
         }
         tracing::warn!("Failed to restart as admin (user may have cancelled UAC)");
@@ -828,7 +891,8 @@ pub fn restart_as_admin() {
 
 /// 通常権限で自身を再起動する。
 ///
-/// 現在の実行ファイルを新しいプロセスとして spawn し、成功したら現在のプロセスを終了する。
+/// 現在の実行ファイルを新しいプロセスとして spawn し、成功したら（ADR-294 段階2）修飾キーを離してから現在のプロセスを終了する。
+/// 新しいプロセスには元の起動の引数と「トレイから再起動された」こと・控えた窓を引数で渡す。
 pub fn restart_self() {
     let exe = match std::env::current_exe() {
         Ok(e) => e,
@@ -837,11 +901,15 @@ pub fn restart_self() {
             return;
         }
     };
+    let args = crate::tray_recovery::restart_args(&current_args(), restart_target());
     // stdio null 化の理由は crate::win32::spawn_command_with_null_stdio の
     // doc 参照（BUG-79/BUG-134）。
-    match crate::win32::spawn_command_with_null_stdio(&exe).spawn() {
+    let mut cmd = crate::win32::spawn_command_with_null_stdio(&exe);
+    cmd.args(&args);
+    match cmd.spawn() {
         Ok(_) => {
-            tracing::info!("Restarting self, exiting current process");
+            tracing::info!("Restarting self ({args:?}), exiting current process");
+            release_before_exit_for_restart();
             std::process::exit(0);
         }
         Err(e) => {

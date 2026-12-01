@@ -317,6 +317,7 @@ enum ModeClass { Kana, Eisu, KanaInputMethod, Unknown }   // Kana = ひらがな
 | tsf-native・imm32-unavailable × MS-IME 本体 | 未確定(U7) | — | 反証可 | モード軸のみ | 同上 |
 | InputRelay | 反証不可(`class_names.rs:192-193`「この窓由来の open 観測も belief に取り込まない」) | — | — | — | — |
 
+- 入力中・変換中の IMM の読み(2026-12-01、CI run 46571847440、awase なし): GJI(2 プリセット)・MS-IME 本体・Mozc Readable × 読める窓・実 Chrome・Edge・Electron の 24 構成で、偽の閉・偽の開とも 0 件。ただし CI の GJI・Mozc の conv は `0x9` で、実機の偽の閉(`conv=0x19`)の状態を作れていない。表は変えない(「反証不可」の行を緩める根拠にならない)。詳細は [docs/tasks/imm-read-composition-2026-12-01.md](../tasks/imm-read-composition-2026-12-01.md)・BUG-219。awase を動かしたまま(NICOLA の注入、conv 0x9・0x19、入力中に変換を押した 21〜30ms 後の awase 自身の読みを含む、31 構成)でも 0 件だった(run 46577238640・46582145239、[docs/tasks/imm-read-with-awase-2026-12-01.md](../tasks/imm-read-with-awase-2026-12-01.md))。CI では再現しないので、表は変えない。
 - round 1 で足した「共有メモリの `Held` の読みで観測の年齢を延ばす」規則は**削除した**(round 2 RM4): `MozcShm` は `BeliefPool`(`evidence.rs` の `declare_evidence!`)で授権 Step 3 の入力にならず、ADR-268 は drift の根拠からも外している。`Held` は「操作の直後で IME の処理前かもしれない」読み(`mozc_shm.rs:380-384`)で、新しい確認として鮮度を作るのは観測の偽装(`.claude/rules/ime-belief-architecture.md` の禁止パターン 2)の精神に反する。§4.14-1 への対応は「主張のラッチで失効の影響を受けない」だけ。
 
 ### 4.5 窓切替

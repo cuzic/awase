@@ -154,6 +154,7 @@ fn event(
         injected,
         foreign_ctrl: false,
         impersonated: false,
+        extended: false,
     }
 }
 

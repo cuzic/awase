@@ -237,6 +237,18 @@ impl Decision {
         }
     }
 
+    /// ADR-294: `SetOpen` の効果を取り除く（回復キーを入力中に押したとき、IME への書き込みを行わないため）。
+    /// 取り除いたら `true`。`Consume`/`PassThroughWith` の区別は変えない。
+    pub fn remove_ime_set_open(&mut self) -> bool {
+        let effects = match self {
+            Self::Consume { effects } | Self::PassThroughWith { effects } => effects,
+            Self::PassThrough => return false,
+        };
+        let before = effects.len();
+        effects.retain(|e| !matches!(e, Effect::Ime(ImeEffect::SetOpen { .. })));
+        effects.len() != before
+    }
+
     /// effects の先頭に `prefix` を挿入する。
     ///
     /// 空の prefix は no-op。PassThrough なら `effects_mut()` 経由で PassThroughWith に昇格する。
@@ -344,6 +356,22 @@ pub enum EngineCommand {
     /// `user_enabled` を無条件で true にする（トグルではなく強制 ON）。
     /// トレイの「状態をリセット」等、現在の ON/OFF に関わらず必ず有効化したい場合に使う。
     ForceEngineOn,
+    /// ADR-294: 回復キーの内側の回復のうち、`user_enabled` を ON にするだけ（IME へは何も書かない）。
+    /// 物理のひらがなキー（IME 自身が処理する）と、入力中に押された awase の回復キーが使う。
+    /// active の遷移は `RefreshState` と同じく `SetOpen` を出さない（ADR-213 P2b）。
+    EnableForRecovery,
+}
+
+/// ADR-294: awase が持つ回復キー（冪等なキー）の種類。`keys.ime_toggle` は冪等でないので含めない。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecoveryKey {
+    /// `keys.engine_on`（既定 Ctrl+Shift+変換）。
+    EngineOn,
+    /// `keys.ime_on` のうち修飾（Ctrl・Shift・Alt）付きのコンボ（既定 Ctrl+変換）。修飾なしの単独キー（ADR-206 の役割）は含めない。
+    ImeOnCombo,
+    /// `keys.ime_off` のうち修飾（Ctrl・Shift・Alt）付きのコンボ（既定 Ctrl+無変換）。閉じる方向の回復キー（ADR-294 決定9）。
+    /// 修飾なしの単独キー（無変換単独など、ADR-206 の役割）は含めない。
+    ImeOffCombo,
 }
 
 #[cfg(test)]

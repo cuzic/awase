@@ -168,9 +168,14 @@ impl Output {
         // 中止させる（BUG-59 追補が使っていたのと同じフォールバック手法:
         // `wrapping_add(1)`）。
         let focus_gen = self.ime_mode_focus_gen.get();
+        // BUG-242: 書き込みの通し番号。完了(どの結果でも)を `conv_write_completed_seq` に記す。
+        let write_seq = self.conv_write_issued_seq.get() + 1;
+        self.conv_write_issued_seq.set(write_seq);
+        let completed = std::rc::Rc::clone(&self.conv_write_completed_seq);
         win32_async::spawn_local(async move {
             let Some(target) = crate::ime::ActuationTarget::capture(focus_gen).await else {
                 tracing::debug!("[conv-actuate] {reason:?} → capture 失敗（フォーカス無し）");
+                note_conv_write_completed(&completed, write_seq);
                 return;
             };
             let outcome = crate::ime::set_ime_conv_for_target(target, Some(raw_target), || {
@@ -179,8 +184,14 @@ impl Output {
             })
             .await;
             tracing::info!("[conv-actuate] {reason:?} → 結果: {outcome:?}");
+            note_conv_write_completed(&completed, write_seq);
         });
 
         ConvActuationOutcome::Actuated
     }
+}
+
+/// BUG-242: 非同期の conv 書き込みの完了を記す(番号の最大値)。
+fn note_conv_write_completed(completed: &std::cell::Cell<u64>, write_seq: u64) {
+    completed.set(completed.get().max(write_seq));
 }

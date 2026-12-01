@@ -20,7 +20,9 @@ pub enum YabValue {
     /// `kana` にはパース時に逆引きした仮名文字を保持する。
     /// 拗音など単一 `char` に収まらないローマ字の場合は `None`。
     Romaji { romaji: String, kana: Option<char> },
-    /// リテラル文字（Unicode 文字として直接送信する）（.yab ではクォート付き）
+    /// リテラル文字（.yab ではクォート付き）。IME 経由で送る記号の表
+    /// （`vk::build_symbol_to_vk`）にある文字は IME へキーとして送り、表に無い文字だけを
+    /// Unicode で直接送る（BUG-236。クォートや `\u` で書いても表を先に引く）。
     Literal(String),
     /// キーシーケンスとして出力（IME がキーストロークを変換する）（.yab ではクォート無し全角記号）
     KeySequence(String),

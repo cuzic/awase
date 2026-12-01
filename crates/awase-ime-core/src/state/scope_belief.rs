@@ -195,6 +195,9 @@ pub struct ScopeBelief {
     new_thread_prior: bool,
     /// ADR-283: 字形を入れる方針(`None` は入れない)。
     glyph: Option<GlyphPolicy>,
+    /// ADR-295(レビュー要修正1): 今のフォーカスへ移ってから、フォーカス中のスコープの追跡が打鍵で書かれたか。
+    /// スコープの行の段階は窓切替で捨てない(§4.5)ので、戻った窓の古い段階を「入力中」の証拠に数えないために使う。
+    track_since_focus: bool,
 }
 
 impl ScopeBelief {
@@ -207,6 +210,7 @@ impl ScopeBelief {
             settle_ms,
             new_thread_prior: false,
             glyph: None,
+            track_since_focus: false,
         }
     }
 
@@ -220,6 +224,7 @@ impl ScopeBelief {
             settle_ms,
             new_thread_prior: true,
             glyph: None,
+            track_since_focus: false,
         }
     }
 
@@ -263,6 +268,7 @@ impl ScopeBelief {
             ScopeEvent::Track { track } => {
                 if let Some((scope, _)) = self.focused {
                     self.row_mut(scope).track = track;
+                    self.track_since_focus = true;
                 }
             }
             ScopeEvent::Glyph {
@@ -317,6 +323,7 @@ impl ScopeBelief {
     fn on_focus(&mut self, scope: ScopeKey, facts: WindowFacts, at_ms: u64) {
         let prev = self.focused.map(|(k, _)| k);
         self.focused = Some((scope, facts));
+        self.track_since_focus = false;
         if prev != Some(scope) {
             self.note_state_event(scope, at_ms);
         }
@@ -364,6 +371,9 @@ impl ScopeBelief {
             self.reset_glyph_eisu_on_open(scope);
         }
         let fence_ms = at_ms.saturating_add(self.settle_ms);
+        if track.is_some() {
+            self.track_since_focus = true;
+        }
         let row = self.row_mut(scope);
         if let Some(t) = track {
             row.track = t;
@@ -544,6 +554,18 @@ impl ScopeBelief {
         }
     }
 
+    /// ADR-295(レビュー要修正1): フォーカス中のスコープの追跡の段階のうち、**今のフォーカスへ移ってから打鍵で書かれたもの**。
+    /// 移ってから打鍵が無ければ `Stage::None`(戻った窓に残る古い段階は入力中の証拠にしない)。`view().track` は変えない
+    /// (予測の入力は今までどおりスコープの行の段階)。
+    #[must_use]
+    pub fn focused_stage_since_focus(&self) -> Stage {
+        if !self.track_since_focus {
+            return Stage::None;
+        }
+        self.focused
+            .map_or(Stage::None, |(k, _)| self.row(k).track.stage)
+    }
+
     /// フォーカス中のスコープに渡した窓の事実(まだ窓切替を受けていなければ `None`)。
     #[must_use]
     pub const fn focused_facts(&self) -> Option<WindowFacts> {
@@ -670,8 +692,8 @@ pub const fn is_table_key(vk: u16) -> bool {
 /// - 入力モードの観測は、`Unknown` 以外。
 /// - 打鍵の予測(`KeyEffectPredicted`)は写さない(Z は自分の読み出しを入力にした予測を別に受ける。
 ///   [`scope_event_of_prediction`])。窓切替も写さない(殻がスコープの鍵と窓の種類を添えて別に渡す)。
-/// - 半角英数トグルの出入りと、パニックリセットのローマ字の強制
-///   (`InputModeApplied` の `UserHalfWidthAlnumToggle`・`PanicReset`、適用できたときだけ)は入力モードの明示操作
+/// - 半角英数トグルの出入りと、パニックリセットのローマ字の強制、回復キーの内側の回復(ADR-294)
+///   (`InputModeApplied` の `UserHalfWidthAlnumToggle`・`PanicReset`・`RecoveryKey`、適用できたときだけ)は入力モードの明示操作
 ///   (ADR-282 §4.9 の表: belief の主張には入る。入らないのは drift・授権の根拠であり、ここではなく殻の側の規律)。
 /// - それ以外(キャッシュの復元・送信の結果・drift・上記以外の `InputModeApplied` など)は Z の belief に入れない
 ///   (キャッシュの復元と既定は観測ではない〈I7〉。他の `InputModeApplied` は §4.9 の表に無く、V1 では写さない)。
@@ -740,7 +762,59 @@ pub fn scope_event_of(
             track: None,
             at_ms,
         }),
+        // ADR-294: 回復キーの内側の回復。入力モードの明示操作で、追跡の変換モードもひらがなへ揃える(段階は変えない。
+        // 入力中の回復で段階を消さない)。旧の reduce も同じ形で `key_track.conv` を揃える。
+        ImeEvent::InputModeApplied {
+            mode,
+            strategy: InputModeApplyStrategy::RecoveryKey,
+            result: InputModeApplyResult::Applied,
+        } => mode_class_of(*mode).map(|m| ScopeEvent::Explicit {
+            open: None,
+            mode: Some(m),
+            track: Some(KeyTrack {
+                conv: Some(super::key_effect_predictor::Conv::C19),
+                ..view.track
+            }),
+            at_ms,
+        }),
         _ => None,
+    }
+}
+
+/// ADR-188/244 の直接観測(`[direct-follow]`、モードキー直後の窓の中の読み)の入力モードを Z の事象へ写す
+/// (issue #948・#949、BUG-240・241)。
+///
+/// ADR-282 §4.4 の信頼表で、読めない窓(tsf-native・imm32-unavailable)の GJI・MS-IME 本体の「ADR-188/244 の直接観測」は
+/// **モード軸のみ反証可**で、IMM 系(反証不可)とは別の列である。ところが殻は直接観測の入力モードを
+/// `InputModeObserved{ConvBitsInference}`(IMM 系)として dispatch するので、[`scope_event_of`] の写像では読めない窓で捨てられた。
+/// GJI では ADR-260 B1o(英数トグルの入力モードを予測せず直接観測に任せる)と組み合わさって Z だけが英数に追随せず(#948)、
+/// MS-IME 本体では ADR-244 D3 の直接観測によるトグルの手放しが Z に届かなかった(#949)。
+///
+/// 新しい信頼を足すものではない: v2.2 までの旧の belief(`ImeModel`)が受けていたモード軸の追随を Z に戻すだけ。
+/// 直接観測の読みを絞っているのは殻の `follow_direct_read_in_scope` の条件(`direct_watch_kind`: Imm32Unavailable の GJI・
+/// 同定済み MS-IME 本体で Mozc 系を除く〈BUG-219〉、監視窓 `direct_live`、R3〈awase が窓の後に書いていない〉、未確認の
+/// awase の書き込みの保持〈ADR-256〉、GJI の `press_axes`〈ADR-260 決定2〉、`read_open == Some(true)` のときだけ英数の軸を読む
+/// 〈`classify_direct_read`〉)で、さらに旧の reduce が受け入れた読みだけを渡す。読みの確かさの根拠は IME ごとに別で、
+/// GJI は ADR-260 の CI(run 38697868352、4 構成とも 1 文字目のずれ 0/180)、MS-IME 本体は ADR-244(S1 の 18 セルで食い違い 0、
+/// 86 窓で窓内の `(open, conv)` が一定)。BUG-223(a)・BUG-219 の「読めない窓の IMM の読み」(ポーリング・プローブ)とは別の経路で、
+/// それらは今までどおり [`scope_event_of`] で捨てる。開閉の軸は写さない(信頼表どおり)。`Unknown` は写さない。
+#[must_use]
+pub const fn scope_event_of_direct_mode_read(
+    mode: InputModeState,
+    source: ObservationSource,
+    confidence: ObservationConfidence,
+    at_ms: u64,
+) -> Option<ScopeEvent> {
+    match mode_class_of(mode) {
+        Some(m) => Some(ScopeEvent::Observed {
+            open: None,
+            mode: Some(m),
+            source,
+            confidence,
+            imm_family: false,
+            read_started_ms: at_ms,
+        }),
+        None => None,
     }
 }
 
@@ -1188,6 +1262,72 @@ mod tests {
         ));
     }
 
+    /// issue #948(BUG-240): GJI × 読めない窓で英数を押すと、ADR-260 B1o で予測は入力モードを持たない(開閉だけの明示操作)。
+    /// 直後の直接観測の英数の読みは、IMM 系の写像では捨てられるが、直接観測の写像では Z の入力モードを英数にする。
+    #[test]
+    fn direct_mode_read_reaches_z_in_unreadable_windows_but_imm_mapping_does_not() {
+        let mut z = ScopeBelief::new(170);
+        focus(&mut z, 2, UNREADABLE, 0);
+        explicit(&mut z, true, 10);
+        // 英数の打鍵(B1o: 開閉だけ、入力モードの予測なし)。
+        z.evolve(ScopeEvent::Explicit {
+            open: Some(true),
+            mode: None,
+            track: None,
+            at_ms: 1000,
+        });
+        let observed = ImeEvent::InputModeObserved {
+            mode: InputModeState::ObservedEisu,
+            source: ObservationSource::ConvBitsInference,
+            confidence: ObservationConfidence::Medium,
+        };
+        let imm = scope_event_of(&observed, &z.view(), 0, 1025).unwrap();
+        z.evolve(imm);
+        assert!(
+            kana_on(z.view().open, z.view().input_mode),
+            "IMM 系の写像は読めない窓で捨てる(BUG-223(a)・BUG-219 を壊さない)"
+        );
+        let direct = scope_event_of_direct_mode_read(
+            InputModeState::ObservedEisu,
+            ObservationSource::ConvBitsInference,
+            ObservationConfidence::Medium,
+            1025,
+        )
+        .unwrap();
+        z.evolve(direct);
+        assert_eq!(z.view().input_mode, InputModeState::ObservedEisu);
+        assert!(z.view().open, "開閉の軸は写さない");
+        assert!(!kana_on(z.view().open, z.view().input_mode));
+        // もう一度英数を押してかなへ戻った読みにも追随する。
+        z.evolve(ScopeEvent::Explicit {
+            open: Some(true),
+            mode: None,
+            track: None,
+            at_ms: 2000,
+        });
+        z.evolve(
+            scope_event_of_direct_mode_read(
+                InputModeState::AssumedRomaji {
+                    reason: AssumedReason::ImmBridgeBroken,
+                },
+                ObservationSource::ConvBitsInference,
+                ObservationConfidence::Medium,
+                2025,
+            )
+            .unwrap(),
+        );
+        assert!(kana_on(z.view().open, z.view().input_mode));
+        assert_eq!(
+            scope_event_of_direct_mode_read(
+                InputModeState::Unknown,
+                ObservationSource::ConvBitsInference,
+                ObservationConfidence::Medium,
+                3000,
+            ),
+            None
+        );
+    }
+
     /// ADR-282 §4.9: パニックリセットは開の主張に入る。半角英数トグルの出入りは入力モードの主張に入る。
     /// 適用できなかった(`Skipped`)もの・§4.9 に無い手段の `InputModeApplied` は写さない。
     #[test]
@@ -1293,6 +1433,36 @@ mod tests {
     }
 
     /// `track: None` の明示操作は追跡を変えない(`Some` は置き換える)。
+    /// ADR-295(レビュー要修正1): スコープの行の段階は窓切替で残るが、入力中の証拠(`focused_stage_since_focus`)は、
+    /// 戻ってから打鍵が来るまで None。打鍵(`Track`・追跡つきの明示操作)が来れば行の段階を返す。
+    #[test]
+    fn stage_since_focus_ignores_stale_stage_left_in_a_scope_row() {
+        let typing = KeyTrack {
+            conv: None,
+            stage: Stage::Typing,
+        };
+        let mut z = ScopeBelief::new(170);
+        focus(&mut z, 1, READABLE, 0);
+        assert_eq!(z.focused_stage_since_focus(), Stage::None);
+        z.evolve(ScopeEvent::Track { track: typing });
+        assert_eq!(z.focused_stage_since_focus(), Stage::Typing);
+        focus(&mut z, 2, READABLE, 10);
+        focus(&mut z, 1, READABLE, 60_000);
+        assert_eq!(z.view().track.stage, Stage::Typing, "行の段階は残る(§4.5)");
+        assert_eq!(
+            z.focused_stage_since_focus(),
+            Stage::None,
+            "戻っただけでは入力中でない"
+        );
+        z.evolve(ScopeEvent::Explicit {
+            open: None,
+            mode: None,
+            track: Some(typing),
+            at_ms: 60_010,
+        });
+        assert_eq!(z.focused_stage_since_focus(), Stage::Typing);
+    }
+
     #[test]
     fn explicit_with_no_track_keeps_the_track() {
         use crate::state::key_effect_predictor::Conv;

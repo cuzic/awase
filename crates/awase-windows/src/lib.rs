@@ -25,6 +25,9 @@ pub use awase_ime_core::{indicator_evidence, journal, journal_policy, keymap, tu
 // 不具合報告のペイロードの組み立てなどは OS 非依存の `awase-bug-report` に移した（ADR-274 段階 1）。
 // `awase_windows::bug_report` の経路を変えないよう再公開する。
 pub use awase_bug_report::bug_report;
+// awase.exe のコマンドラインの解釈（純粋。値を持つオプションの区別・トレイの再起動の引数の引き継ぎと引用）。
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) mod cli_args;
 #[cfg_attr(not(windows), allow(dead_code))]
 pub mod clock;
 pub mod config_diagnostics;
@@ -56,7 +59,13 @@ pub use awase_scancode::{
 pub mod scancode_registry;
 pub mod scanmap;
 pub mod single_thread_cell;
+// 起動時の警告の表示文字列（issue #953）。呼び出し元（`app`・`tray`）は `#[cfg(windows)]`。
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) mod startup_warning_text;
 pub mod state;
+// ADR-294 段階2: トレイの再起動の後始末・宛先の窓が無いときの belief の扱いの判断（純粋）。呼び出し元は `#[cfg(windows)]`。
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) mod tray_recovery;
 #[cfg(windows)]
 pub mod vk_windows;
 
@@ -315,6 +324,11 @@ pub const TIMER_FOCUS_SWITCH_HOLD: usize = 115;
 /// 張り直す。保持の解放(確定・期限・上限・フォーカス変化・panic・設定再読み込み)でも必ず kill される
 /// (`runtime/key_effect_open_hold.rs`)。
 pub const TIMER_KEY_EFFECT_OPEN_HOLD: usize = 116;
+/// ADR-294 決定8: トレイの「状態をリセット」で控えた窓を前面に戻した後、スコープがその窓になるのを待つ期限のタイマー ID。
+///
+/// 一発タイマーで、ハンドラ冒頭で自ら `kill` する。期間は既存の `tuning::FOCUS_SWITCH_HOLD_MAX_MS` を流用する(新しい定数は
+/// 足さない)。待ちの解放(書く・諦める・次のリセット)でも必ず kill される(`runtime/recovery_key.rs`)。
+pub const TIMER_TRAY_RESET_FOREGROUND: usize = 117;
 
 // ── Windows メッセージ定数 ──────────────────────────────────────────────────────
 
@@ -381,6 +395,11 @@ pub const WM_HOOK_IME_MODE_DIAGNOSTIC: u32 = windows::Win32::UI::WindowsAndMessa
 /// (`ReleaseReason::code`)。`hold_id` が今の保持と一致するときだけ解放する。
 #[cfg(windows)]
 pub const WM_RESUME_HOLD_DONE: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 29;
+/// ADR-294 段階2: トレイから再起動された新しいプロセスが、メッセージループが動き出した後に状態をリセットする合図
+/// (`bootstrap::run_all` がループの前に 1 回だけ投函する)。wparam = 控えた窓のプロセス ID、lparam = 古いプロセスが控えた窓
+/// (`0` は無し)。
+#[cfg(windows)]
+pub const WM_TRAY_RESTART_RECOVERY: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 32;
 // ── RawKeyEventExt ───────────────────────────────────────────────────────────────
 
 /// `RawKeyEvent` の SendInput 再注入ヘルパー。
@@ -398,7 +417,10 @@ pub trait RawKeyEventExt {
 // Win32 の定義とずれていないことをコンパイル時に固定する（ADR-253）。
 #[cfg(windows)]
 const _: () = {
-    use windows::Win32::UI::Input::KeyboardAndMouse::{KEYEVENTF_KEYUP, KEYEVENTF_UNICODE};
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE,
+    };
+    assert!(vk::REINJECT_FLAG_EXTENDEDKEY == KEYEVENTF_EXTENDEDKEY.0);
     assert!(vk::REINJECT_FLAG_KEYUP == KEYEVENTF_KEYUP.0);
     assert!(vk::REINJECT_FLAG_UNICODE == KEYEVENTF_UNICODE.0);
 };
@@ -415,7 +437,11 @@ impl RawKeyEventExt for RawKeyEvent {
 
         let is_keyup = matches!(self.event_type, KeyEventType::KeyUp);
         // VK_PACKET は文字が wScan に載るので UNICODE で送り直す（ADR-253、BUG-198）。
-        let (w_vk, w_scan, flags) = vk::reinject_key_spec(self.vk_code, self.scan_code.0, is_keyup);
+        // 拡張キー（矢印・Del など）は元の scan と EXTENDEDKEY で送り直す（BUG-238、issue #943）。Alt なりすまし
+        // （ADR-255）は vk を親指キーへ書き換えているので、右 Alt の拡張の印をその vk に付けない。
+        let extended = self.extended && !self.impersonated;
+        let (w_vk, w_scan, flags) =
+            vk::reinject_key_spec(self.vk_code, self.scan_code.0, extended, is_keyup);
 
         let input = INPUT {
             r#type: INPUT_KEYBOARD,

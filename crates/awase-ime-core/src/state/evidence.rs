@@ -577,6 +577,7 @@ mod tests {
             injected,
             foreign_ctrl: false,
             impersonated: false,
+            extended: false,
         }
     }
 

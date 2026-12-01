@@ -53,6 +53,10 @@ pub mod conv_classify;
 #[cfg_attr(not(windows), allow(dead_code))]
 pub mod eisu_candidate;
 pub mod eisu_recovery;
+// ADR-294: 回復キーの約束の判断の核（内側の回復と IME への書き込みの分離、入力中の証拠、ひらがなキーの既定）。
+pub mod recovery_key;
+// ADR-295: 入力中かもしれない証拠(ADR-294 と同じ式)と、入力中の IMM 系の閉の読みを保留する判断の核。
+pub mod composition_evidence;
 pub mod snapshot_input_mode;
 // ADR-163 TH1a: `crate::ime::ConvAfterOpen` の ungated ミラー。将来の
 // actuation 決定出力が Windows-gated 型を state 層へ持ち込まないための境界型。

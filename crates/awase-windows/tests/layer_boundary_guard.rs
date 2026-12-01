@@ -524,6 +524,7 @@ const CORE_MODULES: &[&str] = &[
     "app_suppression",
     "applied_mirror_plan",
     "belief",
+    "composition_evidence",
     "conv_after_open",
     "conv_classify",
     "conv_mode",
@@ -533,6 +534,7 @@ const CORE_MODULES: &[&str] = &[
     "drift_plan",
     "eisu_candidate",
     "eisu_recovery",
+    "recovery_key",
     "event_origin",
     "evidence",
     "explicit_press",
@@ -602,7 +604,10 @@ const CORE_MODULES: &[&str] = &[
 
 /// ungated だが現状 Tier-2 の規則に違反するファイルと、その理由。直したら `CORE_MODULES` へ移す
 /// （`core_modules_violation_list_is_not_stale` が、違反が消えたのに残っているものを失敗させる）。
-const NOT_CORE_MODULES: &[(&str, &str)] = &[];
+const NOT_CORE_MODULES: &[(&str, &str)] = &[(
+    "recovery_key_tests",
+    "ADR-294 の性質テスト(#[cfg(test)] だけ、殻の crate の awase-windows/src/state/)。配列 nicola.yab をファイルから読む",
+)];
 
 /// 文字列リテラルの中身を落とす（`"..."` → `""`）。ログ文言に `std::fs` 等が出ても誤検出しない。
 /// 生文字列・複数行文字列は扱わない。

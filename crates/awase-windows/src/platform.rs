@@ -1268,6 +1268,12 @@ impl WindowsPlatform {
 
     // ── フォーカス委譲メソッド ──
 
+    /// 与えた窓の IME 制御プロファイル（ADR-294 決定8、トレイのリセットの対象の窓）。
+    #[must_use]
+    pub fn app_profile_for_hwnd(&self, hwnd: windows::Win32::Foundation::HWND) -> AppImeProfile {
+        self.focus.profile_for_hwnd(hwnd)
+    }
+
     /// フォーカス中アプリの IME 制御プロファイルを返す。
     #[must_use]
     pub const fn current_app_profile(&self) -> AppImeProfile {

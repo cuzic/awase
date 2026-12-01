@@ -32,6 +32,7 @@ use crate::{
     WM_EXECUTE_EFFECTS, WM_HOOK_IME_MODE_DIAGNOSTIC, WM_IME_KIND_CHANGED,
     WM_INDICATOR_GLYPH_PUSH_NOTIFY, WM_INDICATOR_GLYPH_READ, WM_KANA_LOCK_WARNING_CHANGED,
     WM_KEY_FROM_HOOK, WM_PANIC_RESET, WM_RELOAD_CONFIG, WM_RESUME_HOLD_DONE,
+    WM_TRAY_RESTART_RECOVERY,
 };
 
 // ── 定数 ──
@@ -147,13 +148,22 @@ impl StartupDiagnostics {
             tracing::info!("同じ警告を前回すでに通知したため、トレイ通知は省略します");
             return;
         }
+        // 件数だけでなく警告そのものを出す（issue #953）。全文はトレイメニューの「起動時の警告を見る」。
+        let text = crate::startup_warning_text::balloon_text(&self.warnings);
         let _ = with_app(|app| {
-            app.show_tray_balloon(
-                "awase",
-                &format!("{}件の警告があります", self.warnings.len()),
-            );
+            app.show_tray_balloon("awase", &text);
         });
     }
+}
+
+/// 直近の起動時（または設定の再読み込み時）の警告の一覧。トレイメニューの
+/// 「起動時の警告を見る」が使う（issue #953）。`LAST_BALLOON_WARNINGS` は `report` のたびに
+/// 今回の警告で置き換わる（警告が無くなれば空になる）ので、これが「いまの警告」になる。
+pub(crate) fn startup_warnings() -> Vec<String> {
+    LAST_BALLOON_WARNINGS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone()
 }
 
 /// `RegisterHotKey` の RAII ガード。Drop 時に `UnregisterHotKey` を呼ぶ。
@@ -210,20 +220,15 @@ fn load_config() -> Result<AppConfig> {
     Ok(config)
 }
 
-/// CLI引数でconfigパスが明示されていればそれを返す（`--flag`/`--flag value`
-/// 形式はスキップ）。`find_config_path()`とは独立して使う——`find_config_path`
+/// CLI引数でconfigパスが明示されていればそれを返す（オプションとその値は
+/// スキップ）。`find_config_path()`とは独立して使う——`find_config_path`
 /// 自体は複数の呼び出し元から使われる副作用のないヘルパーに保つため
 /// （ADR-178 v14 opusレビュー M1対応）。
 pub(super) fn cli_arg_config_path() -> Option<PathBuf> {
-    let mut args = std::env::args().skip(1);
-    while let Some(arg) = args.next() {
-        if arg.starts_with("--") {
-            let _ = args.next(); // value をスキップ
-            continue;
-        }
-        return Some(PathBuf::from(arg));
-    }
-    None
+    // 値を持つオプション（`--exit-after`・`--restarted-from-tray`）と持たないオプション（`--debug`）を区別する
+    // （`crate::cli_args::option_value_count`。以前は `--debug config.toml` でパスを読み飛ばした、PR #968 のレビュー）。
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    crate::cli_args::config_path_arg(&args).map(PathBuf::from)
 }
 
 /// 設定ファイルのパスを探索する。**副作用を持たない**（ADR-178 v14 opusレビュー
@@ -296,6 +301,19 @@ pub(super) fn ensure_default_layouts_exist(layouts_dir_raw: &str) {
     let target_dir = exe_dir.join(layouts_dir_raw);
     if let Err(e) = awase::config::ensure_layouts_exist(&target_dir) {
         tracing::warn!("Failed to create default layout files: {e}");
+    }
+    // BUG-236: 過去の同梱配列(無シフト右下が '／')は、出力が変わらないよう '・' に揃える。
+    for (path, result) in awase::config::migrate_bundled_layouts_bug236(&target_dir) {
+        match result {
+            Ok(()) => tracing::info!(
+                "[layout] BUG-236: 過去の同梱配列の無シフト右下を '・' に書き換えた: {}",
+                path.display()
+            ),
+            Err(e) => tracing::warn!(
+                "[layout] BUG-236: 過去の同梱配列の書き換えに失敗: {}: {e}",
+                path.display()
+            ),
+        }
     }
 }
 
@@ -660,6 +678,13 @@ pub(crate) fn dispatch_engine_message(
         },
         WM_RELOAD_CONFIG => {
             message_handlers::handle_wm_reload_config();
+        }
+        // ADR-294 段階2: トレイから再起動された新しいプロセスの、ループの開始後の状態のリセット（起動時に 1 回だけ投函される）。
+        WM_TRAY_RESTART_RECOVERY => {
+            let (pid, hwnd) = (wparam.0, lparam.0);
+            with_app_or_repost_with(WM_TRAY_RESTART_RECOVERY, pid, hwnd, |app| {
+                message_handlers::handle_wm_tray_restart_recovery(app, pid as u32, hwnd);
+            });
         }
         WM_COMMAND => unsafe {
             message_handlers::handle_wm_command(wparam);

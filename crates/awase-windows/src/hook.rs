@@ -1506,6 +1506,7 @@ fn build_raw_key_event(
     timestamp: Timestamp,
     foreign_ctrl: bool,
     impersonated: bool,
+    extended: bool,
 ) -> RawKeyEvent {
     use crate::vk::VkCodeExt;
     RawKeyEvent {
@@ -1530,6 +1531,7 @@ fn build_raw_key_event(
         press_id,
         foreign_ctrl,
         impersonated,
+        extended,
     }
 }
 
@@ -2133,6 +2135,8 @@ unsafe extern "system" fn hook_callback(ncode: i32, wparam: WPARAM, lparam: LPAR
         callback_ts,
         foreign_ctrl,
         impersonated,
+        // BUG-238(issue #943): 再注入で KEYEVENTF_EXTENDEDKEY を付けるため、拡張キーの印を持たせる。
+        (kb.flags.0 & LLKHF_EXTENDED) != 0,
     );
 
     // opus round2 M2': 入口（`hook_callback`冒頭）のガードは、これから

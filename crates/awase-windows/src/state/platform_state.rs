@@ -76,6 +76,19 @@ pub struct ImeStateHub {
     /// 既定は常に不明（テスト・閉ループ）。
     foreground_scope_source: fn() -> crate::state::foreground_scope::ForegroundScope,
 
+    /// ADR-295: 閉の読みの保留に使う OS 側の事実(IME が GJI 系か・観測の composing・GJI の候補窓・直近の GJI の書き込み)の
+    /// 読み口。引数は今の tick(ms)。実機は殻(`shell.rs`)が TSF の観測を読む関数を渡す。既定は全部偽(IME 不明 = 保留しない。
+    /// テスト・閉ループ)。追跡の段階(旧・Z)はハブ自身が持つので、[`Self::composition_evidence_at`] が埋める。
+    composition_source: fn(u64) -> crate::state::composition_evidence::OsCompositionFacts,
+    /// ADR-295 U3: 保留した閉の読みの journal に添える窓のクラス名・スレッドの ID の読み口(引数は窓のハンドル)。
+    /// 実機は殻が渡す。既定は取れない(`(None, None)`)。保留したときだけ呼ぶ。
+    window_identity_source: fn(usize) -> (Option<String>, Option<u32>),
+    /// ADR-295: 起動から保留した閉の読みの数(診断・閉ループのハーネスの仕分け用。判断には使わない)。
+    closed_reads_held: u64,
+    /// ADR-295 決定1⁗: 直近の窓切替(`FocusChanged`)のときの GJI の候補窓の SHOW の通番。これと今の通番が同じなら、候補窓の
+    /// 可視は前の窓から残ったもので、閉の保留の証拠に数えない。
+    candidate_show_seq_at_focus: Option<u32>,
+
     /// エンジンが明示的 IME ON/OFF を適用した最終時刻 (tick_ms)。0 = 未操作。
     ///
     /// `handle_engine_set_open` が実際に apply を実行したときに更新される。
@@ -101,6 +114,11 @@ pub struct ImeStateHub {
     /// 明示意図の優先読み取りに使う。`issue_open_warrant()` への配線は
     /// まだ無く、Phase 3 本体のスコープ。
     intent_store: super::intent_store::IntentStore,
+
+    /// ADR-294 決定2(U1)・決定9: awase の回復キーが出した `SetOpen` の押下 ID と向き(開く方向は開、閉じる方向〈Ctrl+無変換〉は
+    /// 閉)。`dispatch_set_open` がこの押下のこの向きだけ、実質 TSF ネイティブの窓でも `applied` の already-matched 省略をしない
+    /// (他の押下は ADR-208 L3' の A/B 待ちのまま)。
+    recovery_press: Option<(awase::types::PressId, bool)>,
 
     /// 無変換/変換の生キーを IME 側へ通過させた直後だけ有効な一回マーク。
     ///
@@ -185,7 +203,31 @@ pub(crate) struct ImePollState {
 /// `state/drift_correction.rs` へ移した（Linux ホストのテストから判定本体を呼ぶため）。
 pub(crate) use super::drift_correction::DriftCorrection;
 
+/// ADR-295: 保留するかを判断する閉の読み 1 件の事実(journal の記録にも使う)。
+#[derive(Clone, Copy)]
+struct HeldReadFacts {
+    /// 経路(`observed` / `direct-follow` / `external-change`)。
+    via: &'static str,
+    source: ObservationSource,
+    confidence: ObservationConfidence,
+    /// 観測が持つ窓(無ければ今のフォーカス、どちらも無ければ `NULL`)。
+    hwnd: HwndId,
+    /// この読み自身の conv(直接観測の窓だけが持つ)。
+    read_conv: Option<u32>,
+    /// 呼び出し側が IME を同定して渡すとき(直接観測の窓)。`None` は OS 側の読み口の値を使う。
+    gji_family_hint: Option<bool>,
+}
+
 /// ADR-283 G2(観測のみ、2026-10-28 Opus レビューを受けて直接配線から戻した): 字形(タスクバーの入力インジケーター)を
+/// `ImeStateHub::dispatch_event_with_scope` が候補 Z へ事象をどう渡すか(issue #948・#949)。
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ScopeRoute {
+    /// 既定: `scope_belief::scope_event_of` で写して渡し、旧と比べる。
+    Mapped,
+    /// 渡さず比べない。呼び出し元が旧の reduce の結果を見てから `scope_shadow_after_dispatch` で渡す。
+    Deferred,
+}
+
 /// 候補 Z([`ImeStateHub::scope_shadow`])の証拠に入れたら、という**試算専用**の方針。本番の `scope_shadow` には付けない
 /// ([`ImeStateHub::scope_shadow_glyph_preview`] がこの方針を付けたクローンで試算するだけ)。
 ///
@@ -224,10 +266,17 @@ impl ImeStateHub {
             last_user_explicit_off_ms: 0,
             last_user_explicit_off_pid: 0,
             foreground_scope_source: || crate::state::foreground_scope::ForegroundScope::INVALID,
+            composition_source: |_| {
+                crate::state::composition_evidence::OsCompositionFacts::default()
+            },
+            window_identity_source: |_| (None, None),
+            closed_reads_held: 0,
+            candidate_show_seq_at_focus: None,
             last_explicit_ime_action_ms: 0,
             press_axes: None,
             conv_read_ok_scope: None,
             intent_store: super::intent_store::IntentStore::default(),
+            recovery_press: None,
             mode_key_pass_mark: ModeKeyPassLatch::new(),
             external_change_watch: super::external_change_watch::ExternalChangeWatch::new(),
             last_external_change_ms: 0,
@@ -260,6 +309,27 @@ impl ImeStateHub {
     ///
     /// 閉ループのハーネス（`tests/support/harness.rs`）からも呼ぶ。本番の呼び出し元は crate 内だけ。
     pub fn dispatch_event(&mut self, event: ImeEvent, tick_ms: TickMs) {
+        self.dispatch_event_with_scope(event, tick_ms, ScopeRoute::Mapped);
+    }
+
+    /// [`Self::dispatch_event`] の本体。`route` が [`ScopeRoute::Deferred`] なら、候補 Z へは何も渡さず比較もしない
+    /// (呼び出し元が旧の reduce の結果を見てから [`Self::scope_shadow_after_dispatch`] で渡す)。issue #948・#949 の
+    /// 直接観測の入力モードの読み(`follow_direct_read_in_scope`)だけが使う(`architecture_guard` が 1 件に固定)。
+    fn dispatch_event_with_scope(&mut self, event: ImeEvent, tick_ms: TickMs, route: ScopeRoute) {
+        // ADR-295: 入力中・変換中の IMM 系の「閉」の読みは、旧の belief にも候補 Z にも入れない(記録もしない)。
+        if let ImeEvent::ObserverReported(o) = &event {
+            let read = HeldReadFacts {
+                via: "observed",
+                source: o.source(),
+                confidence: o.confidence(),
+                hwnd: o.hwnd(),
+                read_conv: None,
+                gji_family_hint: None,
+            };
+            if self.holds_closed_read_while_composing(o.open(), tick_ms.0, read) {
+                return;
+            }
+        }
         // ユーザー明示の IME OFF/ON を永続タイムスタンプに反映する。
         // FocusChanged で last_intent がクリアされても guard が機能し続けるよう、
         // ImeStateHub 側で独自に保持する。
@@ -292,10 +362,7 @@ impl ImeStateHub {
         ) {
             self.external_change_watch.clear_awase_writes();
         }
-        // ADR-260 決定1: 読みが効く窓かの記録は、フォーカスを得てからの読みだけを数える（FocusChanged で失効）。
-        if matches!(event, ImeEvent::FocusChanged { .. }) {
-            self.conv_read_ok_scope = None;
-        }
+        self.reset_window_facts_on_focus_changed(&event, tick_ms);
         // ADR-268 D1: 共有メモリの同じ報告の繰り返し（TTL を延ばすための毎 tick の報告）は、reduce はするが journal には書かない。
         let repeated_mozc_shm = match &event {
             ImeEvent::ObserverReported(o) if o.source() == ObservationSource::MozcShm => {
@@ -306,7 +373,10 @@ impl ImeStateHub {
             }
             _ => false,
         };
-        let (scope_event, compare) = self.scope_shadow_map(&event, tick_ms);
+        let (scope_event, compare) = match route {
+            ScopeRoute::Mapped => self.scope_shadow_map(&event, tick_ms),
+            ScopeRoute::Deferred => (None, false),
+        };
         let time = self
             .event_log
             .record_at(&event, tick_ms, self.clock.now_instant());
@@ -320,6 +390,19 @@ impl ImeStateHub {
             });
         }
         self.scope_shadow_after_dispatch(scope_event, compare, tick_ms);
+    }
+
+    /// 窓切替(`FocusChanged`)で、窓ごとに控える事実を新しい窓の値にする(`dispatch_event_with_scope` から切り出した)。
+    fn reset_window_facts_on_focus_changed(&mut self, event: &ImeEvent, tick_ms: TickMs) {
+        // ADR-260 決定1: 読みが効く窓かの記録は、フォーカスを得てからの読みだけを数える（FocusChanged で失効）。
+        if matches!(event, ImeEvent::FocusChanged { .. }) {
+            self.conv_read_ok_scope = None;
+        }
+        // ADR-295 決定1⁗: この窓に入った時点の候補窓の SHOW の通番を控える。
+        if matches!(event, ImeEvent::FocusChanged { .. }) {
+            self.candidate_show_seq_at_focus =
+                Some((self.composition_source)(tick_ms.0).gji_candidate_show_seq);
+        }
     }
 
     /// ADR-282 V1: 事象を候補 Z の shadow へ写す(観測のみ。写す前の Z の読み出しと、今のフォーカスの世代で決める)。
@@ -773,6 +856,23 @@ impl ImeStateHub {
         accepted: crate::state::probe_admission::AcceptedObservation,
         scope: crate::state::foreground_scope::ForegroundScope,
     ) -> Option<bool> {
+        // ADR-295: 入力中の閉の読みは監視窓にも照合しない(基準値・直近の読みを動かさず、入力の終了後の読みで変化を見る)。
+        if read == Some(false)
+            && self.holds_closed_read_while_composing(
+                false,
+                now_ms,
+                HeldReadFacts {
+                    via: "external-change",
+                    source: ObservationSource::ObserverPoll,
+                    confidence: ObservationConfidence::Medium,
+                    hwnd: self.shadow_model.current_focus().unwrap_or(HwndId::NULL),
+                    read_conv: None,
+                    gji_family_hint: None,
+                },
+            )
+        {
+            return None;
+        }
         let verdict = self.external_change_watch.observe(
             scope,
             now_ms,
@@ -891,6 +991,25 @@ impl ImeStateHub {
         if let (crate::state::ime_kind::ImeKindId::Gji, Some((_, axes))) = (kind, press_axes) {
             follow = super::external_change_watch::mask_follow_by_press_axes(follow, axes);
         }
+        // ADR-295(BUG-219 型): 入力中の閉の追随は、観測の記録だけでなく意図の削除・`desired_open` の揃え
+        // (`pass_through_observed`)もしない。開閉の軸だけを外し、入力モードの軸は今までどおり。
+        if follow.open == Some(false)
+            && self.holds_closed_read_while_composing(
+                false,
+                now_ms,
+                HeldReadFacts {
+                    via: "direct-follow",
+                    source: ObservationSource::ObserverPoll,
+                    confidence: ObservationConfidence::Medium,
+                    hwnd: self.shadow_model.current_focus().unwrap_or(HwndId::NULL),
+                    read_conv,
+                    // 直接観測の窓は呼び出し側が IME を同定して渡す(GJI 系・同定済み MS-IME 本体)。
+                    gji_family_hint: Some(matches!(kind, crate::state::ime_kind::ImeKindId::Gji)),
+                },
+            )
+        {
+            follow.open = None;
+        }
         if follow.is_none() {
             return None;
         }
@@ -909,20 +1028,37 @@ impl ImeStateHub {
                     reason: awase::engine::AssumedReason::ImmBridgeBroken,
                 }
             };
-            self.dispatch_event(
+            // issue #948・#949(BUG-240・241): 候補 Z へは既定の写像(IMM 系として読めない窓で捨てる)を通さず、旧の reduce が
+            // 受け入れたときだけ直接観測の事象として渡す(下)。
+            self.dispatch_event_with_scope(
                 ImeEvent::InputModeObserved {
                     mode,
                     source: ObservationSource::ConvBitsInference,
                     confidence: ObservationConfidence::Medium,
                 },
                 tick_ms,
+                ScopeRoute::Deferred,
             );
             // ADR-260（Opus レビュー R1）: reduce の fence（`KEY_EFFECT_SETTLE_MS`）が、前の打鍵から持ち越された未照合の
             // 入力モードの予測を理由に、この観測を拒否することがある。その軸は「採った」ことにしない（戻り値・ログ・
             // ADR-245 の持続トグルの手放しが、実際には動いていない belief を前提にしないため）。窓が続く間の次の読みで採られる。
-            if (self.input_mode() == InputModeState::ObservedEisu) != eisu {
+            let accepted = (self.input_mode() == InputModeState::ObservedEisu) == eisu;
+            if !accepted {
                 follow.eisu = None;
             }
+            // Z も旧と同じ読みだけを受ける(旧が拒否した読みで Z だけがかなへ戻ると、持続トグルの手放し
+            // 〈`should_abandon_on_observed_follow`〉が動かずトグルが残る。PR #960 Opus レビュー 3)。
+            let scope_event = if accepted {
+                crate::state::scope_belief::scope_event_of_direct_mode_read(
+                    mode,
+                    ObservationSource::ConvBitsInference,
+                    ObservationConfidence::Medium,
+                    tick_ms.0,
+                )
+            } else {
+                None
+            };
+            self.scope_shadow_after_dispatch(scope_event, true, tick_ms);
         }
         if follow.is_none() {
             return None;
@@ -1351,6 +1487,129 @@ impl ImeStateHub {
     ) -> Self {
         self.foreground_scope_source = source;
         self
+    }
+
+    /// ADR-295: 閉の読みの保留に使う OS 側の事実の読み口を差し替える。実機は殻(`shell.rs`)が渡す。
+    ///
+    /// 閉ループのハーネス（`tests/support/harness.rs`）も、格子の IME(GJI 系か)を渡すために呼ぶ。本番の呼び出し元は crate 内だけ。
+    #[must_use]
+    pub fn with_composition_source(
+        mut self,
+        source: fn(u64) -> crate::state::composition_evidence::OsCompositionFacts,
+    ) -> Self {
+        self.composition_source = source;
+        self
+    }
+
+    /// ADR-295 U3: 保留した閉の読みの journal に添える窓のクラス名・スレッドの読み口を差し替える。実機は殻(`shell.rs`)が渡す。
+    #[must_use]
+    pub(crate) fn with_window_identity_source(
+        mut self,
+        source: fn(usize) -> (Option<String>, Option<u32>),
+    ) -> Self {
+        self.window_identity_source = source;
+        self
+    }
+
+    /// ADR-295: 起動から保留した閉の読みの数(診断用。判断には使わない)。
+    ///
+    /// 閉ループのハーネス（`tests/support/harness.rs`）が、食い違いの仕分けで「実際に保留が起きたか」を見るために呼ぶ。
+    #[must_use]
+    pub const fn closed_reads_held(&self) -> u64 {
+        self.closed_reads_held
+    }
+
+    /// ADR-295: テスト用に OS 側の事実の読み口を差し替える。
+    #[cfg(test)]
+    pub(crate) fn set_composition_source_for_test(
+        &mut self,
+        source: fn(u64) -> crate::state::composition_evidence::OsCompositionFacts,
+    ) {
+        self.composition_source = source;
+    }
+
+    /// ADR-295(ADR-294 決定2 と同じ証拠): 今「入力中かもしれない」証拠。OS 側の読み口の値に、旧の belief と候補 Z の
+    /// 追跡の段階を足す。
+    /// 戻り値の `bool` は、使用中の IME が GJI 系と同定されているか(OS 側の読み口の値)。
+    pub(crate) fn composition_evidence_at(
+        &self,
+        now_ms: u64,
+    ) -> (
+        bool,
+        crate::state::composition_evidence::CompositionEvidence,
+    ) {
+        let os = (self.composition_source)(now_ms);
+        // 決定1⁗: 候補窓の可視は、今のフォーカスへ移ってから SHOW が来たときだけ数える(前の窓から残った可視を数えない)。
+        let candidate_fresh = crate::state::composition_evidence::candidate_shown_since_focus(
+            os.gji_candidate_show_seq,
+            self.candidate_show_seq_at_focus,
+        );
+        (
+            os.gji_family,
+            crate::state::composition_evidence::CompositionEvidence {
+                gji_candidate_visible: os.evidence.gji_candidate_visible && candidate_fresh,
+                tracked_stage: self.shadow_model.key_track().stage,
+                // レビュー要修正1: Z の段階は、今のフォーカスへ移ってから打鍵で書かれたものだけ(戻った窓の古い段階を数えない)。
+                z_tracked_stage: self.scope_shadow.focused_stage_since_focus(),
+                ..os.evidence
+            },
+        )
+    }
+
+    /// ADR-295: この開閉の読みを、入力中なので belief(旧・Z の両方)に入れず捨てるか。捨てるときはログと journal
+    /// (`JournalEntry::ClosedReadHeld`、U3)に残す。判断は核の `composition_evidence::holds_closed_read`。
+    fn holds_closed_read_while_composing(
+        &mut self,
+        open: bool,
+        now_ms: u64,
+        read: HeldReadFacts,
+    ) -> bool {
+        use crate::state::composition_evidence::{
+            holds_closed_read, is_held_imm_source, stage_label,
+        };
+        if open || !is_held_imm_source(read.source) {
+            return false;
+        }
+        let (os_gji_family, evidence) = self.composition_evidence_at(now_ms);
+        let gji_family = read.gji_family_hint.unwrap_or(os_gji_family);
+        if !holds_closed_read(read.source, open, gji_family, &evidence) {
+            return false;
+        }
+        self.closed_reads_held += 1;
+        // conv はこの読み自身の値だけ(直接観測の窓)。直前に観測した conv はここで読まない(ADR-239 の固定:
+        // `prev_conversion_mode()` を読む本番コードは予測の入力の 1 か所だけ)。
+        let conv = read.read_conv;
+        let (class, thread_id) = if read.hwnd == HwndId::NULL {
+            (None, None)
+        } else {
+            (self.window_identity_source)(read.hwnd.0)
+        };
+        tracing::info!(
+            "[hold-closed-composing] via={} source={:?} confidence={:?} hwnd={:#x} class={class:?} tid={thread_id:?} \
+             conv={conv:?} evidence={evidence:?}: 入力中の IMM 系の閉の読みを belief に入れない。入力の終了後の読みで決める (ADR-295)",
+            read.via,
+            read.source,
+            read.confidence,
+            read.hwnd.0,
+        );
+        self.journal.record(JournalEntry::ClosedReadHeld {
+            record: crate::journal::ClosedReadHeldRecord {
+                via: read.via,
+                source: format!("{:?}", read.source),
+                confidence: format!("{:?}", read.confidence),
+                hwnd: (read.hwnd != HwndId::NULL).then_some(read.hwnd.0 as u64),
+                class,
+                thread_id,
+                ime: "gji-family",
+                observed_composing: evidence.observed_composing,
+                tracked_stage: stage_label(evidence.tracked_stage),
+                z_tracked_stage: stage_label(evidence.z_tracked_stage),
+                gji_candidate_visible: evidence.gji_candidate_visible,
+                gji_recent_write: evidence.gji_recent_write,
+                conv,
+            },
+        });
+        true
     }
 
     /// 共有メモリ（`MozcShm`）の観測の `(開閉, 観測からの経過 ms, 失効済みか)`。観測が無ければ `None`。
@@ -1918,6 +2177,103 @@ impl ImeStateHub {
         self.shadow_model
             .observations
             .clear_on_focus_change(cur_fence);
+    }
+
+    /// ADR-294 決定2(U1)・決定9: 回復キーの押下を、書く向き(`open`: 開く方向は真、閉じる方向は偽)とともに控える
+    /// (`Decision::find_ime_set_open_press` の値)。
+    pub(crate) fn mark_recovery_press(&mut self, press: Option<awase::types::PressId>, open: bool) {
+        self.recovery_press = press.map(|p| (p, open));
+    }
+
+    /// `dispatch_set_open` から: この押下のこの向きの `SetOpen` が回復キーの書き込みか(一致したら控えを消費する)。
+    pub(crate) fn take_recovery_press(
+        &mut self,
+        press: Option<awase::types::PressId>,
+        open: bool,
+    ) -> bool {
+        let hit = press.is_some_and(|p| self.recovery_press == Some((p, open)));
+        if hit {
+            self.recovery_press = None;
+        }
+        hit
+    }
+
+    /// ADR-294（回復キー）の内側の回復のうち belief の部分: 旧の belief と候補 Z の両方を、明示操作として開・かなにする。
+    /// IME へは何も送らない（IME への書き込みは殻が入力中でないときだけ別に行う）。
+    ///
+    /// - 開: `UserImeSetIntent{Command}`（`write_set_open_request`、IntentStore には記録しない）。ただし旧・Z の両方が既に開で、
+    ///   どちらかの追跡が入力中の段階なら書かない（`UserImeSetIntent` は入力中の段階を消すので、入力中の回復で段階を消さない）。
+    ///   この窓に残る閉の明示意図（IntentStore）は消す（`effective_open()` で優先されるため。開の意図は授権に効くので残す）。
+    /// - かな: `InputModeApplied{RecoveryKey}`。旧の reduce と Z の写像（`scope_belief::scope_event_of`）の両方が受ける。
+    /// - 直後の idle-conv-check が古い英数の読みで戻さないよう、明示操作として打刻する（`note_explicit_ime_action`）。
+    ///
+    /// `overwrite_mode`(決定4′、`recovery_key::overwrites_input_mode`): 偽なら入力モードは書かない(閉の GJI が英数を
+    /// 保持すると分かっているとき。BUG-159)。
+    ///
+    /// 閉じる方向(`write.open == false`、決定9、Ctrl+無変換): 閉の明示意図(`UserImeSetIntent{Command}`)を必ず書く(旧・Z とも
+    /// 閉、追跡の段階を消す。閉じる方向は入力中でも IME へ書くので、決定7 と同じく段階を残さない)。この窓に残る開の明示意図
+    /// (IntentStore)は消す。入力モードは書かない。ADR-295(入力中の閉の保留)は IMM 系の観測の閉だけが対象で、この明示操作の
+    /// 閉はすぐ効く。
+    pub(crate) fn apply_recovery_belief(
+        &mut self,
+        tick_ms: TickMs,
+        write: crate::state::recovery_key::RecoveryBeliefWrite,
+    ) {
+        use crate::state::recovery_key::{recovery_writes_intent, stage_may_be_composing};
+        let open = write.open;
+        let z = self.scope_shadow.view();
+        // Z の段階は「今のフォーカスへ移った後」のものだけ(PR #967、ADR-295 決定1‴ と同じ規則)。
+        let composing_stage = stage_may_be_composing(self.shadow_model.key_track().stage)
+            || stage_may_be_composing(self.scope_shadow.focused_stage_since_focus());
+        // 決定7・決定9: IME へ書き込むとき(閉じる方向は常に)は必ず書く(`UserImeSetIntent` の reduce が旧・Z の追跡の段階を
+        // `None` に消す)。
+        if recovery_writes_intent(write, self.effective_open() && z.open, composing_stage) {
+            self.write_set_open_request(open, tick_ms);
+        }
+        // この窓に残る逆向きの明示意図(IntentStore)は消す(`effective_open()` で優先されるため。同じ向きの意図は授権に効くので残す)。
+        if let Some(hwnd) = self.shadow_model.current_focus() {
+            if self
+                .intent_store
+                .lookup(hwnd, tick_ms)
+                .is_some_and(|r| r.open != open)
+            {
+                self.intent_store.remove(hwnd);
+            }
+        }
+        // 入力モードは開く方向だけ書く(閉じる方向は書かない)。
+        if open && write.overwrite_mode {
+            self.dispatch_event(
+                ImeEvent::InputModeApplied {
+                    mode: crate::state::recovery_key::RECOVERED_MODE,
+                    strategy: InputModeApplyStrategy::RecoveryKey,
+                    result: InputModeApplyResult::Applied,
+                },
+                tick_ms,
+            );
+        }
+        self.note_explicit_ime_action(tick_ms);
+    }
+
+    /// ADR-294 決定3: 予測表に行が無いひらがなキーを開・ひらがなとみなす予測（`recovery_key::assumed_hiragana_prediction`）を、
+    /// 表の行と同じ形の旧の予測と候補 Z の事象（`scope_event_of_prediction` の明示操作）で返す（書かない。殻が表の予測と同じ
+    /// `apply_key_effect_prediction`・`scope_shadow_key` で反映する）。
+    pub(crate) fn assumed_hiragana_prediction_events(
+        &self,
+        tick_ms: TickMs,
+    ) -> (
+        crate::state::key_effect_predictor::Prediction,
+        crate::state::scope_belief::ScopeEvent,
+    ) {
+        use crate::state::recovery_key::assumed_hiragana_prediction;
+        let prediction = assumed_hiragana_prediction(self.shadow_model.key_track());
+        let z_view = self.scope_shadow.view();
+        let z_event = crate::state::scope_belief::scope_event_of_prediction(
+            true,
+            &assumed_hiragana_prediction(z_view.track),
+            &z_view,
+            tick_ms.0,
+        );
+        (prediction, z_event)
     }
 
     /// `ImeUpdate` を belief / shadow_model に反映する。
@@ -2917,6 +3273,8 @@ pub(crate) struct GateStore {
     /// BUG-173追補: `shadow_action` を持つ IME 系キーの最初の KeyDown の配送結果（scan_code, Suppress したか）。
     /// KeyUp を Down に揃えるためのラッチ（`key_effect_runtime::keyup_follows_keydown`）。
     pub shadow_key_down_disposition: Vec<(awase::types::ScanCode, bool)>,
+    /// ADR-294 決定6(U4(a)): 回復キーを続けて押したかの追跡。
+    pub recovery_repeat: crate::state::recovery_key::RecoveryRepeat,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2935,6 +3293,7 @@ impl GateStore {
             half_width_alnum: crate::state::half_width_alnum::HalfWidthAlnumState::default(),
             idle_conv_check_in_flight_since_ms: None,
             shadow_key_down_disposition: Vec::new(),
+            recovery_repeat: crate::state::recovery_key::RecoveryRepeat::default(),
         }
     }
 }
@@ -3067,6 +3426,28 @@ impl std::fmt::Display for FlipDiag {
             Some(ms) => write!(f, "since_last_mode_key={ms}ms"),
             None => write!(f, "since_last_mode_key=none"),
         }
+    }
+}
+
+impl PlatformState {
+    /// ADR-294（回復キー）の内側の回復のうち、`PlatformState` が持つ部分（belief・半角英数のトグル・戻り待ち・言語検出の由来）。
+    /// IME へは何も送らない。保持（focus_switch_hold 等）・raw-tsf-literal の連続カウント・`user_enabled` は殻
+    /// （`runtime/recovery_key.rs`）が解く。
+    ///
+    /// `belief`: awase が持つ回復キーは `Some(RecoveryBeliefWrite)`（[`ImeStateHub::apply_recovery_belief`]）。物理のひらがなキーは
+    /// `None`: belief は打鍵の予測（`KeyEffectPredicted`、Z は `scope_event_of_prediction`）だけで入れ、開の明示意図を書かない
+    /// （書くと `UserImeSetIntent` が予測〈`key_effect`〉を消して BUG-233 の保持と予測の柵が外れ、`last_intent` が drift
+    /// correction の授権になって awase が開を書く。PR #965 レビュー 1・2）。
+    pub(crate) fn apply_recovery_inner(
+        &mut self,
+        tick_ms: TickMs,
+        belief: Option<crate::state::recovery_key::RecoveryBeliefWrite>,
+    ) -> crate::state::half_width_alnum::RecoveryClear {
+        let cleared = self.gate.half_width_alnum.clear_for_recovery();
+        if let Some(write) = belief {
+            self.ime.apply_recovery_belief(tick_ms, write);
+        }
+        cleared
     }
 }
 
@@ -3854,6 +4235,7 @@ mod tests {
             injected: false,
             foreign_ctrl: false,
             impersonated: false,
+            extended: false,
         }
     }
 
@@ -5817,6 +6199,64 @@ mod tests {
         ));
     }
 
+    /// issue #948(BUG-240): GJI × 読めない窓(Chrome・Edge)で英数を押した直後の直接観測の英数の読みは、旧の belief だけでなく
+    /// 候補 Z(Engine が読む)の入力モードも英数にする。IMM 系の写像(読めない窓では捨てる)を通すと Z はかなのまま残り、
+    /// `asdf` が「うしてけ」になった。開閉の軸は Z へ写さない(ADR-282 §4.4 の信頼表)。
+    #[test]
+    fn follow_direct_read_moves_scope_belief_mode_in_unreadable_window() {
+        use crate::state::scope_belief::{kana_on, WindowFacts};
+        const UNREADABLE: WindowFacts = WindowFacts {
+            imm_trusted: false,
+            inherit_open_on_entry: false,
+            new_thread: false,
+            on_lean: true,
+        };
+        let mut ps = ps_for_test();
+        dispatch_focus_changed(&mut ps, TARGET_HWND, 1, 0);
+        ps.ime.scope_shadow_focus(7, UNREADABLE, TickMs(0));
+        ps.ime.scope_shadow_end_focus(TickMs(0));
+        dispatch_and_record_explicit_intent(&mut ps, true, 100);
+        let z = ps.ime.scope_shadow_view();
+        assert!(kana_on(z.open, z.input_mode), "前提: Z は開・かな");
+        ps.ime.arm_direct_external_change_watch_in_scope(
+            1000,
+            crate::state::external_change_watch::HoldAdmission::Unknown,
+            test_foreground_scope(),
+        );
+        let read = |ps: &mut PlatformState, open: bool, conv: u32, t: u64| {
+            ps.ime.follow_direct_read_in_scope(
+                Some(open),
+                Some(conv),
+                t,
+                TickMs(t),
+                follow_fence(),
+                crate::state::ime_kind::ImeKindId::Gji,
+                test_foreground_scope(),
+            )
+        };
+        assert_eq!(
+            read(&mut ps, true, 16, 1025),
+            Some(direct_follow(None, Some(true)))
+        );
+        assert_eq!(ps.ime.input_mode(), InputModeState::ObservedEisu);
+        let z = ps.ime.scope_shadow_view();
+        assert_eq!(
+            z.input_mode,
+            InputModeState::ObservedEisu,
+            "Z も英数に追随する(Engine が親指シフトを止める)"
+        );
+        assert!(!kana_on(z.open, z.input_mode));
+        assert_eq!(
+            read(&mut ps, true, 25, 1100),
+            Some(direct_follow(None, Some(false)))
+        );
+        let z = ps.ime.scope_shadow_view();
+        assert!(
+            kana_on(z.open, z.input_mode),
+            "かなへ戻った読みにも追随する"
+        );
+    }
+
     /// ADR-244 D4: MS-IME 本体は英数の軸（と「閉→開」の開閉）だけを採る。閉の読み（「開いているのに 0」の型を含む）では belief の開閉を
     /// 動かさず、トグル中（`ObservedEisu`）の NATIVE の読みでは英数を外す（BUG-186）。
     #[test]
@@ -5859,6 +6299,164 @@ mod tests {
             ps.ime.input_mode(),
             InputModeState::AssumedRomaji { .. }
         ));
+    }
+
+    /// BUG-241（issue #949）: 半角英数トグル中に、ADR-244 D3 の直接観測（MS-IME 本体・読めない窓）でかなへ追随したら、
+    /// Engine が読む候補Z（`general.belief_v2`）もかなへ戻ること。
+    ///
+    /// 修正前は失敗する: 追随が書く `InputModeObserved{ConvBitsInference}` は IMM 系の源で、候補Z は読めない窓
+    /// （`imm_trusted=false`）ではそれを捨てる（`scope_belief.rs::evolve` の `imm_family && !facts.imm_trusted`）。直接観測の
+    /// 追随は `direct_mode_key_watch_kind_for` が Imm32Unavailable の窓だけに限るので、この棄却は毎回起きる。旧 belief は
+    /// かなへ戻るのに Z は `eisu`（`z-explicit`）のまま残り、Engine が `Inactive(NotRomajiInput)` で固まった
+    /// （Outlook `_WwG`）。issue #948（GJI × Chrome、英数の読みを Z が捨てる）と同じ棄却条件。
+    /// ADR-294: 回復キーの内側の回復は、この窓に残る閉の明示意図（IntentStore、`effective_open()` で優先される）を消し、
+    /// 旧の belief を開・かなにする（消さないと TTL の間 IntentStore の閉が勝って Engine が戻らない）。開の明示意図は残す。
+    #[test]
+    fn adr294_recovery_belief_drops_a_closed_intent_store_row_and_keeps_an_open_one() {
+        let mut ps = ps_for_test();
+        dispatch_focus_changed(&mut ps, TARGET_HWND, 1, BASE_TICK);
+        dispatch_and_record_explicit_intent(&mut ps, false, BASE_TICK + 10);
+        assert!(!ps.ime.effective_open(), "前提: 閉の明示意図");
+        ps.ime.apply_recovery_belief(
+            TickMs(BASE_TICK + 20),
+            crate::state::recovery_key::RecoveryBeliefWrite {
+                open: true,
+                overwrite_mode: true,
+                ime_write: true,
+            },
+        );
+        assert!(ps.ime.effective_open());
+        assert!(ps.ime.input_mode().is_romaji_capable());
+        assert!(ps
+            .ime
+            .intent_store
+            .lookup(TARGET_HWND, TickMs(BASE_TICK + 20))
+            .is_none());
+
+        let mut ps = ps_for_test();
+        dispatch_focus_changed(&mut ps, TARGET_HWND, 1, BASE_TICK);
+        dispatch_and_record_explicit_intent(&mut ps, true, BASE_TICK + 10);
+        ps.ime.apply_recovery_belief(
+            TickMs(BASE_TICK + 20),
+            crate::state::recovery_key::RecoveryBeliefWrite {
+                open: true,
+                overwrite_mode: true,
+                ime_write: true,
+            },
+        );
+        assert!(
+            ps.ime
+                .intent_store
+                .lookup(TARGET_HWND, TickMs(BASE_TICK + 20))
+                .is_some_and(|r| r.open),
+            "開の明示意図は授権に効くので残す"
+        );
+    }
+
+    /// ADR-294 決定9(PR #969 のレビュー 推奨2): 閉じる方向の回復キー(Ctrl+無変換)は、この窓の IntentStore に残る開の明示意図
+    /// (chord フィルタで Engine の閉が IntentStore に記録されなかった場合など)を消し、`effective_open()` を偽にする(IntentStore の
+    /// 行は `effective_open()` で優先されるので、残すと閉の明示操作が効かない)。閉の明示意図は残す。
+    #[test]
+    fn adr294_close_recovery_drops_an_open_intent_store_row() {
+        let close = crate::state::recovery_key::RecoveryBeliefWrite {
+            open: false,
+            overwrite_mode: false,
+            ime_write: true,
+        };
+        let mut ps = ps_for_test();
+        dispatch_focus_changed(&mut ps, TARGET_HWND, 1, BASE_TICK);
+        dispatch_and_record_explicit_intent(&mut ps, true, BASE_TICK + 10);
+        assert!(ps.ime.effective_open(), "前提: 開の明示意図");
+        ps.ime.apply_recovery_belief(TickMs(BASE_TICK + 20), close);
+        assert!(
+            !ps.ime.effective_open(),
+            "開の IntentStore の行を消し、閉の明示操作が効く"
+        );
+        assert!(ps
+            .ime
+            .intent_store
+            .lookup(TARGET_HWND, TickMs(BASE_TICK + 20))
+            .is_none());
+
+        let mut ps = ps_for_test();
+        dispatch_focus_changed(&mut ps, TARGET_HWND, 1, BASE_TICK);
+        dispatch_and_record_explicit_intent(&mut ps, false, BASE_TICK + 10);
+        ps.ime.apply_recovery_belief(TickMs(BASE_TICK + 20), close);
+        assert!(!ps.ime.effective_open());
+        assert!(
+            ps.ime
+                .intent_store
+                .lookup(TARGET_HWND, TickMs(BASE_TICK + 20))
+                .is_some_and(|r| !r.open),
+            "閉の明示意図は残す"
+        );
+    }
+
+    #[test]
+    fn bug241_direct_follow_to_kana_reaches_engine_belief_z_in_unreadable_window() {
+        use crate::state::ime_event::{InputModeApplyResult, InputModeApplyStrategy};
+        use crate::state::ime_kind::ImeKindId;
+        use crate::state::scope_belief::{mode_class_of, ModeClass, WindowFacts};
+        let mut ps = ps_for_test();
+        ps.ime.set_engine_belief_z(true);
+        dispatch_focus_changed(&mut ps, TARGET_HWND, 1, 0);
+        // Outlook の `_WwG`（学習で Imm32Unavailable へ降格済み）: IMM 系の観測を反証に使えない窓。
+        ps.ime.scope_shadow_focus(
+            TARGET_HWND.0 as u64,
+            WindowFacts {
+                imm_trusted: false,
+                inherit_open_on_entry: false,
+                new_thread: false,
+                on_lean: true,
+            },
+            TickMs(0),
+        );
+        ps.ime.scope_shadow_end_focus(TickMs(0));
+        dispatch_and_record_explicit_intent(&mut ps, true, 100);
+        // 左 Shift 単独タップ → 半角英数トグル ON（`kp_shift_conv_guard_key_up` と同じ事象）。
+        ps.ime.dispatch_event(
+            ImeEvent::InputModeApplied {
+                mode: InputModeState::ObservedEisu,
+                strategy: InputModeApplyStrategy::UserHalfWidthAlnumToggle,
+                result: InputModeApplyResult::Applied,
+            },
+            TickMs(200),
+        );
+        assert_eq!(
+            ps.ime.engine_belief().input_mode,
+            InputModeState::ObservedEisu,
+            "前提: トグル ON で Z が英数になる"
+        );
+        // 無変換の通過で直接観測の窓を開き、窓の中で NATIVE（conv=25）を読む。
+        ps.ime.arm_direct_external_change_watch_in_scope(
+            1000,
+            crate::state::external_change_watch::HoldAdmission::Unknown,
+            test_foreground_scope(),
+        );
+        assert_eq!(
+            ps.ime.follow_direct_read_in_scope(
+                Some(true),
+                Some(25),
+                1108,
+                TickMs(1108),
+                follow_fence(),
+                ImeKindId::MsIme,
+                test_foreground_scope(),
+            ),
+            Some(direct_follow(None, Some(false)))
+        );
+        assert!(
+            ps.ime.input_mode().is_romaji_capable(),
+            "旧 belief はかなへ追随する"
+        );
+        let z = ps.ime.engine_belief();
+        assert!(z.open, "開閉は変えない");
+        assert_eq!(
+            mode_class_of(z.input_mode),
+            Some(ModeClass::Kana),
+            "BUG-241: Z もかな（romaji-capable）へ戻ること。英数のままだと Engine が非活性で固まる: {:?}",
+            z.input_mode
+        );
     }
 
     /// ADR-244 D4 の方向限定の緩和: MS-IME 本体でも「閉→開」は開閉の軸を採る。Custom 表に予測の無いコードを持つと、
@@ -6468,6 +7066,60 @@ mod tests {
         assert_eq!(ps.ime.input_mode(), InputModeState::ObservedEisu);
     }
 
+    /// PR #960 Opus レビュー 3: 旧の reduce が fence で拒否した直接観測の読みは、候補 Z にも渡さない(旧と Z の非対称を作らない。
+    /// Z だけがかなへ戻ると、持続トグルの手放し〈`should_abandon_on_observed_follow`〉が動かずトグルが残る)。fence の後の読みは両方が採る。
+    #[test]
+    fn follow_direct_read_rejected_by_old_reduce_is_not_given_to_scope_belief() {
+        use crate::state::ime_kind::ImeKindId;
+        use crate::state::scope_belief::WindowFacts;
+        let mut ps = ps_for_test();
+        dispatch_focus_changed(&mut ps, TARGET_HWND, 1, 0);
+        ps.ime.scope_shadow_focus(
+            7,
+            WindowFacts {
+                imm_trusted: false,
+                inherit_open_on_entry: false,
+                new_thread: false,
+                on_lean: true,
+            },
+            TickMs(0),
+        );
+        ps.ime.scope_shadow_end_focus(TickMs(0));
+        ps.ime
+            .apply_key_effect_prediction(predicted(None, Some(kana())), TickMs(900));
+        ps.ime.arm_direct_external_change_watch_in_scope(
+            1000,
+            crate::state::external_change_watch::HoldAdmission::Unknown,
+            test_foreground_scope(),
+        );
+        ps.ime
+            .apply_key_effect_prediction(predicted(Some(true), None), TickMs(1001));
+        let read = |ps: &mut PlatformState, t: u64| {
+            ps.ime.follow_direct_read_in_scope(
+                Some(true),
+                Some(16),
+                t,
+                TickMs(t),
+                follow_fence(),
+                ImeKindId::Gji,
+                test_foreground_scope(),
+            )
+        };
+        assert_eq!(read(&mut ps, 1032), None, "前提: 旧の reduce が拒否する");
+        assert_ne!(
+            ps.ime.scope_shadow_view().input_mode,
+            InputModeState::ObservedEisu,
+            "旧が拒否した読みは Z にも入らない"
+        );
+        let t = 1001 + crate::tuning::KEY_EFFECT_SETTLE_MS + 1;
+        assert_eq!(read(&mut ps, t), Some(direct_follow(None, Some(true))));
+        assert_eq!(
+            ps.ime.scope_shadow_view().input_mode,
+            InputModeState::ObservedEisu,
+            "旧が採った読みは Z も採る"
+        );
+    }
+
     /// ADR-260 決定2: MS-IME 本体は従来どおり、予測が付いた打鍵の読みを軸を問わず採らない（回帰を測るまで範囲外）。
     #[test]
     fn follow_direct_read_ms_ime_native_still_defers_whole_press_to_the_prediction() {
@@ -6514,6 +7166,379 @@ mod tests {
         );
         dispatch_focus_changed(&mut ps, TARGET_HWND, 1, 0);
         assert!(!ps.ime.conv_read_ok_in_scope(a), "FocusChanged で失効する");
+    }
+
+    // ── ADR-295: 入力中・変換中の IMM 系の閉の読みを belief に入れない ──
+
+    mod adr295 {
+        use super::*;
+        use crate::state::composition_evidence::{CompositionEvidence, OsCompositionFacts};
+        use crate::state::key_effect_predictor::{KeyTrack, PredictedEffect, Prediction, Stage};
+        use crate::state::scope_belief::WindowFacts;
+
+        const READABLE: WindowFacts = WindowFacts {
+            imm_trusted: true,
+            inherit_open_on_entry: false,
+            new_thread: false,
+            on_lean: true,
+        };
+
+        fn track(ps: &mut PlatformState, stage: Stage, tick_ms: u64) {
+            ps.ime.apply_key_effect_prediction(
+                Prediction {
+                    effect: PredictedEffect {
+                        open: None,
+                        mode: None,
+                    },
+                    track: KeyTrack { conv: None, stage },
+                },
+                TickMs(tick_ms),
+            );
+        }
+
+        /// GJI 系と同定した IME(OS 側の入力中の証拠なし)。
+        fn gji(_: u64) -> OsCompositionFacts {
+            OsCompositionFacts {
+                gji_family: true,
+                evidence: CompositionEvidence::default(),
+                gji_candidate_show_seq: 0,
+            }
+        }
+
+        /// 読める窓・GJI 系: 開を読んでいる状態(旧・Z とも開)から始める。
+        fn setup() -> PlatformState {
+            let mut ps = ps_for_test();
+            ps.ime.set_composition_source_for_test(gji);
+            dispatch_focus_changed(&mut ps, TARGET_HWND, 1, 0);
+            ps.ime.scope_shadow_focus(7, READABLE, TickMs(0));
+            ps.ime.scope_shadow_end_focus(TickMs(0));
+            ps.ime
+                .write_observer_poll(true, TickMs(100), follow_fence());
+            assert!(ps.ime.effective_open_at(TickMs(110)));
+            assert!(ps.ime.scope_shadow_view().open);
+            ps
+        }
+
+        fn both_open(ps: &PlatformState, t: u64) -> (bool, bool) {
+            (
+                ps.ime.effective_open_at(TickMs(t)),
+                ps.ime.scope_shadow_view().open,
+            )
+        }
+
+        /// 入力中(追跡の段階 Typing)の ObserverPoll(Medium)の閉は、旧にも Z にも入らない。入力の終了(段階 None)の後の
+        /// 新しい閉の読みは今までどおり採る(保留した読みを後で採るのではなく、次の読みで決める)。
+        #[test]
+        fn closed_poll_while_typing_is_held_and_next_read_after_input_is_taken() {
+            let mut ps = setup();
+            track(&mut ps, Stage::Typing, 200);
+            ps.ime
+                .write_observer_poll(false, TickMs(300), follow_fence());
+            assert_eq!(both_open(&ps, 310), (true, true), "入力中の閉は保留");
+            // 開の読みは入力中でも今までどおり入る。
+            ps.ime
+                .write_observer_poll(true, TickMs(320), follow_fence());
+            assert_eq!(both_open(&ps, 330), (true, true));
+            // 入力の終了(Enter で段階 None)。保留した閉は採らない(捨てた)。
+            track(&mut ps, Stage::None, 400);
+            assert_eq!(
+                both_open(&ps, 410),
+                (true, true),
+                "捨てた読みは後で効かない"
+            );
+            ps.ime
+                .write_observer_poll(false, TickMs(500), follow_fence());
+            assert_eq!(both_open(&ps, 510), (false, false), "入力の後の閉は採る");
+        }
+
+        /// 入力中でないときの閉は今までどおり採る(旧・Z とも)。
+        #[test]
+        fn closed_read_without_composition_is_taken_as_before() {
+            let mut ps = setup();
+            ps.ime
+                .write_imm_cross_probe(false, TickMs(300), follow_fence());
+            assert_eq!(both_open(&ps, 310), (false, false));
+        }
+
+        /// BUG-223(a) 型と journal の監査の型(GJI の入力中、読める窓で ObserverPoll と ImmCrossProbe〈High〉が
+        /// 20 秒で 48 回「閉」を読んだ): どれも belief を閉に倒さない。証拠は OS 側(直近の GJI の書き込み)だけ。
+        #[test]
+        fn forty_eight_closed_reads_in_twenty_seconds_while_gji_composes_are_all_held() {
+            let mut ps = setup();
+            ps.ime
+                .set_composition_source_for_test(|_| OsCompositionFacts {
+                    gji_family: true,
+                    evidence: CompositionEvidence {
+                        gji_recent_write: true,
+                        ..CompositionEvidence::default()
+                    },
+                    gji_candidate_show_seq: 0,
+                });
+            for i in 0..48u64 {
+                let t = 1_000 + i * 20_000 / 48;
+                if i % 2 == 0 {
+                    ps.ime.write_observer_poll(false, TickMs(t), follow_fence());
+                } else {
+                    ps.ime
+                        .write_imm_cross_probe(false, TickMs(t), follow_fence());
+                }
+                assert_eq!(both_open(&ps, t + 1), (true, true), "{i} 回目の閉");
+            }
+            // 入力が終わった(OS 側の証拠が消えた)後の ImmCrossProbe の閉は採る。
+            ps.ime.set_composition_source_for_test(gji);
+            ps.ime
+                .write_imm_cross_probe(false, TickMs(21_500), follow_fence());
+            assert_eq!(both_open(&ps, 21_510), (false, false));
+        }
+
+        /// 明示操作の閉は入力中でもすぐ効く(観測ではないので保留しない)。
+        #[test]
+        fn explicit_close_while_composing_takes_effect_immediately() {
+            let mut ps = setup();
+            ps.ime
+                .set_composition_source_for_test(|_| OsCompositionFacts {
+                    gji_family: true,
+                    evidence: CompositionEvidence {
+                        gji_candidate_visible: true,
+                        ..CompositionEvidence::default()
+                    },
+                    // この窓に入った後に SHOW が来た(窓切替のときの通番 0 と違う)。
+                    gji_candidate_show_seq: 1,
+                });
+            dispatch_and_record_explicit_intent(&mut ps, false, 300);
+            assert!(!ps.ime.effective_open_at(TickMs(310)));
+            assert!(!ps.ime.scope_shadow_view().open);
+        }
+
+        /// BUG-219 型: 入力中に「変換」を押した後(段階 ConvHenkan)の直接観測の窓で「閉、conv=0x19」を読んでも、追随しない
+        /// (観測の記録・明示意図の削除・`desired_open` の揃えのどれもしない)。入力の終了後の同じ読みには今までどおり追随する。
+        #[test]
+        fn bug_219_direct_follow_closed_read_while_converting_is_not_followed() {
+            let mut ps = ps_for_test();
+            dispatch_focus_changed(&mut ps, TARGET_HWND, 1, 0);
+            dispatch_and_record_explicit_intent(&mut ps, true, 100);
+            track(&mut ps, Stage::ConvHenkan, 500);
+            ps.ime.arm_direct_external_change_watch_in_scope(
+                1000,
+                crate::state::external_change_watch::HoldAdmission::Unknown,
+                test_foreground_scope(),
+            );
+            let read = |ps: &mut PlatformState, t: u64| {
+                ps.ime.follow_direct_read_in_scope(
+                    Some(false),
+                    Some(0x19),
+                    t,
+                    TickMs(t),
+                    follow_fence(),
+                    crate::state::ime_kind::ImeKindId::Gji,
+                    test_foreground_scope(),
+                )
+            };
+            assert_eq!(read(&mut ps, 1032), None, "入力中の閉には追随しない");
+            assert!(ps.ime.effective_open_at(TickMs(1040)));
+            assert_eq!(ps.ime.last_external_change_ms(), 0);
+            // 入力の終了(確定で段階 None)の後の閉には追随する。
+            track(&mut ps, Stage::None, 1100);
+            assert_eq!(read(&mut ps, 1150), Some(direct_follow(Some(false), None)));
+            assert!(!ps.ime.effective_open_at(TickMs(1160)));
+        }
+
+        /// ADR-205 の監視窓: 入力中の閉の読みは基準値・直近の読みを動かさない。入力の終了後の閉の読みを変化として追随する。
+        #[test]
+        fn external_change_watch_ignores_closed_read_while_composing() {
+            let mut ps = ps_for_test();
+            dispatch_focus_changed(&mut ps, TARGET_HWND, 1, 0);
+            dispatch_and_record_explicit_intent(&mut ps, true, 100);
+            let scope = test_foreground_scope();
+            ps.ime.follow_external_change_in_scope(
+                Some(true),
+                900,
+                TickMs(900),
+                follow_fence(),
+                scope,
+            );
+            ps.ime.arm_external_change_watch_in_scope(1000, scope);
+            ps.ime
+                .set_composition_source_for_test(|_| OsCompositionFacts {
+                    gji_family: true,
+                    evidence: CompositionEvidence {
+                        gji_candidate_visible: true,
+                        ..CompositionEvidence::default()
+                    },
+                    // この窓に入った後に SHOW が来た(窓切替のときの通番 0 と違う)。
+                    gji_candidate_show_seq: 1,
+                });
+            assert_eq!(
+                ps.ime.follow_external_change_in_scope(
+                    Some(false),
+                    1050,
+                    TickMs(1050),
+                    follow_fence(),
+                    scope
+                ),
+                None
+            );
+            assert!(ps.ime.effective_open_at(TickMs(1060)));
+            ps.ime.set_composition_source_for_test(gji);
+            assert_eq!(
+                ps.ime.follow_external_change_in_scope(
+                    Some(false),
+                    1100,
+                    TickMs(1100),
+                    follow_fence(),
+                    scope
+                ),
+                Some(false)
+            );
+            assert!(!ps.ime.effective_open_at(TickMs(1110)));
+        }
+
+        /// レビュー要修正1: 読める窓で入力中(Z の段階 Typing)に別の窓へ移り、60 秒後に戻る。Z のスコープの行には Typing が
+        /// 残るが、戻ってから打鍵が無いので入力中の証拠にしない(旧の段階は窓切替で None)。ImmCrossProbe・ObserverPoll の閉を採る。
+        #[test]
+        fn closed_read_after_window_round_trip_is_taken_despite_stale_z_stage() {
+            use crate::state::scope_belief::ScopeEvent;
+            let mut ps = setup();
+            track(&mut ps, Stage::Typing, 200);
+            ps.ime.scope_shadow_key(
+                Some(ScopeEvent::Track {
+                    track: KeyTrack {
+                        conv: None,
+                        stage: Stage::Typing,
+                    },
+                }),
+                TickMs(200),
+            );
+            // 窓 B へ移って 60 秒後に A へ戻る(旧は FocusChanged で段階を捨てる、Z は行に残す)。
+            dispatch_focus_changed(&mut ps, HwndId(0x5678), 2, 1_000);
+            ps.ime.scope_shadow_focus(8, READABLE, TickMs(1_000));
+            ps.ime.scope_shadow_end_focus(TickMs(1_000));
+            dispatch_focus_changed(&mut ps, TARGET_HWND, 3, 61_000);
+            ps.ime.scope_shadow_focus(7, READABLE, TickMs(61_000));
+            ps.ime.scope_shadow_end_focus(TickMs(61_000));
+            assert_eq!(ps.ime.scope_shadow_view().track.stage, Stage::Typing);
+            assert_eq!(ps.ime.model().key_track().stage, Stage::None);
+            let fence = crate::state::probe_admission::AcceptedObservation::for_sync(
+                crate::state::probe_admission::FocusFence {
+                    epoch: 3,
+                    hwnd: TARGET_HWND,
+                },
+            );
+            ps.ime.write_observer_poll(true, TickMs(61_100), fence);
+            ps.ime.write_imm_cross_probe(false, TickMs(61_200), fence);
+            assert_eq!(
+                both_open(&ps, 61_210),
+                (false, false),
+                "戻った窓の本当の閉は採る"
+            );
+        }
+
+        /// 所有者の判断 U4: MS-IME 本体・その他・同定前(不明)の IME では、入力中でも閉の読みを今までどおりすぐ採る。
+        #[test]
+        fn closed_read_while_composing_is_taken_when_ime_is_not_gji_family() {
+            let mut ps = setup();
+            ps.ime
+                .set_composition_source_for_test(|_| OsCompositionFacts {
+                    gji_family: false,
+                    evidence: CompositionEvidence {
+                        observed_composing: true,
+                        ..CompositionEvidence::default()
+                    },
+                    gji_candidate_show_seq: 0,
+                });
+            track(&mut ps, Stage::ConvHenkan, 200);
+            ps.ime
+                .write_imm_cross_probe(false, TickMs(300), follow_fence());
+            assert_eq!(both_open(&ps, 310), (false, false));
+        }
+
+        /// 決定1⁗(再レビュー推奨3): 前の窓で出た GJI の候補窓の可視が残ったまま窓を移ると、その可視は証拠にしない
+        /// (HIDE を取りこぼしても保留が無期限に続かない)。この窓で SHOW が来たら数える。
+        #[test]
+        fn candidate_visible_left_over_from_previous_window_does_not_hold() {
+            fn stale(_: u64) -> OsCompositionFacts {
+                OsCompositionFacts {
+                    gji_family: true,
+                    evidence: CompositionEvidence {
+                        gji_candidate_visible: true,
+                        ..CompositionEvidence::default()
+                    },
+                    gji_candidate_show_seq: 5,
+                }
+            }
+            let mut ps = ps_for_test();
+            ps.ime.set_composition_source_for_test(stale);
+            dispatch_focus_changed(&mut ps, TARGET_HWND, 1, 0);
+            ps.ime
+                .write_observer_poll(true, TickMs(100), follow_fence());
+            ps.ime
+                .write_imm_cross_probe(false, TickMs(200), follow_fence());
+            assert!(
+                !ps.ime.effective_open_at(TickMs(210)),
+                "残った可視では保留しない"
+            );
+            assert_eq!(ps.ime.closed_reads_held(), 0);
+            // この窓で SHOW が来た(通番 5 → 6)なら数える。
+            ps.ime
+                .set_composition_source_for_test(|_| OsCompositionFacts {
+                    gji_family: true,
+                    evidence: CompositionEvidence {
+                        gji_candidate_visible: true,
+                        ..CompositionEvidence::default()
+                    },
+                    gji_candidate_show_seq: 6,
+                });
+            ps.ime
+                .write_imm_cross_probe(true, TickMs(300), follow_fence());
+            ps.ime
+                .write_imm_cross_probe(false, TickMs(400), follow_fence());
+            assert!(
+                ps.ime.effective_open_at(TickMs(410)),
+                "この窓の SHOW の後の可視では保留する"
+            );
+            assert_eq!(ps.ime.closed_reads_held(), 1);
+        }
+
+        /// U3: 保留した閉の読みは journal に専用の記録(`ClosedReadHeld`)で残る。belief の `ImeEvent` には書かない。
+        #[test]
+        fn held_closed_read_is_journaled_with_source_window_ime_evidence_and_conv() {
+            let mut ps = setup();
+            track(&mut ps, Stage::ConvHenkan, 200);
+            let before = ps.ime.journal.to_json().unwrap();
+            ps.ime
+                .write_imm_cross_probe(false, TickMs(300), follow_fence());
+            let rows: Vec<serde_json::Value> =
+                serde_json::from_str(&ps.ime.journal.to_json().unwrap()).unwrap();
+            let held: Vec<&serde_json::Value> = rows
+                .iter()
+                .map(|r| &r["entry"])
+                .filter(|e| e["type"].as_str() == Some("ClosedReadHeld"))
+                .collect();
+            assert_eq!(held.len(), 1, "{rows:?}");
+            let r = &held[0]["record"];
+            assert_eq!(r["via"], "observed");
+            assert_eq!(r["source"], "ImmCrossProbe");
+            assert_eq!(r["confidence"], "High");
+            assert_eq!(r["hwnd"].as_u64(), Some(TARGET_HWND.0 as u64));
+            assert_eq!(r["ime"], "gji-family");
+            assert_eq!(r["tracked_stage"], "conv-henkan");
+            assert_eq!(r["observed_composing"], false);
+            assert!(r["conv"].is_null(), "一般の観測の読みは conv を持たない");
+            // ImeEvent は増えない(リプレイが本番と同じ belief を作るため)。
+            let count_events = |json: &str| {
+                serde_json::from_str::<Vec<serde_json::Value>>(json)
+                    .unwrap()
+                    .iter()
+                    .filter(|r| r["entry"]["type"].as_str() == Some("ImeEvent"))
+                    .count()
+            };
+            let after = ps.ime.journal.to_json().unwrap();
+            assert_eq!(
+                count_events(&before),
+                count_events(&after),
+                "保留した読みは ImeEvent に書かない"
+            );
+        }
     }
 }
 

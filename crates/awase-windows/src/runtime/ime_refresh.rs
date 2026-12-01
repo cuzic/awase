@@ -40,6 +40,8 @@ impl Runtime {
         self.ir_execute(IoMode::Sync);
         // PR #809 の M1: 窓切替直後に保持した打鍵を、新しい窓を読んだ後に再生する(同期の refresh は今の世代を読んでいる)。
         self.focus_switch_hold_on_refresh_settled(self.focus_event_seq);
+        // ADR-294 決定8: トレイのリセットで控えた窓を前面に戻した後の待ち(スコープがその窓になったら belief を書く)。
+        self.tray_reset_pending_on_refresh();
     }
 
     /// pre-fetch 済みデータを使ってパイプラインを実行（blocking なし）。
@@ -56,6 +58,8 @@ impl Runtime {
         });
         // PR #809 の M1: 窓切替直後に保持した打鍵を、新しい窓を読んだ後に再生する。`focus_seq` は spawn 時点の世代。
         self.focus_switch_hold_on_refresh_settled(focus_seq);
+        // ADR-294 決定8: トレイのリセットで控えた窓を前面に戻した後の待ち(スコープがその窓になったら belief を書く)。
+        self.tray_reset_pending_on_refresh();
     }
 
     fn ir_execute(&mut self, mode: IoMode<'_>) {
@@ -701,6 +705,11 @@ impl Runtime {
         // （ADR-080 破棄条件2）。新しいフォーカス先では desired/観測前提が変わる
         // ため、attempts を持ち越さず次の tick で作り直す。
         self.discard_actuation();
+        // ADR-294 決定6: 窓が変わったら回復キーの「続けて」を切る（別の窓での 1 回目を 2 回目として書かない）。
+        self.platform_state
+            .gate
+            .recovery_repeat
+            .reset_on_focus_change();
         // 左Shift単独タップによる「IME-ON 半角英数」持続トグル中にフォーカスが変わった場合（ADR-245）。
         // 離脱時は IME へ何も送らない（SendInput も IMC も。世代の bump で IMC リトライは必ず中断し、F2 は移動先に
         // 届くだけ、BUG-193）。トグルを下ろし、belief だけ従来どおり AssumedRomaji へ戻し（B へ ObservedEisu を

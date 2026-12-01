@@ -157,6 +157,7 @@ fn key_down(vk: u16, scan: u32, ts: u64) -> RawKeyEvent {
         injected: false,
         foreign_ctrl: false,
         impersonated: false,
+        extended: false,
     }
 }
 
@@ -179,6 +180,7 @@ fn key_up(vk: u16, scan: u32, ts: u64) -> RawKeyEvent {
         injected: false,
         foreign_ctrl: false,
         impersonated: false,
+        extended: false,
     }
 }
 

@@ -110,6 +110,45 @@ footer p{margin:0.3rem 0}
 <div class="container">
 <div class="cl-content">
 <h2>[Unreleased]</h2>
+<h2>[2.4.0] - 2026-12-01</h2>
+<blockquote>
+<p>Additions, changes and fixes since v2.3.0. The two big additions are <strong>"recovery keys" that always bring you back from a mode mismatch (Ctrl+Henkan, Ctrl+Muhenkan, the Hiragana key, and the tray's "Reset state" / "Restart")</strong> and <strong>a way to see the contents of the startup warnings</strong>.</p>
+</blockquote>
+<h3>Added</h3>
+<ul>
+<li><strong>Even if the IME's on/off state or input mode drifts away from what awase believes, pressing a designated key now always brings it back (recovery keys).</strong>
+<ul>
+<li><strong>The IME-on key (default Ctrl+Henkan) and the engine-on key (default Ctrl+Shift+Henkan)</strong>: open the IME in kana mode and bring awase's internal state (half-width alphanumeric toggle, pending decisions, etc.) back in line. While there is uncommitted text, the first press does not write to the IME; pressing twice in a row does. If Google Japanese Input was closed and remembers half-width alphanumeric, it is only opened and stays in that mode.</li>
+<li><strong>The IME-off key (default Ctrl+Muhenkan)</strong>: closes the IME with a single press, even while composing, and brings awase's internal state back in line.</li>
+<li><strong>The Hiragana key</strong>: the key is passed to the IME as is, and awase's internal state is set to "open, kana".</li>
+<li><strong>The tray's "Reset state"</strong>: now the last resort that recovers in one go from any state. Even while composing, it cancels the uncommitted text and resets, and it also releases stuck modifier keys. It brings the window you were using before opening the menu back to the front before writing.</li>
+<li><strong>The tray's "Restart" / "Restart as administrator"</strong>: perform the same cleanup as "Reset state" after restarting, and now carry over the startup arguments (the config file and <code>--debug</code>).</li>
+</ul>
+</li>
+<li><strong>You can now see what the startup notice "N warnings" is about.</strong> The notification shows the warnings themselves, and the tray menu's "Show startup warnings" opens the full list.</li>
+</ul>
+<h3>Changed</h3>
+<ul>
+<li><strong>The engine-on key (default Ctrl+Shift+Henkan) is now always taken by awase, even when the engine is already on, and no longer reaches the app.</strong> Each press also turns Caps Lock off.</li>
+<li><strong>In Windows Terminal and similar windows, pressing a recovery key now always writes to the IME, even when awase believes it is already open (or closed).</strong> With Windows Terminal × Google Japanese Input × PowerShell, an "@" may occasionally be typed.</li>
+</ul>
+<h3>Fixed</h3>
+<ul>
+<li><strong>Fixed a case where assigning "・" and "／" to different keys in a layout still produced the same character for both, depending on the IME's symbol settings.</strong> Since v2.3.0 sent characters through the IME, this also happened outside Chrome-based apps. "／" is now sent directly, bypassing the IME, while "・" is still sent through the IME.
+<ul>
+<li><strong>One character in the bundled layouts changes.</strong> Thumb shift + <code>2</code> used to produce "・" with the IME's default settings; it now produces "／" as the layout says.</li>
+<li>The unshifted bottom-right cell (the <code>/</code> key) in the bundled layouts is now "・". It already produced "・" with the IME's default settings, so the output does not change. Since updates do not overwrite layout files, <strong>an unmodified layout file from an earlier bundled version has just this cell rewritten to "・" automatically at startup</strong>. Layout files you edited yourself are not rewritten; if that cell is still <code>'／'</code>, it produces "／", so change it to <code>'・'</code> if you want "・".</li>
+</ul>
+</li>
+<li><strong>Fixed a case with Google Japanese Input in Chrome/Edge where switching to half-width alphanumeric with the Eisu key left thumb shift active, so typing "asdf" produced "うしてけ".</strong> This was introduced in v2.3.0.</li>
+<li><strong>Fixed a case with MS-IME where, after switching to half-width alphanumeric with a solo tap of the left Shift, switching back with Muhenkan/Henkan did not restore thumb shift and awase had to be restarted.</strong> It happened in Outlook and elsewhere.</li>
+<li><strong>Fixed a case with MS-IME × Windows Terminal where a solo tap of the left Shift stopped thumb shift and it could not be restored, even though the IME stayed in hiragana.</strong> awase now checks whether the switch to half-width alphanumeric took effect, and undoes it if it did not.</li>
+<li><strong>Fixed a case where selecting text with Shift+arrow keys dropped the selection or started reconversion.</strong> The extra Shift that the keyboard inserts when NumLock is on was being counted as a solo tap of the left Shift.</li>
+<li><strong>Fixed a case in Tera Term and similar apps where arrow keys and Del were typed as numeric keypad keys (↑ became "8", etc.).</strong> awase was dropping the extended-key flag when re-sending keys.</li>
+<li><strong>Fixed a case where, with a customized Google Japanese Input key map and no learned IME keys, pressing the kana key in Excel and similar apps did not bring thumb shift back.</strong> awase now reads the effect of keys from the Google Japanese Input key settings.</li>
+<li><strong>Reduced cases with Google Japanese Input where thumb shift briefly dropped while composing or converting, so keystrokes came out as plain letters.</strong> A single "closed" reading of the IME state while composing is no longer taken as the IME being closed.</li>
+<li><strong>Fixed cases with Mozc-family IMEs (such as mozc-readable) where a few characters came out as romaji right after returning from half-width alphanumeric with the Hiragana key, or right after pressing the IME-off key.</strong></li>
+</ul>
 <h2>[2.3.0] - 2026-11-08</h2>
 <blockquote>
 <p>Additions, changes and fixes since v2.2.0. The two big additions are <strong>a diagnostic setting (advanced users) that reads the taskbar input indicator</strong> and <strong>a new decision method for keystroke-based input-language estimation (additive logistic regression, now the default)</strong>.</p>

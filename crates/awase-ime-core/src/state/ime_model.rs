@@ -1018,10 +1018,19 @@ impl ImeModel {
                     );
                 }
             }
-            ImeEvent::InputModeApplied { mode, result, .. } => {
+            ImeEvent::InputModeApplied {
+                mode,
+                result,
+                strategy,
+            } => {
                 // Skipped の場合はモード変更が起きていないため更新しない。
                 if result == InputModeApplyResult::Applied {
                     self.input_mode = mode;
+                    // ADR-294: 回復キーは追跡の変換モードもひらがなへ揃える（英数の追跡が残ると、次のモードキーの予測が
+                    // 英数から引かれる）。段階は変えない（入力中の回復で段階を消さない）。
+                    if strategy == crate::state::ime_event::InputModeApplyStrategy::RecoveryKey {
+                        self.key_track.conv = Some(crate::state::key_effect_predictor::Conv::C19);
+                    }
                 }
             }
             ImeEvent::FocusHwndUpdated { hwnd } => {

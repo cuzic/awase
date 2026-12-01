@@ -846,6 +846,7 @@ fn heuristic_default_observation_is_limited_to_designated_methods() {
 ///   - `ime_refresh.rs` (mozc-shm観測での半角英数トグル手放し)→ `InputModeApplyStrategy::UserHalfWidthAlnumToggle`
 ///     (`AssumedRomaji` へ、`ir_do_abandon_half_width_alnum_from_mozc_shm`、ADR-291 D1′/BUG-231、2026-11-13)
 ///   - `runtime/mod.rs`                              → `InputModeApplyStrategy::ImmBrokenCorrection` (Blacklist force-ON)
+///   - `platform_state.rs::apply_recovery_belief`    → `InputModeApplyStrategy::RecoveryKey`（ADR-294、直接構築。上の 2 件と同じく `apply_input_mode_correction` 未経由）
 ///
 /// 新しい能動的訂正を追加する場合は `InputModeApplyStrategy` に専用 variant を追加し、
 /// `apply_input_mode_correction` 経由で dispatch した上でこのカウントを更新すること。
@@ -856,7 +857,11 @@ fn input_mode_applied_construction_sites_are_accounted_for() {
         // PanicReset + CacheRestore（本番、直接構築、対象外）+ 3（ADR-291 D1′/BUG-231の回帰テスト
         // `scope_shadow_tests::engine_belief_z_follows_user_half_width_alnum_toggle_but_ignores_user_turn_on_eisu_reset`
         // が`#[cfg(test)]`内でHub直結で構築する分、本番の呼び出し元は増えていない）。
-        ("src/state/platform_state.rs", 5),
+        // + 1(BUG-241 の回帰テスト `tests::bug241_direct_follow_to_kana_reaches_engine_belief_z_in_unreadable_window`
+        // がトグル ON を Hub 直結で構築する分。本番の呼び出し元は増えていない)。
+        // + 1(ADR-294 `apply_recovery_belief`、`InputModeApplyStrategy::RecoveryKey`。本番・直接構築。旧の reduce と
+        // 候補 Z の写像の両方が受ける回復キーの内側の回復)。
+        ("src/state/platform_state.rs", 7),
         // 7箇所すべて apply_input_mode_correction 経由になったため key_pipeline.rs / ime_refresh.rs はゼロ。
         ("src/runtime/key_pipeline.rs", 0),
         ("src/runtime/ime_refresh.rs", 0),
@@ -914,9 +919,11 @@ fn user_ime_on_paths_are_paired_with_eisu_reset() {
     let expected: &[(&str, usize, &str)] = &[
         (
             "state/platform_state.rs",
-            10,
+            11,
             "typed writer 定義 3 + handle_engine_set_open 内部委譲 1 (Decision 経由 \
              SetOpen — 救済: kp_stage_post_decision の PostSetOpenEisuReset) + \
+             ADR-294 apply_recovery_belief 1 (回復キーの内側の回復 — 救済: 同関数の \
+             InputModeApplied{RecoveryKey}) + \
              BUG-51 追補 v3 の IntentStore 回帰テスト内での write_sync_key/\
              write_physical_key 直接呼び出し 6 件（BUG-110 追補9、issue #189: \
              check_drift_correction_ignores_heuristic_default_alone_without_\
@@ -4832,6 +4839,59 @@ fn ms_ime_native_direct_follow_takes_only_closed_to_open() {
     );
 }
 
+/// issue #948・#949(BUG-240・241、PR #960 Opus レビュー 2): 候補 Z が読めない窓の IMM 系の観測を捨てる規則
+/// (`scope_belief.rs::evolve` の `imm_family && !facts.imm_trusted`)の例外の入口を、直接観測の入力モードの読み
+/// (`follow_direct_read_in_scope`)の 1 か所に固定する。別の IMM の読み(ポーリング・プローブ、BUG-223(a)・BUG-219)が
+/// この例外を通って Z へ入らないようにするため。
+/// - `scope_event_of_direct_mode_read(` の本番の呼び出しは全 crate で 1 件、`follow_direct_read_in_scope` の中だけ。
+/// - 既定の写像を迂回する `ScopeRoute::Deferred` は `platform_state.rs` に 2 件(`dispatch_event_with_scope` の分岐と、
+///   `follow_direct_read_in_scope` の呼び出し)。`.dispatch_event_with_scope(` の呼び出しは 2 件(`dispatch_event` の
+///   `ScopeRoute::Mapped` と `follow_direct_read_in_scope`)。
+#[test]
+fn scope_belief_direct_mode_read_exception_is_limited_to_follow_direct_read() {
+    let mut direct_calls = Vec::new();
+    for (rel, content) in all_src_merged() {
+        let prod = non_comment_lines(production_code_only(&content));
+        let n = count_real_calls(&prod, "scope_event_of_direct_mode_read(");
+        if n > 0 {
+            direct_calls.push((rel.clone(), n));
+        }
+        if rel != "state/platform_state.rs" {
+            assert!(
+                !prod.contains("ScopeRoute::") && !prod.contains("dispatch_event_with_scope"),
+                "Z の既定の写像を迂回する入口は platform_state.rs の外に作らない: {rel}"
+            );
+        }
+    }
+    assert_eq!(
+        direct_calls,
+        vec![("state/platform_state.rs".to_string(), 1)],
+        "scope_event_of_direct_mode_read の本番の呼び出しは follow_direct_read_in_scope の 1 件だけ"
+    );
+    let ps = non_comment_lines(production_code_only(&read_crate_file(
+        "src/state/platform_state.rs",
+    )));
+    let follow = extract_fn_body(&ps, "fn follow_direct_read_in_scope(");
+    assert_eq!(
+        count_real_calls(follow, "scope_event_of_direct_mode_read("),
+        1,
+        "呼び出しは follow_direct_read_in_scope の中にあること"
+    );
+    assert_eq!(ps.matches("ScopeRoute::Deferred").count(), 2);
+    assert_eq!(follow.matches("ScopeRoute::Deferred").count(), 1);
+    let with_scope = extract_fn_body(&ps, "fn dispatch_event_with_scope(");
+    assert_eq!(with_scope.matches("ScopeRoute::Deferred").count(), 1);
+    assert_eq!(ps.matches(".dispatch_event_with_scope(").count(), 2);
+    assert_eq!(follow.matches(".dispatch_event_with_scope(").count(), 1);
+    let dispatch = extract_fn_body(&ps, "pub fn dispatch_event(");
+    let dispatch_squashed: String = dispatch.split_whitespace().collect();
+    assert!(
+        dispatch_squashed
+            .contains("self.dispatch_event_with_scope(event,tick_ms,ScopeRoute::Mapped)"),
+        "dispatch_event は既定の写像を使う: {dispatch}"
+    );
+}
+
 /// ADR-256（BUG-199）: 直接観測の窓は、arm より前の、まだ読みで確かめられていない awase 自身の SendInput の書き込みを守る。配線を固定する。
 ///
 /// - 控えるのは `record_ime_apply_result_in_scope` の `ImeOpenOutcome::Applied`（SendInput）だけ。ImmCross（`AppliedWithoutSendInput`）を
@@ -4851,9 +4911,9 @@ fn direct_follow_holds_reads_for_unconfirmed_awase_write() {
         "未確認の書き込みを控えるのは record_ime_apply_result_in_scope の1箇所だけ"
     );
     let dispatch = ps
-        .split("pub fn dispatch_event")
+        .split("fn dispatch_event_with_scope")
         .nth(1)
-        .expect("dispatch_event が無い");
+        .expect("dispatch_event の本体(dispatch_event_with_scope、issue #948)が無い");
     let dispatch = &dispatch[..dispatch.find("\n    }\n").unwrap_or(dispatch.len())];
     let dispatch_squashed: String = dispatch.split_whitespace().collect();
     assert!(
@@ -6120,6 +6180,33 @@ fn post_bypass_rules_are_compiled_at_bootstrap_and_reload() {
     );
 }
 
+/// BUG-239（issue #944）: `kp_stage_shift_conv_guard` は、偽の Shift（`SCANCODE_SIMULATED`、
+/// NumLock ON の Shift+矢印でキーボードが挟む `scan 0x22A`）を、単独タップ候補に触れる
+/// どの呼び出し（`note_physical_key_down`・`kp_shift_conv_guard_key_down`/`_key_up`）よりも
+/// 前で除くこと。判定そのものと、偽の Shift で入切しないことは
+/// `awase-hook-core` の `half_width_alnum::simulated_shift_tests` が固定する。
+#[test]
+fn shift_conv_guard_skips_simulated_shift_before_touching_tap_candidates() {
+    let src = read_crate_file("src/runtime/key_pipeline.rs");
+    let body = extract_fn_body(&src, "fn kp_stage_shift_conv_guard(");
+    let skip = body
+        .find("is_simulated_shift_scan(event.scan_code)")
+        .expect("kp_stage_shift_conv_guard は偽の Shift を is_simulated_shift_scan で除くこと");
+    for callee in [
+        "note_physical_key_down(",
+        "kp_shift_conv_guard_key_down(",
+        "kp_shift_conv_guard_key_up(",
+    ] {
+        let pos = body
+            .find(callee)
+            .unwrap_or_else(|| panic!("kp_stage_shift_conv_guard に {callee} が無い"));
+        assert!(
+            skip < pos,
+            "偽の Shift の除外は {callee} より前に置くこと（BUG-239）"
+        );
+    }
+}
+
 /// `config.general.half_width_alnum_toggle` の反映（`Runtime::
 /// set_half_width_alnum_toggle_policy`）が、起動時（`app/bootstrap.rs`）と
 /// 設定リロード時（`Runtime::apply_config_update`）の**両方**から呼ばれて
@@ -7294,7 +7381,8 @@ fn key_effect_prediction_overlays_the_fsm_resent_thumb() {
     )));
     for token in [
         "letresent=crate::state::key_effect_predictor::fsm_resent_mode_keys(decision);",
-        "self.kp_predict_key_effect(event.vk_code,passive_rule_eligible,&resent);",
+        // ADR-294 決定3: 物理のひらがなキーの回復の印（`hiragana_recovery`）を 4 番目の引数で渡す。
+        "self.kp_predict_key_effect(event.vk_code,passive_rule_eligible,&resent,hiragana_recovery,);",
     ] {
         assert!(
             track.contains(token),
@@ -7455,6 +7543,7 @@ const PLATFORM_STATE_PUB_FNS: &[&str] = &[
     "apply_key_effect_prediction",
     "arm_external_change_watch_in_scope",
     "clock",
+    "closed_reads_held",
     "dispatch_event",
     "effective_open_at",
     // ADR-282 V2: Engine の入力に渡す belief の唯一の切替点(ハーネスの `ctx()` も同じ口で読む)。
@@ -7475,6 +7564,7 @@ const PLATFORM_STATE_PUB_FNS: &[&str] = &[
     "set_is_japanese_ime",
     "warrant_context",
     "with_clock",
+    "with_composition_source",
 ];
 
 /// `pub` の直後の修飾子（`const`・`async`・`unsafe`・`extern "..."`）を読み飛ばして、`fn ` の後ろを返す。
@@ -8481,6 +8571,22 @@ fn raw_key_event_reinject_builds_input_from_reinject_key_spec() {
     assert!(
         !code.contains("reinject_scan_code(") && !code.contains("KEYEVENTF_KEYUP"),
         "reinject 本体に wScan/KEYUP の直書きを戻さないこと（reinject_key_spec に集約）"
+    );
+    // BUG-238（issue #943）: 拡張キーの印（フックの LLKHF_EXTENDED）を reinject_key_spec へ渡す。落とすと矢印・Del が
+    // scan 0・EXTENDEDKEY 無しで送り直され、Tera Term などでテンキーとして届く。
+    assert!(
+        code.contains("self.extended"),
+        "RawKeyEvent::reinject は self.extended を reinject_key_spec へ渡すこと（BUG-238）"
+    );
+    let hook = read_crate_file("src/hook.rs");
+    let build = extract_fn_body(&hook, "fn build_raw_key_event(");
+    assert!(
+        non_comment_lines(build).contains("extended,"),
+        "build_raw_key_event は RawKeyEvent.extended を埋めること（BUG-238）"
+    );
+    assert!(
+        non_comment_lines(&hook).contains("(kb.flags.0 & LLKHF_EXTENDED) != 0,\n    );"),
+        "hook_callback は build_raw_key_event に LLKHF_EXTENDED を渡すこと（BUG-238）"
     );
 }
 
@@ -9979,4 +10085,487 @@ fn note_own_send_call_sites_are_pinned_to_successful_open_close_writes() {
         apply_mozc_direct.contains("Ok(()) =>"),
         "apply_mozc_directのnote_own_sendは、PostMessageWが成功した(Ok(()))分岐の中にあること"
     );
+}
+
+/// BUG-242(issue #950): MS-IME の IMC 経路で半角英数トグルに入った 150ms 後の確かめ(entry verify)が、ログだけでなく
+/// 判断に使われること。NATIVE のままなら純関数 `plan_entry_verify` の `Revert` でトグルを手放し、候補Z にも届く形
+/// (ADR-291 D1′)で belief を戻して Engine を再評価する。どれかを消すと Windows Terminal で Engine が止まったまま
+/// 戻らない退行が、Linux の単体テスト(核の表)だけでは検出できない。
+#[test]
+fn msime_half_width_entry_verify_reverts_toggle_when_write_did_not_take() {
+    let content = read_crate_file("src/runtime/key_pipeline.rs");
+    let content = production_code_only(&content);
+    let enter = extract_fn_body(content, "fn kp_enter_half_width_alnum_imc(");
+    let enter_squashed: String = enter.split_whitespace().collect();
+    assert!(
+        enter_squashed.contains(
+            "app.kp_apply_half_width_entry_verify(now_tick,write_completed_before_read,conv)"
+        ),
+        "kp_enter_half_width_alnum_imc の 150ms 後の読みを kp_apply_half_width_entry_verify へ渡すこと(BUG-242)"
+    );
+    // PR #958 レビュー推奨1: 書き込みの完了を、conv を読む前に確かめること(読みの後に確かめると、書き込み前の
+    // NATIVE を読んだあと書き込みが完了した場合を「完了後の読み」と取り違える)。
+    let completed_pos = enter_squashed
+        .find("completed.get()>=*seq")
+        .expect("書き込みの完了(conv_write_completed_seq)を確かめること");
+    assert!(
+        enter_squashed.contains("Rc::clone(&self.platform.output.conv_write_completed_seq)"),
+        "書き込みの完了の番号(conv_write_completed_seq)を確かめに渡すこと"
+    );
+    let read_pos = enter_squashed
+        .find("get_ime_conversion_mode_raw_timeout(")
+        .expect("conv の読みが無い");
+    assert!(
+        completed_pos < read_pos,
+        "書き込みの完了の確認 → conv の読み、の順"
+    );
+    let body = extract_fn_body(content, "fn kp_apply_half_width_entry_verify(");
+    let squashed: String = body.split_whitespace().collect();
+    for needle in [
+        ".plan_entry_verify(",
+        "EntryVerifyPlan::Revert",
+        ".abandon_on_observed_follow()",
+        "confirm_gate_deadline_override_ms.set(0)",
+        "bump_shift_conv_guard_gen()",
+        "InputModeApplyStrategy::UserHalfWidthAlnumToggle",
+        "AssumedRomaji{reason:awase::engine::AssumedReason::UserHalfWidthAlnumToggleOff,}",
+        "self.notify_engine_refresh();",
+    ] {
+        assert!(
+            squashed.contains(needle),
+            "kp_apply_half_width_entry_verify に {needle} が無い(BUG-242)"
+        );
+    }
+    for needle in ["UserTurnOnEisuReset", "ObservedKana", "InputModeObserved"] {
+        assert!(
+            !squashed.contains(needle),
+            "kp_apply_half_width_entry_verify に {needle} がある(候補Z に届かない・観測の偽装。BUG-231/ADR-291 D1′)"
+        );
+    }
+    let write_pos = squashed
+        .find("apply_input_mode_correction(")
+        .expect("書き込みが無い");
+    let notify_pos = squashed
+        .find("self.notify_engine_refresh();")
+        .expect("通知が無い");
+    assert!(
+        write_pos < notify_pos,
+        "belief を書いてから Engine を再評価する順序"
+    );
+}
+
+/// トレイの「起動時の警告を見る」（issue #953）のダイアログは、メインスレッドで `MessageBoxW` を
+/// 呼ばず、別スレッドに出す `spawn_ok_dialog` を使う。メインスレッドのモーダルループの間は
+/// スレッドタイマー（`TIMER_PENDING`/`TIMER_SPECULATIVE` の同時打鍵の判定期限など）と
+/// `WM_HOTKEY` が処理されず、ダイアログを開いたままの打鍵で保留中の文字が確定しない
+/// （PR #956 レビュー指摘1）。共有する `spawn_message_box` は `MessageBoxW` を
+/// `std::thread::spawn` の中で呼ぶ。
+#[test]
+fn startup_warnings_dialog_shows_message_box_off_the_main_thread() {
+    let tray = read_crate_file("src/tray.rs");
+    let tray_prod = production_code_only(&tray);
+    let body = extract_fn_body(tray_prod, "pub fn show_startup_warnings_dialog(");
+    assert!(
+        !body.contains("MessageBoxW"),
+        "show_startup_warnings_dialog はメインスレッドで MessageBoxW を呼ばないこと:\n{body}"
+    );
+    assert!(
+        body.contains("spawn_ok_dialog("),
+        "show_startup_warnings_dialog は spawn_ok_dialog（別スレッドの MessageBox）を使うこと:\n{body}"
+    );
+
+    let msime = read_crate_file("src/msime_key_assignment.rs");
+    let msime_prod = production_code_only(&msime);
+    let ok = extract_fn_body(msime_prod, "pub(crate) fn spawn_ok_dialog(");
+    assert!(ok.contains("spawn_message_box("), "{ok}");
+    let shared = extract_fn_body(msime_prod, "fn spawn_message_box(");
+    let spawn_at = shared
+        .find("std::thread::spawn(")
+        .unwrap_or_else(|| panic!("spawn_message_box は std::thread::spawn を使うこと:\n{shared}"));
+    let box_at = shared
+        .find("MessageBoxW(")
+        .unwrap_or_else(|| panic!("spawn_message_box に MessageBoxW の呼び出しが無い:\n{shared}"));
+    assert!(
+        spawn_at < box_at,
+        "MessageBoxW は std::thread::spawn の中で呼ぶこと:\n{shared}"
+    );
+}
+
+/// ADR-294 決定6(PR #965 の再レビュー): 回復キーの「続けて」(`RecoveryRepeat`)を切る配線を固定する。殻の呼び出し元
+/// (`deliver_key_event`・`ir_notify_focus_changed`・`kp_run_inner`・トレイ)は `#[cfg(windows)]` で Linux の単体テストが
+/// 通らないので、走査で見る。
+/// - `deliver_key_event` の、エンジン(`kp_run_inner`)より前に返る 5 か所(`[[keymap]]` のラッチ・Nested・NonText・
+///   `consume_keymap_match`・`consume_post_bypass`)が、返る前に `note_key_outside_engine` を呼ぶ。
+/// - フォーカスの変化(`ir_notify_focus_changed`)が `reset_on_focus_change` を呼ぶ。
+/// - `kp_run_inner` が回復キーの窓(`RepeatWindow::Foreground`)を添えて `note_key_down` を呼び、トレイは対象の窓で
+///   `note_tray_reset` を呼ぶ。
+#[test]
+fn adr294_recovery_repeat_is_cut_on_every_path() {
+    let squash = |s: &str| s.split_whitespace().collect::<String>();
+    let mh_src = read_crate_file("src/runtime/message_handlers.rs");
+    let deliver = squash(&non_comment_lines(extract_fn_body(
+        production_code_only(&mh_src),
+        "fn deliver_key_event(",
+    )));
+    let note = "note_key_outside_engine(app,&event);";
+    for (anchor, ret) in [
+        (".is_latched(event.vk_code)", "returnKeyDelivery::Consumed;"),
+        (
+            "KeyOrigin::Hook(PumpContext::Nested)",
+            "returnKeyDelivery::Reinjected;",
+        ),
+        ("FocusKind::NonText", "returnKeyDelivery::Reinjected;"),
+        ("consume_keymap_match(app,event)", "returndelivery;"),
+        (
+            "consume_post_bypass(app,event,is_key_down)",
+            "returndelivery;",
+        ),
+    ] {
+        let start = deliver
+            .find(anchor)
+            .unwrap_or_else(|| panic!("deliver_key_event に `{anchor}` が無い"));
+        let end = start
+            + deliver[start..]
+                .find(ret)
+                .unwrap_or_else(|| panic!("`{anchor}` の後に `{ret}` が無い"));
+        assert!(
+            deliver[start..end].contains(note),
+            "deliver_key_event の `{anchor}` の早期 return の前に `{note}` が無い(回復キーの続きが切れない)"
+        );
+    }
+    assert_eq!(
+        deliver.matches(note).count(),
+        5,
+        "早期 return の 5 か所だけ"
+    );
+
+    let ir_src = read_crate_file("src/runtime/ime_refresh.rs");
+    let focus = squash(&non_comment_lines(extract_fn_body(
+        production_code_only(&ir_src),
+        "fn ir_notify_focus_changed(",
+    )));
+    assert!(
+        focus.contains("self.platform_state.gate.recovery_repeat.reset_on_focus_change();"),
+        "ir_notify_focus_changed が回復キーの続きを切っていない"
+    );
+
+    let kp_src = read_crate_file("src/runtime/key_pipeline.rs");
+    let run = squash(&non_comment_lines(extract_fn_body(
+        production_code_only(&kp_src),
+        "fn kp_run_inner(",
+    )));
+    assert!(run.contains("recovery_repeat.note_key_down("));
+    assert!(
+        run.contains("RepeatWindow::Foreground(crate::win32::foreground_scope().hwnd,)"),
+        "kp_run_inner が回復キーの窓(前面の窓)を添えていない"
+    );
+
+    let rk_src = read_crate_file("src/runtime/recovery_key.rs");
+    let tray = squash(&non_comment_lines(extract_fn_body(
+        production_code_only(&rk_src),
+        "fn recovery_tray_plan(",
+    )));
+    assert!(tray.contains(".note_tray_reset(target);"));
+}
+
+/// ADR-294 決定8: トレイの「状態をリセット」は panic_reset と後始末(`reset_input_state_head`/`reset_input_state_tail`)を共有する。
+/// belief はトレイが ADR-294 の回復(`recovery_inner`)、panic_reset が `apply_panic_reset` で書く(二重に書かない)。
+#[test]
+fn adr294_tray_reset_shares_the_panic_reset_cleanup() {
+    let squash = |s: &str| s.split_whitespace().collect::<String>();
+    let rk_src = read_crate_file("src/runtime/recovery_key.rs");
+    let tray = squash(&non_comment_lines(extract_fn_body(
+        production_code_only(&rk_src),
+        "fn recovery_from_tray(",
+    )));
+    // 宛先は控えた窓(前面ではない)、読める窓かも控えた窓の種類で決める(PR #965 の 4 回目のレビュー)。
+    assert!(tray.contains("ResetCaller::TrayReset,ime_target.map(|h|h.0asisize),"));
+    assert!(tray.contains("self.reset_input_state_head(target,plan.cancel_composition);"));
+    // 控えた窓が無いときは IME へ書かない(Engine の SetOpen も積まない、PR #965 の 5 回目のレビュー)。
+    assert!(tray.contains("crate::tray_recovery::TrayWritePlan::Nothing=>{"));
+    // リセットの経路に代わりの前面(GetForegroundWindow)を入れない: 入口は控えた窓だけを渡す。
+    let mh_src = read_crate_file("src/runtime/message_handlers.rs");
+    let mh = squash(&non_comment_lines(production_code_only(&mh_src)));
+    let reset_arm = &mh[mh
+        .find("Some(tray::TrayCommand::ResetState)=>{")
+        .expect("ResetState の分岐")..];
+    let reset_arm = &reset_arm[..reset_arm[1..]
+        .find("Some(tray::TrayCommand::")
+        .map_or(reset_arm.len(), |i| i + 1)];
+    assert!(
+        reset_arm.contains("app.reset_all_for_recovery(tray::menu_target_hwnd()));"),
+        "状態をリセットには控えた窓だけを渡す(代わりの前面を入れない)"
+    );
+    assert!(!reset_arm.contains("ime_target"));
+    assert!(tray.contains(".app_profile_for_hwnd(hwnd)"));
+    assert!(
+        !tray.contains("self.can_use_imm32_cross_process()"),
+        "トレイは今のフォーカスで読める窓かを決めない"
+    );
+    assert!(tray.contains("self.reset_input_state_tail();"));
+    assert!(tray.contains("self.recovery_inner("));
+    assert!(
+        !tray.contains("apply_panic_reset"),
+        "トレイは apply_panic_reset で belief を書かない"
+    );
+    let mod_src = read_crate_file("src/runtime/mod.rs");
+    let panic = squash(&non_comment_lines(extract_fn_body(
+        production_code_only(&mod_src),
+        "fn panic_reset(",
+    )));
+    assert!(panic.contains(
+        "self.reset_input_state_head(crate::state::recovery_key::ResetTarget::Foreground,true);"
+    ));
+    // 後始末の控えた窓への書き込みは、その窓の種類で読める窓かを決め、宛先を指定する関数で書く。
+    let head = squash(&non_comment_lines(extract_fn_body(
+        production_code_only(&mod_src),
+        "fn reset_input_state_head(",
+    )));
+    let window_arm = &head[head
+        .find("ResetTarget::Window(raw)=>")
+        .expect("控えた窓の分岐")..];
+    let window_arm = &window_arm[..window_arm
+        .find("ResetTarget::Nothing")
+        .unwrap_or(window_arm.len())];
+    assert!(window_arm.contains(".app_profile_for_hwnd(hwnd)"));
+    assert!(window_arm.contains("set_ime_open_for_target(hwnd,false)"));
+    assert!(window_arm.contains("set_ime_mode_for_target("));
+    assert!(
+        !window_arm.contains("cross_process_async")
+            && !window_arm.contains("cancel_ime_composition()"),
+        "控えた窓の分岐で前面宛ての書き込み・取り消しを使わない"
+    );
+    assert!(panic.contains("self.reset_input_state_tail();"));
+    assert!(panic.contains("apply_panic_reset(tick_ms);"));
+}
+
+/// ADR-294 段階2: トレイの「再起動」「管理者として再起動」は、新しいプロセスへ元の起動の引数と「トレイから再起動された」組
+/// (控えた窓とそのプロセス ID)を渡し、起動に成功した後・終了の直前に押しっぱなしの修飾キーを離す(UAC のキャンセルでは
+/// 離さない)。新しいプロセスは引数のあるときだけ、メッセージループの開始後にトレイの「状態をリセット」と同じ単一の入口
+/// `reset_all_for_recovery` を呼ぶ。
+#[test]
+fn adr294_tray_restart_hands_off_reset_to_the_new_process() {
+    let squash = |s: &str| s.split_whitespace().collect::<String>();
+    let tray_src = read_crate_file("src/tray.rs");
+    let tray = production_code_only(&tray_src);
+    for (fn_name, launch, args_expr) in [
+        (
+            "fn restart_self(",
+            "matchcmd.spawn(){",
+            "crate::tray_recovery::restart_args(&current_args(),restart_target())",
+        ),
+        (
+            "fn restart_as_admin(",
+            "letresult=ShellExecuteW(",
+            "crate::tray_recovery::restart_parameters(&current_args(),restart_target())",
+        ),
+    ] {
+        let body = squash(&non_comment_lines(extract_fn_body(tray, fn_name)));
+        assert!(
+            body.contains(args_expr),
+            "{fn_name} が元の引数と控えた窓を付けて起動していない"
+        );
+        let launch_at = body.find(launch).expect("起動の呼び出し");
+        let release_at = body
+            .find("release_before_exit_for_restart();")
+            .unwrap_or_else(|| panic!("{fn_name} が終了前に修飾キーを離していない"));
+        let exit_at = body.find("std::process::exit(0);").expect("終了");
+        assert!(
+            launch_at < release_at && release_at < exit_at,
+            "{fn_name}: 修飾キーを離すのは起動に成功した後・終了の直前"
+        );
+        assert_eq!(
+            body.matches("release_before_exit_for_restart();").count(),
+            1
+        );
+    }
+    let admin = squash(&non_comment_lines(extract_fn_body(
+        tray,
+        "fn restart_as_admin(",
+    )));
+    assert!(
+        admin.contains("PCWSTR(params_wide.as_ptr()),dir_wide"),
+        "管理者として再起動は引数を lpParameters で渡し、作業ディレクトリを引き継ぐ"
+    );
+    let release = squash(&non_comment_lines(extract_fn_body(
+        tray,
+        "fn release_before_exit_for_restart(",
+    )));
+    assert!(release.contains("crate::runtime::send_all_modifier_key_ups();"));
+    let target = squash(&non_comment_lines(extract_fn_body(
+        tray,
+        "fn restart_target(",
+    )));
+    assert!(
+        target.contains("menu_target_hwnd()") && target.contains("get_window_process_id(h)"),
+        "控えた窓(前面ではない)とそのプロセス ID を渡す"
+    );
+    let current = squash(&non_comment_lines(extract_fn_body(
+        tray,
+        "fn current_args(",
+    )));
+    assert!(current.contains("std::env::args().skip(1)"));
+
+    // 新しいプロセス: 引数のあるときだけ、フックとループの準備の後に投函し(失敗はログに出す)、ループが単一の入口を呼ぶ。
+    let boot_src = read_crate_file("src/app/bootstrap.rs");
+    let boot = squash(&non_comment_lines(extract_fn_body(
+        production_code_only(&boot_src),
+        "fn run_all(",
+    )));
+    assert!(boot.contains("crate::tray_recovery::parse_startup_recovery(&args)"));
+    let post_at = boot
+        .find("ifletcrate::tray_recovery::StartupRecovery::ResetAfterTrayRestart{target}=startup_recovery")
+        .expect("引数のあるときだけ投函する");
+    assert!(boot[post_at..]
+        .contains("if!crate::win32::post_to_main_thread_with(crate::WM_TRAY_RESTART_RECOVERY,"));
+    let hook_at = boot
+        .find("install_hooks_and_hotkeys_validated(")
+        .expect("フック");
+    let loop_at = boot.find("run_message_loop();").expect("ループ");
+    assert!(
+        hook_at < post_at && post_at < loop_at,
+        "フックの後・ループの前に投函する"
+    );
+    assert_eq!(boot.matches("WM_TRAY_RESTART_RECOVERY").count(), 1);
+
+    let app_src = read_crate_file("src/app/mod.rs");
+    let app = squash(&non_comment_lines(production_code_only(&app_src)));
+    assert!(app.contains("message_handlers::handle_wm_tray_restart_recovery(app,pidasu32,hwnd);"));
+    // 設定ファイルのパスは値を持つオプションを区別して読む(`--debug config.toml` の回帰)。
+    let cfg = squash(&non_comment_lines(extract_fn_body(
+        production_code_only(&app_src),
+        "fn cli_arg_config_path(",
+    )));
+    assert!(cfg.contains("crate::cli_args::config_path_arg(&args)"));
+    let mh_src = read_crate_file("src/runtime/message_handlers.rs");
+    let handler = squash(&non_comment_lines(extract_fn_body(
+        production_code_only(&mh_src),
+        "fn handle_wm_tray_restart_recovery(",
+    )));
+    assert!(handler.contains("crate::tray_recovery::restart_recovery_target(passed,live_pid)"));
+    assert!(handler.contains("get_window_process_id(h)"));
+    assert!(handler.contains("app.reset_all_for_recovery(target.map("));
+    assert!(
+        !handler.contains("GetForegroundWindow"),
+        "起動の時点の前面で宛先を代えない"
+    );
+}
+
+/// ADR-294 決定8(PR #968 の 3 回目のレビュー・所有者の決定): Caps Lock の解除は単一の入口 `reset_all_for_recovery` の中で
+/// 2 つの入口(トレイの「状態をリセット」・再起動の後の新しいプロセス)が共有する。belief の明示操作と読めない窓の Engine の
+/// `SetOpen` は、書き込み先がその時点のスコープ・前面なので、控えた窓を前面に戻し、スコープがその窓になってから
+/// (`tray_reset_write` の 1 か所、WriteNow か待ちの Write からだけ)出す。
+#[test]
+fn adr294_tray_reset_writes_belief_only_after_the_target_is_in_front() {
+    let squash = |s: &str| s.split_whitespace().collect::<String>();
+    let rk_src = read_crate_file("src/runtime/recovery_key.rs");
+    let rk = production_code_only(&rk_src);
+    let entry = squash(&non_comment_lines(extract_fn_body(
+        rk,
+        "fn reset_all_for_recovery(",
+    )));
+    assert!(
+        entry.contains("ifcrate::ime::is_caps_lock_on(){crate::ime::toggle_caps_lock();}"),
+        "Caps Lock の解除は入口の中"
+    );
+    let mh_src = read_crate_file("src/runtime/message_handlers.rs");
+    let mh = squash(&non_comment_lines(production_code_only(&mh_src)));
+    let reset_arm = &mh[mh
+        .find("Some(tray::TrayCommand::ResetState)=>{")
+        .expect("ResetState の分岐")..];
+    let reset_arm = &reset_arm[..reset_arm[1..]
+        .find("Some(tray::TrayCommand::")
+        .map_or(reset_arm.len(), |i| i + 1)];
+    assert!(
+        !reset_arm.contains("toggle_caps_lock"),
+        "Caps Lock の解除を分岐に戻さない(再起動の経路で解除されなくなる)"
+    );
+
+    // 即時の部分: 同期の後始末と内側の回復(belief は書かない)→ 計画 → 前面に戻す / すぐ書く。
+    let tray = squash(&non_comment_lines(extract_fn_body(
+        rk,
+        "fn recovery_from_tray(",
+    )));
+    assert!(
+        tray.contains("self.recovery_inner(RecoveryTrigger::TrayReset,true,None);"),
+        "WM_COMMAND の時点では belief を書かない(スコープはトレイの窓)"
+    );
+    assert!(tray.contains("crate::tray_recovery::plan_tray_write(target_root,current)"));
+    assert!(tray.contains(
+        "crate::tray_recovery::TrayWritePlan::WriteNow=>self.tray_reset_write(pending),"
+    ));
+    assert!(tray.contains("self.tray_reset_bring_to_front(pending);"));
+    let head_at = tray
+        .find("self.reset_input_state_head(target,plan.cancel_composition);")
+        .expect("同期の後始末");
+    let plan_at = tray.find("plan_tray_write(").expect("計画");
+    assert!(head_at < plan_at, "同期の後始末の後に前面へ戻す");
+    assert!(
+        !tray.contains("force_engine_on") && !tray.contains("apply_recovery_inner"),
+        "recovery_from_tray は belief・SetOpen を直接出さない(tray_reset_write だけ)"
+    );
+
+    // belief と SetOpen は tray_reset_write の 1 か所だけで、そこへ来るのは「今のスコープが控えた窓」(WriteNow)か、
+    // 待ちの状態機械の Write(refresh の完了でスコープが控えた窓になった)だけ。
+    let write = squash(&non_comment_lines(extract_fn_body(
+        rk,
+        "fn tray_reset_write(",
+    )));
+    assert!(write.contains(".apply_recovery_inner(tick,Some(pending.write));"));
+    assert!(write.contains("ifpending.queues_engine_set_open(){self.force_engine_on();}"));
+    assert_eq!(rk.matches("self.tray_reset_write(").count(), 2);
+    let step = squash(&non_comment_lines(extract_fn_body(
+        rk,
+        "fn tray_reset_pending_step(",
+    )));
+    assert!(step.contains("matchpending.step(event){"));
+    let write_arm = &step[step
+        .find("crate::tray_recovery::PendingStep::Write=>{")
+        .expect("Write の分岐")..];
+    let write_arm = &write_arm[..write_arm
+        .find("crate::tray_recovery::PendingStep::GiveUp")
+        .expect("GiveUp の分岐")];
+    assert!(write_arm.contains("self.tray_reset_write(pending);"));
+    let give_up = &step[step
+        .find("crate::tray_recovery::PendingStep::GiveUp=>{")
+        .expect("GiveUp の分岐")..];
+    assert!(
+        !give_up.contains("tray_reset_write") && give_up.contains("pending.balloon_on_give_up()")
+    );
+    let refresh = squash(&non_comment_lines(extract_fn_body(
+        rk,
+        "fn tray_reset_pending_on_refresh(",
+    )));
+    assert!(
+        refresh.contains("PendingEvent::RefreshSettled(scope)")
+            && refresh.contains("self.current_scope_root()")
+    );
+    let front = squash(&non_comment_lines(extract_fn_body(
+        rk,
+        "fn tray_reset_bring_to_front(",
+    )));
+    assert!(front.contains("SetForegroundWindow(root)"));
+    assert!(
+        front.contains("crate::tuning::FOCUS_SWITCH_HOLD_MAX_MS"),
+        "期限は既存の定数を流用する"
+    );
+    assert!(front.contains("PendingEvent::ForegroundRefused"));
+    let current_scope = squash(&non_comment_lines(extract_fn_body(
+        rk,
+        "fn current_scope_root(",
+    )));
+    assert!(current_scope
+        .contains("crate::tray_recovery::ScopeRoot::of(root,current.pid,std::process::id())"));
+
+    // 待ちの契機: refresh の完了(同期・prefetched の両方)と期限のタイマー。
+    let ir_src = read_crate_file("src/runtime/ime_refresh.rs");
+    let ir = production_code_only(&ir_src);
+    for f in ["fn run_ime_refresh(", "fn run_ime_refresh_with_prefetched("] {
+        let body = squash(&non_comment_lines(extract_fn_body(ir, f)));
+        assert!(
+            body.contains("self.tray_reset_pending_on_refresh();"),
+            "{f}"
+        );
+    }
+    assert!(mh.contains("Some(id)ifid==crate::TIMER_TRAY_RESET_FOREGROUND=>{app.platform.timer.kill(crate::TIMER_TRAY_RESET_FOREGROUND);app.tray_reset_pending_on_timer();}"));
 }

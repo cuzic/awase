@@ -1,6 +1,6 @@
 use anyhow::{Context, Result};
 use serde::{Deserialize, Deserializer, Serialize};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::key_text::{combo_main_identity, key_identity, split_combo};
 use crate::scanmap::KeyboardModel;
@@ -1620,6 +1620,93 @@ pub fn ensure_config_exists(config_path: &Path) -> Result<()> {
     crate::fs_atomic::write_atomic(config_path, EMBEDDED_CONFIG_TOML.as_bytes())
 }
 
+/// BUG-236: 無シフト右下が `'／'` だった過去の同梱配列(18 版)の内容の FNV-1a 64。
+///
+/// 改行は LF に正規化して計算する(Windows のリリースビルドは CRLF で取り出しうるため)。
+/// `git log -- layout/*.yab` の全版のうち、該当セルが `'／'` の版だけを並べた
+/// (最古の `nicola.yab` はクォートなしの `／`=IME 経由のキー列で、挙動が変わらないので除外)。
+const BUG236_OLD_BUNDLED_LAYOUT_HASHES: &[u64] = &[
+    0xFAC5_3551_C99F_9150, // nicola.yab (09f79229)
+    0xB22F_B83E_C24D_07D1, // nicola.yab (1e2fae6a)
+    0x50B2_33BD_A7B4_A99E, // nicola.yab (29c55af3)
+    0x85EA_711A_17E4_26D1, // nicola.yab (4fb946eb)
+    0xA891_EF54_057D_9B06, // nicola.yab (5a5de83f)
+    0xD876_9FD6_2F91_D731, // nicola.yab (688f49e1)
+    0xE7FB_F207_C1F9_4EE9, // nicola.yab (77970bdb)
+    0xD808_7DF2_CB0B_CBB8, // nicola_f.yab (a82f4c72)
+    0x7447_8241_FDFD_1A67, // nicola_f.yab (b472c148)
+    0xB253_F9B1_5BF2_11ED, // nicola_f.yab (dc3aafdf)
+    0x2B64_3DF0_6B31_878C, // nicola_kakutei.yab (73e1e5ba)
+    0xCCA5_C05F_D17C_2B0E, // nicola_kb232.yab (8b568b7d)
+    0xC447_B9E9_D489_D2E2, // nicola_kb232.yab (e05c4678)
+    0x488A_E898_D310_38DC, // nicola_keytop.yab (b2cf2cba)
+    0x8D12_414C_15C7_7D26, // nicola_keytop.yab (d6574c48)
+    0x851C_2975_ADFA_F888, // nicola_us.yab (08d0c275)
+    0x3B0C_329B_E4C0_FD6C, // nicola_us.yab (7d3caa28)
+    0xFC62_4954_4471_DE44, // nicola_us.yab (e29cf8fb)
+];
+
+/// BUG-236 で書き換える、無シフト右下のセル(書き換え前, 書き換え後)。同梱配列の書き方は 2 通り。
+const BUG236_SLASH_CELL_REWRITES: [(&str, &str); 2] =
+    [("ｈｏ,'／'", "ｈｏ,'・'"), ("'ほ','／'", "'ほ','・'")];
+
+/// FNV-1a 64 ビット(改行を LF に正規化した UTF-8 に対して)。
+fn bug236_content_hash(text: &str) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in text.replace("\r\n", "\n").bytes() {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    h
+}
+
+/// 過去の同梱配列と同じ内容なら、無シフト右下の `'／'` を `'・'` に書き換えた本文を返す。
+/// 利用者が編集したファイル(内容が一致しない)と、現在の同梱配列には `None`。
+fn bug236_rewrite_if_old_bundled(text: &str) -> Option<String> {
+    if !BUG236_OLD_BUNDLED_LAYOUT_HASHES.contains(&bug236_content_hash(text)) {
+        return None;
+    }
+    BUG236_SLASH_CELL_REWRITES
+        .iter()
+        .find(|(from, _)| text.matches(from).count() == 1)
+        .map(|(from, to)| text.replacen(from, to, 1))
+}
+
+/// BUG-236: `layouts_dir` の `.yab` のうち、過去の同梱配列と同じ内容のものだけ、無シフト右下の
+/// `'／'` を `'・'` に書き換える(改行コードは元のまま)。
+///
+/// v2.3.0 までは `'／'` も `'・'` と同じ `/` キーで IME に送っていたので、IME の既定の設定では
+/// このキーから「・」が出ていた。BUG-236 の修正で `'／'` は「／」になるため、インストーラーが
+/// 上書きしない(MSI の `NeverOverwrite`・Scoop の `persist`)既存の同梱配列の出力が変わらないよう
+/// 揃える。利用者が編集したファイルには触れない。何度呼んでも、書き換え済みのファイルは
+/// 一致しないので何もしない。
+///
+/// 戻り値は書き換えを試みたファイルとその結果。読めないファイルは黙って飛ばす。
+#[must_use]
+pub fn migrate_bundled_layouts_bug236(layouts_dir: &Path) -> Vec<(PathBuf, Result<()>)> {
+    let Ok(entries) = std::fs::read_dir(layouts_dir) else {
+        return Vec::new();
+    };
+    let mut results = Vec::new();
+    for entry in entries.filter_map(std::result::Result::ok) {
+        let path = entry.path();
+        if !path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("yab"))
+        {
+            continue;
+        }
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        if let Some(new_text) = bug236_rewrite_if_old_bundled(&text) {
+            let result = crate::fs_atomic::write_atomic(&path, new_text.as_bytes());
+            results.push((path, result));
+        }
+    }
+    results
+}
+
 /// `layouts_dir`に`.yab`拡張子のファイルが1本も無い場合、同梱6ファイルを
 /// 埋め込み既定値（[`EMBEDDED_LAYOUTS`]）から生成する（ADR-178 決定2）。
 ///
@@ -3221,6 +3308,90 @@ steps = ["'（'", "CV4D", "'）'", "CV4D", "左"]
                 *content
             );
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // ── BUG-236: 過去の同梱配列の無シフト右下 '／' → '・' の移行 ──
+
+    /// 現在の同梱配列から、修正前(無シフト右下が '／')の本文を作る。
+    fn bug236_pre_fix_content(current: &str) -> String {
+        let (from, to) = BUG236_SLASH_CELL_REWRITES
+            .iter()
+            .find(|(_, to)| current.contains(to))
+            .expect("同梱配列の無シフト右下は '・'");
+        current.replacen(to, from, 1)
+    }
+
+    #[test]
+    fn bug236_hash_list_covers_the_pre_fix_bundled_layouts_and_rewrites_to_current() {
+        for (name, current) in EMBEDDED_LAYOUTS {
+            let old = bug236_pre_fix_content(current);
+            assert_eq!(
+                bug236_rewrite_if_old_bundled(&old).as_deref(),
+                Some(*current),
+                "{name}: 修正直前の同梱版はハッシュ一覧にあり、現在の同梱版へ書き換わるべき"
+            );
+            assert_eq!(
+                bug236_rewrite_if_old_bundled(current),
+                None,
+                "{name}: 現在の同梱版は書き換えない(冪等)"
+            );
+        }
+    }
+
+    #[test]
+    fn bug236_rewrite_keeps_crlf_and_skips_edited_files() {
+        let (_, current) = EMBEDDED_LAYOUTS[0];
+        let old_crlf = bug236_pre_fix_content(current).replace('\n', "\r\n");
+        let rewritten = bug236_rewrite_if_old_bundled(&old_crlf).expect("CRLF でも一致する");
+        assert_eq!(
+            rewritten,
+            current.replace('\n', "\r\n"),
+            "改行コードは元のまま"
+        );
+
+        let edited = format!("{}\n", bug236_pre_fix_content(current));
+        assert_eq!(
+            bug236_rewrite_if_old_bundled(&edited),
+            None,
+            "編集済みには触れない"
+        );
+    }
+
+    #[test]
+    fn bug236_hash_list_has_no_duplicates() {
+        let mut v = BUG236_OLD_BUNDLED_LAYOUT_HASHES.to_vec();
+        v.sort_unstable();
+        v.dedup();
+        assert_eq!(v.len(), BUG236_OLD_BUNDLED_LAYOUT_HASHES.len());
+    }
+
+    #[test]
+    fn migrate_bundled_layouts_bug236_rewrites_only_old_bundled_files() {
+        let dir = unique_temp_dir("bug236_migrate");
+        std::fs::create_dir_all(&dir).unwrap();
+        let (_, current) = EMBEDDED_LAYOUTS[0];
+        let old = bug236_pre_fix_content(current);
+        std::fs::write(dir.join("old.yab"), &old).unwrap();
+        std::fs::write(dir.join("edited.yab"), format!("{old};edited\n")).unwrap();
+        std::fs::write(dir.join("old.txt"), &old).unwrap();
+
+        let results = migrate_bundled_layouts_bug236(&dir);
+        assert_eq!(results.len(), 1);
+        assert!(results[0].0.ends_with("old.yab") && results[0].1.is_ok());
+        assert_eq!(
+            std::fs::read_to_string(dir.join("old.yab")).unwrap(),
+            *current
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.join("edited.yab")).unwrap(),
+            format!("{old};edited\n")
+        );
+        assert_eq!(std::fs::read_to_string(dir.join("old.txt")).unwrap(), old);
+        assert!(
+            migrate_bundled_layouts_bug236(&dir).is_empty(),
+            "2 回目は何もしない"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

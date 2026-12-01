@@ -15,6 +15,7 @@ mod key_pipeline;
 mod lang_check;
 mod lang_detect_shadow;
 mod mozc_shm_shadow;
+mod recovery_key;
 mod resume_hold;
 pub(crate) use lang_detect_shadow::LangDetectIntake;
 // ADR-089 §2.3 Phase B: ImmCross を機構チェーンの要素として実行する非同期経路。
@@ -321,6 +322,9 @@ pub struct Runtime {
     drift_follow_would: drift_follow_would::DriftFollowWould,
     /// ADR-245 追補 2 R2: 戻った窓の最初の打鍵の保持(MS-IME 本体の復元後、R1 の観測が記録されるまで)。
     resume_hold: crate::state::half_width_resume_hold::ResumeHold<RawKeyEvent>,
+    /// ADR-294 決定8: トレイの「状態をリセット」で控えた窓を前面に戻した後、スコープがその窓になるのを待つ書き込み
+    /// (`runtime/recovery_key.rs::tray_reset_bring_to_front`)。
+    tray_reset_pending: Option<crate::tray_recovery::PendingTrayWrite>,
     /// PR #809 の M1: 窓切替直後、refresh が新しい窓を読み終える前に届いた打鍵の保持(`runtime/focus_switch_hold.rs`)。
     focus_switch_hold: crate::state::focus_switch_hold::FocusSwitchHold<RawKeyEvent>,
     /// ADR-292 P(BUG-233): モードキー予測の開が mozc-shm で未照合の間の打鍵の保持(`runtime/key_effect_open_hold.rs`)。
@@ -1016,12 +1020,16 @@ impl Runtime {
     }
 
     /// エンジンを無条件で ON にする（トグルではなく強制）。
-    /// トレイの「状態をリセット」等、現在の ON/OFF に関わらず必ず有効化したい場合に使う。
+    /// トレイの「状態をリセット」（ADR-294 の回復キー、`recovery_from_tray` だけが呼ぶ）で使う。
     pub fn force_engine_on(&mut self) {
         let ctx = self.build_ctx();
         let mut decision = self.engine.on_command(EngineCommand::ForceEngineOn, &ctx);
         // ECRS DD5-03: `toggle_engine` と同じ理由で、1 回のユーザー操作として押下 ID を載せる。
         decision.stamp_set_open_press(Some(crate::hook::allocate_command_press_id()));
+        // ADR-294 決定2(U1): 回復キーの開として控える（TsfNative でも already-matched を省略しない）。
+        self.platform_state
+            .ime
+            .mark_recovery_press(decision.find_ime_set_open_press(), true);
         self.execute_decision(decision);
     }
 
@@ -1452,6 +1460,7 @@ impl Runtime {
             mozc_shm: mozc_shm_shadow::MozcShmShadow::disabled(),
             drift_follow_would: drift_follow_would::DriftFollowWould::default(),
             resume_hold: crate::state::half_width_resume_hold::ResumeHold::new(),
+            tray_reset_pending: None,
             focus_switch_hold: crate::state::focus_switch_hold::FocusSwitchHold::new(
                 crate::tuning::FOCUS_SWITCH_HOLD_MAX_MS,
             ),
@@ -2260,46 +2269,13 @@ impl Runtime {
     ///
     /// エンジン状態・IME・修飾キー・フック・キャッシュをすべて初期状態に戻す。
     /// メッセージループ上で呼ぶこと（ブロッキング OK）。
-    #[allow(unsafe_code)] // cancel_ime_composition() が Win32 IMM API を呼ぶ
+    ///
+    /// ADR-294 決定8: トレイの「状態をリセット」（`recovery_from_tray`）と後始末を共有する（`reset_input_state_head`・
+    /// `reset_input_state_tail`）。belief の書き方だけが違う（ここは `apply_panic_reset`）。
     pub fn panic_reset(&mut self) {
         tracing::warn!("Panic reset triggered!");
 
-        // 1. エンジンの保留状態をフラッシュ
-        self.invalidate_engine_context(ContextChange::InputLanguageChanged);
-
-        // 2. IME 未確定文字列をキャンセル → OFF → ON
-        // SAFETY: `cancel_ime_composition` は Win32 IMM API を呼ぶ unsafe fn。
-        //         `panic_reset` はメッセージループ上（メインスレッド）から呼ばれるため安全。
-        unsafe { cancel_ime_composition() };
-        // OFF → ON を順序保証付きで実行する。`WindowsPlatform::set_ime_open` は
-        // 内部で spawn_local して fire-and-forget するため、2 連発で呼ぶと async race で
-        // 順序が逆転しうる (true→false の終端で IME OFF のまま残るリスク)。単一の
-        // spawn_local タスク内で 2 回 await する形にして OFF → ON を直列化する。
-        if self.can_use_imm32_cross_process() {
-            // ADR-293(BUG-234、Opusレビュー指摘3-e): この OFF→ON はOwnSendとしてスタンプしない
-            // (`set_ime_open_cross_process_async`を直接呼び、`set_ime_open`を経由しないため)。
-            // 直前2秒以内にawaseが送った古いOwnSendが残っていると、この後の読みが古いOwnSendの
-            // 方向と食い違ったまま誤って保護されてしまう——panic resetはawaseの通常の開閉管理を
-            // リセットする操作なので、ここで古いスタンプを消す。
-            crate::hook::clear_own_send();
-            win32_async::spawn_local(async {
-                let _ = crate::ime::set_ime_open_cross_process_async(false).await;
-                let _ = crate::ime::set_ime_open_cross_process_async(true).await;
-                // カタカナ・半角カタカナ状態でリセットした場合でもひらがなに戻す
-                let _ = crate::ime::set_ime_hiragana_mode_cross_process_async().await;
-            });
-        }
-
-        // 3. 全修飾キーの KeyUp を送信（スタック解消）
-        // send_all_modifier_key_ups() は自己注入 SendInput (INJECTED_MARKER) のため
-        // is_self_injected フィルタでフックの PHYSICAL_KEY_STATE 更新まで届かない
-        // (ADR-054 由来の隙間、2026-07-09 発見)。OS 側の modifier は解放されるが
-        // awase 内部の物理キー shadow は解放されないままだったため、明示的にリセットする。
-        send_all_modifier_key_ups();
-        crate::hook::reset_physical_key_state();
-        // [[keymap]] latch も同じ理由で解放する（ADR-114 決定4「latch
-        // 漏れ対策」経路5）。
-        self.platform_state.keymap.keymap_latch.release_all();
+        self.reset_input_state_head(crate::state::recovery_key::ResetTarget::Foreground, true);
 
         // 4. PlatformState を全面リセット
         // panic_reset 直後に refresh_ime_state_cache() が走ると、ここで書いた
@@ -2322,17 +2298,110 @@ impl Runtime {
             ));
             self.execute_decision(awase::engine::Decision::pass_through_with(effects));
         }
+        self.reset_input_state_tail();
+
+        // 7. バルーン通知
+        self.platform
+            .tray
+            .show_balloon("awase", "状態をリセットしました");
+    }
+
+    /// panic_reset とトレイの「状態をリセット」（ADR-294 決定8）が共有する前半: 保留のフラッシュ、未確定の文字の取り消し
+    /// （`cancel_composition`）、読める窓での OFF→ON→ひらがな、修飾キー・物理キーの状態・`[[keymap]]` のラッチの解放。
+    /// belief は書かない（呼び出し元が書く）。
+    ///
+    /// `target`（`recovery_key::reset_target`）: panic_reset は前面（キーで呼ぶので前面がユーザーの窓）。トレイは控えた窓
+    /// （前面はトレイ自身かメニューの一時ウィンドウ）。控えた窓へは、取り消し（`ImmNotifyIME` は他のプロセスの HIMC に
+    /// 効かない）は行えないので、`set_ime_open_for_target` の閉→開と `set_ime_mode_for_target` のひらがなを直列（同期の
+    /// `SendMessageTimeout`）で書く。閉じる操作で未確定の文字をどう扱うか（確定・破棄）は IME による（未確認）。
+    #[allow(unsafe_code)] // cancel_ime_composition()・set_ime_*_for_target が Win32 IMM API を呼ぶ
+    pub(crate) fn reset_input_state_head(
+        &mut self,
+        target: crate::state::recovery_key::ResetTarget,
+        cancel_composition: bool,
+    ) {
+        use crate::state::recovery_key::ResetTarget;
+        // 1. エンジンの保留状態をフラッシュ
+        self.invalidate_engine_context(ContextChange::InputLanguageChanged);
+
+        match target {
+            ResetTarget::Foreground => {
+                // 2. IME 未確定文字列をキャンセル → OFF → ON
+                if cancel_composition {
+                    // SAFETY: `cancel_ime_composition` は Win32 IMM API を呼ぶ unsafe fn。
+                    //         呼び出し元はメッセージループ上（メインスレッド）。
+                    unsafe { cancel_ime_composition() };
+                }
+                // OFF → ON を順序保証付きで実行する。`WindowsPlatform::set_ime_open` は
+                // 内部で spawn_local して fire-and-forget するため、2 連発で呼ぶと async race で
+                // 順序が逆転しうる (true→false の終端で IME OFF のまま残るリスク)。単一の
+                // spawn_local タスク内で 2 回 await する形にして OFF → ON を直列化する。
+                if self.can_use_imm32_cross_process() {
+                    // ADR-293(BUG-234、Opusレビュー指摘3-e): この OFF→ON はOwnSendとしてスタンプしない
+                    // (`set_ime_open_cross_process_async`を直接呼び、`set_ime_open`を経由しないため)。
+                    // 直前2秒以内にawaseが送った古いOwnSendが残っていると、この後の読みが古いOwnSendの
+                    // 方向と食い違ったまま誤って保護されてしまう——リセットはawaseの通常の開閉管理を
+                    // リセットする操作なので、ここで古いスタンプを消す。
+                    crate::hook::clear_own_send();
+                    win32_async::spawn_local(async {
+                        let _ = crate::ime::set_ime_open_cross_process_async(false).await;
+                        let _ = crate::ime::set_ime_open_cross_process_async(true).await;
+                        // カタカナ・半角カタカナ状態でリセットした場合でもひらがなに戻す
+                        let _ = crate::ime::set_ime_hiragana_mode_cross_process_async().await;
+                    });
+                }
+            }
+            ResetTarget::Window(raw) => {
+                let hwnd = windows::Win32::Foundation::HWND(raw as *mut core::ffi::c_void);
+                if cancel_composition {
+                    tracing::info!(
+                        "[recovery-key] 控えた窓の未確定の文字は取り消せない（ImmNotifyIME は他のプロセスに効かない）。\
+                         閉→開で IME に任せる（ADR-294 決定8、段階2）"
+                    );
+                }
+                if self
+                    .platform
+                    .app_profile_for_hwnd(hwnd)
+                    .can_use_imm32_cross_process()
+                {
+                    // ADR-293(BUG-234): 控えた窓への閉→開も OwnSend としてスタンプしない書き込みなので、前面宛てと
+                    // 同じ理由で古いスタンプを消す(トレイのリセットは awase の開閉管理をリセットする操作)。
+                    crate::hook::clear_own_send();
+                    // SAFETY: Win32 IMM API を呼ぶ（`SendMessageTimeout` のラッパー）。メインスレッドから呼んでいる。
+                    unsafe {
+                        let _ = crate::ime::set_ime_open_for_target(hwnd, false);
+                        let _ = crate::ime::set_ime_mode_for_target(
+                            hwnd,
+                            true,
+                            crate::imm::IME_CMODE_NATIVE | crate::imm::IME_CMODE_FULLSHAPE,
+                            crate::imm::IME_CMODE_KATAKANA,
+                        );
+                    }
+                }
+            }
+            ResetTarget::Nothing => {}
+        }
+
+        // 3. 全修飾キーの KeyUp を送信（スタック解消）
+        // send_all_modifier_key_ups() は自己注入 SendInput (INJECTED_MARKER) のため
+        // is_self_injected フィルタでフックの PHYSICAL_KEY_STATE 更新まで届かない
+        // (ADR-054 由来の隙間、2026-07-09 発見)。OS 側の modifier は解放されるが
+        // awase 内部の物理キー shadow は解放されないままだったため、明示的にリセットする。
+        send_all_modifier_key_ups();
+        crate::hook::reset_physical_key_state();
+        // [[keymap]] latch も同じ理由で解放する（ADR-114 決定4「latch
+        // 漏れ対策」経路5）。
+        self.platform_state.keymap.keymap_latch.release_all();
+    }
+
+    /// panic_reset とトレイの「状態をリセット」が共有する後半: chord barrier・sync key gate の解除と、IME 状態の再取得。
+    pub(crate) fn reset_input_state_tail(&mut self) {
         // Step 4: chord barrier も clear (旧 ctrl_bypass_hold 相当)
         self.platform_state.ime.clear_input_barrier();
         self.platform_state.gate.sync_key_gate.clear();
 
         // 6. IME 状態を再取得
         self.refresh_ime_state_cache();
-
-        // 7. バルーン通知
-        self.platform
-            .tray
-            .show_balloon("awase", "状態をリセットしました");
     }
 }
 
@@ -2340,7 +2409,7 @@ impl Runtime {
 ///
 /// Shift, Ctrl, Alt, Win の左右それぞれに対して KeyUp を送り、
 /// スタックした修飾キー状態を解消する。
-fn send_all_modifier_key_ups() {
+pub(crate) fn send_all_modifier_key_ups() {
     use windows::Win32::UI::Input::KeyboardAndMouse::{
         INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VIRTUAL_KEY,
     };

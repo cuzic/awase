@@ -160,6 +160,11 @@ Zへ届く経路が無かった)。`ir_do_abandon_half_width_alnum_from_mozc_shm
 `ScopeEvent::Observed`に写り、Zが受理する。mozc-shm経由の手放しだけが`InputModeApplied`
 (Zの変換表の対象外の`strategy`)を使っていたため、この穴に入った。
 
+**訂正(2026-12-01、[BUG-241](../known-bugs/BUG-241.md)):** 上の対比は誤り。D3 の`InputModeObserved`は
+`source: ConvBitsInference`(IMM 系、`is_imm_family`)で、D3 が動くのは読めない窓(Imm32Unavailable)だけ
+なので、Z は`scope_belief.rs::evolve`の`imm_family && !facts.imm_trusted`で毎回捨てる。D3 の手放しも
+Z に届かない(issue #949、MS-IME × Outlook で Engine が再起動まで非活性)。
+
 **同じ穴を持つ既知の箇所(今回のADRでは修正対象にしないが記録する)**: [BUG-222](../known-bugs/BUG-222.md)の
 `kp_exit_lang_detect_toggle_on_hiragana`(`key_pipeline.rs`)も`UserTurnOnEisuReset`を書くため、
 belief_v2が真の環境では同じ理由でZに伝わらない可能性が高い(未検証、別途確認が必要)。

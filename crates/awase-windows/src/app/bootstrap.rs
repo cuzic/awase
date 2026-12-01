@@ -1094,6 +1094,8 @@ pub(super) fn run_all() -> Result<()> {
     let args: Vec<String> = std::env::args().collect();
     let debug_console = args.iter().any(|a| a == "--debug");
     init_logging(debug_console);
+    // ADR-294 段階2: トレイの「再起動」「管理者として再起動」から起動されたか（普通の起動では IME の状態を変えない）。
+    let startup_recovery = crate::tray_recovery::parse_startup_recovery(&args);
 
     // panic 発生時にファイル:行番号とメッセージをログに記録する。
     // デフォルトの panic handler は stderr に書くだけなので awase.log には残らない。
@@ -1383,6 +1385,23 @@ pub(super) fn run_all() -> Result<()> {
         .and_then(crate::observer::raw_key_input::register);
     let _ = with_app(Runtime::establish_initial_focus_scope);
     initialize_ime_cache();
+    // ADR-294 段階2: トレイから再起動されたときだけ、フックを入れた後・メッセージループが動き出した後に状態をリセットする
+    // （ループが処理する投函。宛先は古いプロセスが控えた窓）。
+    if let crate::tray_recovery::StartupRecovery::ResetAfterTrayRestart { target } =
+        startup_recovery
+    {
+        tracing::info!("[recovery-key] トレイから再起動された（控えた窓={target:?}）→ ループの開始後に状態をリセットする");
+        let (hwnd, pid) = target.map_or((0, 0), |t| (t.hwnd, t.pid));
+        if !crate::win32::post_to_main_thread_with(
+            crate::WM_TRAY_RESTART_RECOVERY,
+            pid as usize,
+            hwnd,
+        ) {
+            tracing::warn!(
+                "[recovery-key] トレイの再起動の後の状態のリセットを投函できなかった → リセットしない（トレイの「状態をリセット」で戻せる）"
+            );
+        }
+    }
 
     // Explorer 再起動時にトレイアイコンを復元するため TaskbarCreated メッセージを登録
     // SAFETY: RegisterWindowMessageW with a valid wide string literal.
