@@ -101,3 +101,7 @@ ADR-083 の「やってはいけないこと」(`InjectionMode::Unicode` の廃�
 ## 追補 2(2026-10-22): Tsf 注入経路(`force_tsf`)の撤去
 
 上の追補の「困る場合は `force_tsf` に足す」は無効になった。所有者判断(2026-10-22)で Tsf 注入経路と `force_tsf` も撤去し、注入は Batched VK だけになった(`InjectionMode`・`InjectionHint` は型ごと削除)。根拠(CI の測定)・消したもの・挙動の変化・確かめていないことは [ADR-0004](0004-injection-mode-design.md) の追補にまとめた。
+
+## 追補 3(2026-12-01): 「残すもの」の記述の訂正(BUG-236)
+
+冒頭の「残すもの: `.yab` の `\u`・クォートの直接指定」は実装と違っていた。`\u` やクォートで書いた文字も `KeyAction::Char` になり、`resolve_char` が `build_symbol_to_vk` を先に引くので、表にある記号は IME 経由で送られる。Unicode 直接注入になるのは表に無い文字だけ。この撤去で、表の中で同じ VK_OEM_2 を共有していた「・」と「／」が、Win32 アプリでも IME の設定でどちらか一方に揃うようになった([BUG-236](../known-bugs/BUG-236.md))。「／」を表から外して打ち分けられるようにした。

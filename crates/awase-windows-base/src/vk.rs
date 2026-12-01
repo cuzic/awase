@@ -994,7 +994,10 @@ pub fn build_symbol_to_vk() -> HashMap<char, (VkCode, bool)> {
         // 「半角キー→IMEが全角に変換」という一般則が通用しない例外。
         // symbol_to_vk に無い文字は resolve_char が Unicode 直接注入にフォール
         // バックするため、そちらで正しく「－」を出す。
-        ('／', 0xBF, false), // / (VK_OEM_2)
+        // '／'(全角スラッシュ) は意図的に未登録(BUG-236)。'・' と同じ VK_OEM_2 に
+        // 載せると、どちらを送っても IME の記号の設定(「」・ / 「」／ 等)が出力を
+        // 決め、配列で打ち分けられない。'・' を IME の既定の出力(MS-IME・GJI)として
+        // VK に残し、'／' は resolve_char の Unicode 直接注入に任せる('［'・'－' と同じ扱い)。
         ('＾', 0xDE, false), // ^ (VK_OEM_7, JIS)
         ('｀', 0xC0, true),  // Shift+@ (JIS: `)
         ('＇', 0x37, true),  // Shift+7 (JIS: ')
@@ -1608,6 +1611,38 @@ mod tests {
             "全角ハイフン「－」を VK_OEM_MINUS 経由にすると「ー」と区別できず \
              常に「ー」に化ける（VK_OEM_MINUS は IME 側で長音への特別変換対象）。\
              Unicode 直接注入にフォールバックさせるため未登録のままにする。"
+        );
+    }
+
+    /// BUG-236: '・' と '／' が同じ VK_OEM_2 に載っていたため、配列で打ち分けても
+    /// IME の記号の設定でどちらか一方に揃ってしまった。全角・記号（非 ASCII）の
+    /// エントリは、互いに同じ `(VK, shift)` を共有してはならない（共有すると出力を
+    /// IME の設定が決め、配列の指定が効かない）。半角 ASCII の節は「このキーを送る」
+    /// 意味の表で、全角と同じキーを共有するのが正しいため対象外。
+    #[test]
+    fn build_symbol_to_vk_non_ascii_entries_do_not_share_a_key() {
+        let table = build_symbol_to_vk();
+        let mut seen: std::collections::HashMap<(VkCode, bool), char> =
+            std::collections::HashMap::new();
+        let mut entries: Vec<_> = table.iter().filter(|(c, _)| !c.is_ascii()).collect();
+        entries.sort_by_key(|(c, _)| **c);
+        for (&ch, &key) in entries {
+            if let Some(prev) = seen.insert(key, ch) {
+                panic!(
+                    "'{prev}' と '{ch}' が同じキー (VK 0x{:02X}, shift={}) に載っている。\
+                     IME の設定がどちらを出すかを決め、配列で打ち分けられない（BUG-236）",
+                    key.0 .0, key.1
+                );
+            }
+        }
+        assert_eq!(
+            table.get(&'・').copied(),
+            Some((VkCode(0xBF), false)),
+            "'・' は VK_OEM_2 送信のまま（IME の既定の出力）"
+        );
+        assert!(
+            !table.contains_key(&'／'),
+            "'／' は Unicode 直接注入に任せる（BUG-236）"
         );
     }
 
