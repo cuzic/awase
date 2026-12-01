@@ -102,6 +102,10 @@ pub struct ImeStateHub {
     /// まだ無く、Phase 3 本体のスコープ。
     intent_store: super::intent_store::IntentStore,
 
+    /// ADR-294 決定2(U1): awase の回復キーが出した開の `SetOpen` の押下 ID。`dispatch_set_open` がこの押下の開だけ、
+    /// 実質 TSF ネイティブの窓でも `applied` の already-matched 省略をしない(他の押下は ADR-208 L3' の A/B 待ちのまま)。
+    recovery_press: Option<awase::types::PressId>,
+
     /// 無変換/変換の生キーを IME 側へ通過させた直後だけ有効な一回マーク。
     ///
     /// ADR-187 follow 方式: 生キー配送の結果は awase には分からないため、短時間だけ
@@ -237,6 +241,7 @@ impl ImeStateHub {
             press_axes: None,
             conv_read_ok_scope: None,
             intent_store: super::intent_store::IntentStore::default(),
+            recovery_press: None,
             mode_key_pass_mark: ModeKeyPassLatch::new(),
             external_change_watch: super::external_change_watch::ExternalChangeWatch::new(),
             last_external_change_ms: 0,
@@ -1956,6 +1961,24 @@ impl ImeStateHub {
             .clear_on_focus_change(cur_fence);
     }
 
+    /// ADR-294 決定2(U1): 回復キーの開の押下を控える(`Decision::find_ime_set_open_press` の値)。
+    pub(crate) fn mark_recovery_press(&mut self, press: Option<awase::types::PressId>) {
+        self.recovery_press = press;
+    }
+
+    /// `dispatch_set_open` から: この押下の `SetOpen` が回復キーの開か(一致したら控えを消費する)。
+    pub(crate) fn take_recovery_open_press(
+        &mut self,
+        press: Option<awase::types::PressId>,
+        open: bool,
+    ) -> bool {
+        let hit = open && press.is_some() && self.recovery_press == press;
+        if hit {
+            self.recovery_press = None;
+        }
+        hit
+    }
+
     /// ADR-294（回復キー）の内側の回復のうち belief の部分: 旧の belief と候補 Z の両方を、明示操作として開・かなにする。
     /// IME へは何も送らない（IME への書き込みは殻が入力中でないときだけ別に行う）。
     ///
@@ -1964,7 +1987,10 @@ impl ImeStateHub {
     ///   この窓に残る閉の明示意図（IntentStore）は消す（`effective_open()` で優先されるため。開の意図は授権に効くので残す）。
     /// - かな: `InputModeApplied{RecoveryKey}`。旧の reduce と Z の写像（`scope_belief::scope_event_of`）の両方が受ける。
     /// - 直後の idle-conv-check が古い英数の読みで戻さないよう、明示操作として打刻する（`note_explicit_ime_action`）。
-    pub(crate) fn apply_recovery_belief(&mut self, tick_ms: TickMs) {
+    ///
+    /// `overwrite_mode`(決定4′、`recovery_key::overwrites_input_mode`): 偽なら入力モードは書かない(閉の GJI が英数を
+    /// 保持すると分かっているとき。BUG-159)。
+    pub(crate) fn apply_recovery_belief(&mut self, tick_ms: TickMs, overwrite_mode: bool) {
         use crate::state::recovery_key::stage_may_be_composing;
         let z = self.scope_shadow.view();
         let composing_stage = stage_may_be_composing(self.shadow_model.key_track().stage)
@@ -1981,14 +2007,16 @@ impl ImeStateHub {
                 self.intent_store.remove(hwnd);
             }
         }
-        self.dispatch_event(
-            ImeEvent::InputModeApplied {
-                mode: crate::state::recovery_key::RECOVERED_MODE,
-                strategy: InputModeApplyStrategy::RecoveryKey,
-                result: InputModeApplyResult::Applied,
-            },
-            tick_ms,
-        );
+        if overwrite_mode {
+            self.dispatch_event(
+                ImeEvent::InputModeApplied {
+                    mode: crate::state::recovery_key::RECOVERED_MODE,
+                    strategy: InputModeApplyStrategy::RecoveryKey,
+                    result: InputModeApplyResult::Applied,
+                },
+                tick_ms,
+            );
+        }
         self.note_explicit_ime_action(tick_ms);
     }
 
@@ -2926,6 +2954,8 @@ pub(crate) struct GateStore {
     /// BUG-173追補: `shadow_action` を持つ IME 系キーの最初の KeyDown の配送結果（scan_code, Suppress したか）。
     /// KeyUp を Down に揃えるためのラッチ（`key_effect_runtime::keyup_follows_keydown`）。
     pub shadow_key_down_disposition: Vec<(awase::types::ScanCode, bool)>,
+    /// ADR-294 決定6(U4(a)): 回復キーを続けて押したかの追跡。
+    pub recovery_repeat: crate::state::recovery_key::RecoveryRepeat,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2944,6 +2974,7 @@ impl GateStore {
             half_width_alnum: crate::state::half_width_alnum::HalfWidthAlnumState::default(),
             idle_conv_check_in_flight_since_ms: None,
             shadow_key_down_disposition: Vec::new(),
+            recovery_repeat: crate::state::recovery_key::RecoveryRepeat::default(),
         }
     }
 }
@@ -3083,12 +3114,20 @@ impl PlatformState {
     /// ADR-294（回復キー）の内側の回復のうち、`PlatformState` が持つ部分（belief・半角英数のトグル・戻り待ち・言語検出の由来）。
     /// IME へは何も送らない。保持（focus_switch_hold 等）・raw-tsf-literal の連続カウント・`user_enabled` は殻
     /// （`runtime/recovery_key.rs`）が解く。
+    ///
+    /// `belief`: awase が持つ回復キーは `Some(overwrite_mode)`（[`ImeStateHub::apply_recovery_belief`]）。物理のひらがなキーは
+    /// `None`: belief は打鍵の予測（`KeyEffectPredicted`、Z は `scope_event_of_prediction`）だけで入れ、開の明示意図を書かない
+    /// （書くと `UserImeSetIntent` が予測〈`key_effect`〉を消して BUG-233 の保持と予測の柵が外れ、`last_intent` が drift
+    /// correction の授権になって awase が開を書く。PR #965 レビュー 1・2）。
     pub(crate) fn apply_recovery_inner(
         &mut self,
         tick_ms: TickMs,
+        belief: Option<bool>,
     ) -> crate::state::half_width_alnum::RecoveryClear {
         let cleared = self.gate.half_width_alnum.clear_for_recovery();
-        self.ime.apply_recovery_belief(tick_ms);
+        if let Some(overwrite_mode) = belief {
+            self.ime.apply_recovery_belief(tick_ms, overwrite_mode);
+        }
         cleared
     }
 }
@@ -5608,7 +5647,7 @@ mod tests {
         dispatch_focus_changed(&mut ps, TARGET_HWND, 1, BASE_TICK);
         dispatch_and_record_explicit_intent(&mut ps, false, BASE_TICK + 10);
         assert!(!ps.ime.effective_open(), "前提: 閉の明示意図");
-        ps.ime.apply_recovery_belief(TickMs(BASE_TICK + 20));
+        ps.ime.apply_recovery_belief(TickMs(BASE_TICK + 20), true);
         assert!(ps.ime.effective_open());
         assert!(ps.ime.input_mode().is_romaji_capable());
         assert!(ps
@@ -5620,7 +5659,7 @@ mod tests {
         let mut ps = ps_for_test();
         dispatch_focus_changed(&mut ps, TARGET_HWND, 1, BASE_TICK);
         dispatch_and_record_explicit_intent(&mut ps, true, BASE_TICK + 10);
-        ps.ime.apply_recovery_belief(TickMs(BASE_TICK + 20));
+        ps.ime.apply_recovery_belief(TickMs(BASE_TICK + 20), true);
         assert!(
             ps.ime
                 .intent_store

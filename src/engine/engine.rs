@@ -1223,6 +1223,15 @@ impl Engine {
             return Some(Decision::consumed());
         }
         let m = self.match_special_keys(ctx, event)?;
+        // ADR-294（PR #965 レビュー 3）: 回復キー（エンジン ON キー・修飾付きの `keys.ime_on`）の自動リピートの Down は消費だけ
+        // （開の指令も `user_enabled` の変更も作らない）。回復は最初の Down が行い、殻の入力中の止め（`recovery_key_of` は
+        // リピートで `None`）を素通りして IME へ書かないようにする。
+        if event.was_down
+            && (matches!(m, SpecialKeyMatch::EngineOn)
+                || (matches!(m, SpecialKeyMatch::ImeOn) && Self::has_combo_modifier(ctx.modifiers)))
+        {
+            return Some(Decision::consumed());
+        }
         let mut decision = self.apply_special_key_match(&m, ctx);
         // ADR-208 決定2 D1: コンボ（Ctrl+変換等）・`keys.ime_*` の `SetOpen` に、その打鍵の押下 ID を載せる。
         // 自動リピートの Down は `event.press_id` が `None` なので載らない（特殊キー照合はリピートでも一致するが、

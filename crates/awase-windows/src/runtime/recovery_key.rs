@@ -39,21 +39,45 @@ impl Runtime {
         }
     }
 
-    /// 回復の計画（証拠を集めて核を呼ぶだけ）。
+    /// 回復の計画（証拠を集めて核を呼ぶだけ）。`consecutive` は回復キーを続けて押した 2 回目以降か（決定6）。
     pub(super) fn recovery_plan(
         &self,
         trigger: RecoveryTrigger,
+        consecutive: bool,
     ) -> (RecoveryPlan, CompositionEvidence) {
         let evidence = self.recovery_composition_evidence();
-        (plan_recovery(trigger, &evidence), evidence)
+        (plan_recovery(trigger, &evidence, consecutive), evidence)
     }
 
-    /// 内側の回復（IME へは何も送らない）。`user_enabled` を ON にするのは、awase が持つキーでは Engine 自身
-    /// （エンジン ON キー・`keys.ime_on` のコンボ・`ForceEngineOn`）なので、ここでは `enable_user` が真のときだけ
-    /// `EnableForRecovery` を送る（ひらがなキー・入力中のトレイ）。
-    pub(super) fn recovery_inner(&mut self, trigger: RecoveryTrigger, enable_user: bool) {
+    /// 回復キーが入力モードの belief をかなへ上書きしてよいか（決定4′。閉の GJI が英数を保持すると分かっているときは偽）。
+    pub(super) fn recovery_overwrites_mode(&self, was_open_before: bool) -> bool {
+        let ime = crate::state::ime_kind::ImeKindId::from(
+            crate::tsf::observer::tsf_obs().active_ime_kind(),
+        );
+        crate::state::recovery_key::overwrites_input_mode(
+            was_open_before,
+            crate::state::eisu_recovery::gji_retains_tracked_eisu(
+                ime,
+                self.platform_state.ime.model().key_track().conv,
+            ),
+        )
+    }
+
+    /// 内側の回復（IME へは何も送らない）。
+    ///
+    /// - `belief`: awase が持つキーは `Some(overwrite_mode)`（開の明示意図・かなを書く）。物理のひらがなキーは `None`
+    ///   （belief は打鍵の予測だけで入れる。`PlatformState::apply_recovery_inner` の doc）。
+    /// - `enable_user`: 真なら `user_enabled` を ON にする（`EnableForRecovery`）。awase が持つキーでは Engine 自身も ON にする
+    ///   （エンジン ON キー・`keys.ime_on` のコンボ・`ForceEngineOn`）。物理のひらがなキーは偽（決定1(d)・所有者の決定 U2:
+    ///   利用者が意図して無効にした状態を尊重する）。
+    pub(super) fn recovery_inner(
+        &mut self,
+        trigger: RecoveryTrigger,
+        enable_user: bool,
+        belief: Option<bool>,
+    ) {
         let tick = crate::state::TickMs(hook::current_tick_ms());
-        let cleared = self.platform_state.apply_recovery_inner(tick);
+        let cleared = self.platform_state.apply_recovery_inner(tick, belief);
         if cleared.toggle_was_held {
             // トグル開始が与えた確認ゲートの期限延長と、走行中の古い hold の再設定を解除する（直接観測の手放しと同じ形）。
             self.platform
@@ -77,8 +101,8 @@ impl Runtime {
         }
         self.platform.output.composition.reset_consecutive_count();
         tracing::info!(
-            "[recovery-key] trigger={} 内側の回復: belief=開・かな(旧・Z) toggle_was_held={} lang_detect={} \
-             dropped_return_pending={}",
+            "[recovery-key] trigger={} 内側の回復: belief={belief:?}(Some(上書き)=開・かなの明示操作、None=予測のみ) \
+             toggle_was_held={} lang_detect={} dropped_return_pending={}",
             trigger.label(),
             cleared.toggle_was_held,
             cleared.lang_detect,
@@ -148,10 +172,12 @@ impl Runtime {
 
     /// トレイの「状態をリセット」の計画（ADR-294 決定4）。IMM の書き込み（メニューを開く前の対象の窓へ、`set_ime_mode_for_target`）は
     /// 呼び出し元（`message_handlers.rs`）が `ime_write` のときだけ行い、その後で [`Self::recovery_from_tray`] を呼ぶ。
-    pub(crate) fn recovery_tray_plan(&self) -> RecoveryPlan {
-        let (plan, evidence) = self.recovery_plan(RecoveryTrigger::TrayReset);
+    /// 続けて押したかの追跡（決定6）ではトレイも回復キーとして数える。
+    pub(crate) fn recovery_tray_plan(&mut self) -> RecoveryPlan {
+        let consecutive = self.platform_state.gate.recovery_repeat.note_tray_reset();
+        let (plan, evidence) = self.recovery_plan(RecoveryTrigger::TrayReset, consecutive);
         tracing::info!(
-            "[recovery-key] tray-reset plan={plan:?} composing={} evidence={evidence:?}",
+            "[recovery-key] tray-reset plan={plan:?} composing={} consecutive={consecutive} evidence={evidence:?}",
             evidence.may_be_composing()
         );
         plan
@@ -160,10 +186,17 @@ impl Runtime {
     /// トレイの「状態をリセット」の内側の回復と開の書き込み。メニューの操作中は前面の窓が定まらないので、ひらがなキー・
     /// 捕獲した窓への IMC の書き込み（[`Self::recovery_mode_write`]）は使わない（対象の窓へは呼び出し元が IMM で書く）。
     pub(crate) fn recovery_from_tray(&mut self, plan: RecoveryPlan) {
+        let was_open_before = self.platform_state.ime.engine_belief().open;
+        let overwrite_mode = self.recovery_overwrites_mode(was_open_before);
         // 無変換ソロ連打の緊急停止（ADR-055 追補）等で user_enabled が false になっていても、必ず Engine ON まで復帰させる。
         // 入力中は IME へ書かない（`SetOpen` を出さない `EnableForRecovery`）。
-        self.recovery_inner(RecoveryTrigger::TrayReset, !plan.ime_write);
+        self.recovery_inner(
+            RecoveryTrigger::TrayReset,
+            !plan.ime_write,
+            Some(overwrite_mode),
+        );
         if plan.ime_write {
+            // `force_engine_on` は押下 ID を載せ、回復キーの開として控える（TsfNative でも already-matched を省略しない、U1）。
             self.force_engine_on();
         }
     }

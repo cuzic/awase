@@ -6685,6 +6685,22 @@ mod engine_integration_tests {
         assert_eq!(d.find_ime_set_open(), Some(true));
     }
 
+    /// ADR-294（PR #965 レビュー 3）: 回復キーの自動リピートの Down は消費だけで、開の指令（入力中の止めを素通りする）も
+    /// `user_enabled` の変更も作らない。
+    #[test]
+    fn recovery_key_auto_repeat_is_consumed_without_set_open() {
+        for (ctrl, shift) in [(true, true), (true, false)] {
+            let mut engine = make_engine_with_special(recovery_special());
+            engine.on_command(EngineCommand::ToggleEngine, &eisu_ctx());
+            let mut repeat = Ev::down(VK_CONVERT).at(100).build();
+            repeat.was_down = true;
+            let d = engine.on_input(repeat, &with_mods(eisu_ctx(), ctrl, shift));
+            assert!(d.is_consumed());
+            assert_eq!(d.find_ime_set_open(), None, "ctrl={ctrl} shift={shift}");
+            assert!(!engine.is_user_enabled());
+        }
+    }
+
     /// ADR-294: `EnableForRecovery` は `user_enabled` を ON にするだけで `SetOpen` を出さない(ひらがなキー・入力中の回復)。
     #[test]
     fn enable_for_recovery_does_not_write_ime() {

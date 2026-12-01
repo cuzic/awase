@@ -1017,12 +1017,16 @@ impl Runtime {
     }
 
     /// エンジンを無条件で ON にする（トグルではなく強制）。
-    /// トレイの「状態をリセット」等、現在の ON/OFF に関わらず必ず有効化したい場合に使う。
+    /// トレイの「状態をリセット」（ADR-294 の回復キー、`recovery_from_tray` だけが呼ぶ）で使う。
     pub fn force_engine_on(&mut self) {
         let ctx = self.build_ctx();
         let mut decision = self.engine.on_command(EngineCommand::ForceEngineOn, &ctx);
         // ECRS DD5-03: `toggle_engine` と同じ理由で、1 回のユーザー操作として押下 ID を載せる。
         decision.stamp_set_open_press(Some(crate::hook::allocate_command_press_id()));
+        // ADR-294 決定2(U1): 回復キーの開として控える（TsfNative でも already-matched を省略しない）。
+        self.platform_state
+            .ime
+            .mark_recovery_press(decision.find_ime_set_open_press());
         self.execute_decision(decision);
     }
 

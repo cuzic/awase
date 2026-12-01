@@ -225,6 +225,16 @@ impl Runtime {
         // 変える前に照合する。回復の前の開（ひらがなキーを送ってよいかの条件）も今の belief で控える。
         let recovery_key = self.engine.recovery_key_of(&ctx, &event);
         let recovery_was_open = belief.open;
+        // ADR-294 決定6(U4(a)): 回復キーを続けて押したか（間に他のキーの押下が無い。リピート・修飾キー単独は数えない）。
+        let recovery_consecutive = matches!(event.event_type, KeyEventType::KeyDown)
+            && !event.injected
+            && self.platform_state.gate.recovery_repeat.note_key_down(
+                crate::state::recovery_key::RepeatKeyFacts {
+                    recovery_key: recovery_key.is_some(),
+                    auto_repeat: event.was_down,
+                    modifier_only: crate::vk::classify_modifier(event.vk_code).is_some(),
+                },
+            );
         let state_before = self.engine.debug_state_label();
         let mut decision = self.engine.on_input(event, &ctx);
         // ADR-255: エンジンが素通しにした打鍵だけ、`[[keymap]]` の遅いルール（`ime = "off"`）を照合する。
@@ -273,7 +283,8 @@ impl Runtime {
         );
 
         // ADR-294: 入力中かもしれないなら、回復キーの IME への書き込み（Engine の SetOpen）を取り除く。
-        let recovery = recovery_key.map(|key| self.kp_recovery_key_gate(key, &mut decision));
+        let recovery = recovery_key
+            .map(|key| self.kp_recovery_key_gate(key, recovery_consecutive, &mut decision));
 
         self.kp_stage_post_decision(&decision, &event);
         if let Some((trigger, plan)) = recovery {
@@ -1650,8 +1661,9 @@ impl Runtime {
 
     /// ADR-294: 回復キーの計画を立て、入力中かもしれないなら Engine の `SetOpen` を取り除く（IME へ書かない）。
     fn kp_recovery_key_gate(
-        &self,
+        &mut self,
         key: awase::engine::RecoveryKey,
+        consecutive: bool,
         decision: &mut awase::engine::Decision,
     ) -> (
         crate::state::recovery_key::RecoveryTrigger,
@@ -1662,12 +1674,24 @@ impl Runtime {
             awase::engine::RecoveryKey::EngineOn => RecoveryTrigger::EngineOnKey,
             awase::engine::RecoveryKey::ImeOnCombo => RecoveryTrigger::ImeOnCombo,
         };
-        let (plan, evidence) = self.recovery_plan(trigger);
+        let (plan, evidence) = self.recovery_plan(trigger, consecutive);
         if !plan.ime_write && decision.remove_ime_set_open() {
             tracing::info!(
                 "[recovery-key] trigger={} 入力中かもしれない → IME へ書かない (SetOpen を取り除いた) evidence={evidence:?}",
                 trigger.label()
             );
+        }
+        if plan.ime_write {
+            // 決定2(U1): この押下の開は TsfNative でも already-matched を省略しない。
+            self.platform_state
+                .ime
+                .mark_recovery_press(decision.find_ime_set_open_press());
+            if consecutive && evidence.may_be_composing() {
+                tracing::info!(
+                    "[recovery-key] trigger={} 続けて 2 回目 → 入力中とみなされていても IME へ書く (決定6) evidence={evidence:?}",
+                    trigger.label()
+                );
+            }
         }
         (trigger, plan)
     }
@@ -1680,7 +1704,8 @@ impl Runtime {
         plan: crate::state::recovery_key::RecoveryPlan,
         was_open_before: bool,
     ) {
-        self.recovery_inner(trigger, true);
+        let overwrite_mode = self.recovery_overwrites_mode(was_open_before);
+        self.recovery_inner(trigger, true, Some(overwrite_mode));
         if plan.ime_write {
             self.recovery_mode_write(was_open_before);
         }
@@ -2172,9 +2197,12 @@ impl Runtime {
         }
         // ADR-294 決定3: 開・かなとみなした・表が開・かなを示すひらがなキーは、内側の回復も行う（表に従う場合は行わない）。
         if hiragana.is_some_and(|h| h != HiraganaKeyRecovery::FollowTable) {
+            // 所有者の決定 U2: ひらがなキーは user_enabled を ON に戻さない。belief は上の予測で入れた（開の明示意図は書かない。
+            // 書くと予測〈key_effect〉が消えて BUG-233 の保持と柵が外れ、drift correction の授権にもなる。PR #965 レビュー 1・2）。
             self.recovery_inner(
                 crate::state::recovery_key::RecoveryTrigger::HiraganaKey,
-                true,
+                false,
+                None,
             );
         }
     }

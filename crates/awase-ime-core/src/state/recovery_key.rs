@@ -98,16 +98,80 @@ pub struct RecoveryPlan {
     pub ime_write: bool,
 }
 
-/// 回復の計画(ADR-294 決定2・3)。
+/// 回復の計画(ADR-294 決定2・3・決定6)。
+///
+/// `consecutive`: awase が持つ回復キーを、間に他のキーを挟まずに続けて押した 2 回目以降か([`RecoveryRepeat`])。
+/// 2 回目は入力中とみなされていても IME へ書く(決定6、所有者の決定 U4(a))。ひらがなキーは常に書かない。
 #[must_use]
 pub const fn plan_recovery(
     trigger: RecoveryTrigger,
     evidence: &CompositionEvidence,
+    consecutive: bool,
 ) -> RecoveryPlan {
     RecoveryPlan {
         inner: true,
-        ime_write: trigger.awase_owned() && !evidence.may_be_composing(),
+        ime_write: trigger.awase_owned() && (consecutive || !evidence.may_be_composing()),
     }
+}
+
+/// 回復キーを続けて押したかの追跡(ADR-294 決定6、所有者の決定 U4(a))。
+///
+/// 「続けて」は間に他のキーの押下が無いこと。時間の上限は設けない(実測が無く、既存の定数にこの意味のものが無いため)。
+/// 自動リピートは数えない(状態を変えない)。修飾キー単独の押下(Ctrl・Shift の押し直し)は他のキーに数えない。
+/// 回復キーの種類が違っても続けて押したとみなす。物理のひらがなキーは awase から書かないので回復キーとして数えず、
+/// 他のキーとして続きを切る。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct RecoveryRepeat {
+    /// 直前の(リピート・修飾キー単独を除く)押下が awase の回復キーだったか。
+    last_was_recovery: bool,
+}
+
+/// [`RecoveryRepeat::note_key_down`] に渡す、打鍵の事実。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RepeatKeyFacts {
+    /// awase が持つ回復キー(エンジン ON キー・修飾付きの `keys.ime_on`)の押下か。
+    pub recovery_key: bool,
+    /// 自動リピートの Down か。
+    pub auto_repeat: bool,
+    /// 修飾キー単独の押下か。
+    pub modifier_only: bool,
+}
+
+impl RecoveryRepeat {
+    /// 物理キーの Down ごとに呼ぶ。戻り値: この押下が回復キーの 2 回目以降(続けて押した)か。
+    pub fn note_key_down(&mut self, f: RepeatKeyFacts) -> bool {
+        if f.auto_repeat || f.modifier_only {
+            return false;
+        }
+        let consecutive = f.recovery_key && self.last_was_recovery;
+        self.last_was_recovery = f.recovery_key;
+        consecutive
+    }
+
+    /// キー以外の回復(トレイの「状態をリセット」)。戻り値は [`Self::note_key_down`] と同じ。
+    pub fn note_tray_reset(&mut self) -> bool {
+        let consecutive = self.last_was_recovery;
+        self.last_was_recovery = true;
+        consecutive
+    }
+}
+
+/// 押下の書き込みで `applied` を未知にするか(ADR-208 D1 の `engine_press_unknowns_applied` に ADR-294 決定2(U1) を重ねる)。
+/// 回復キーの開(`recovery_open`)は実質 TSF ネイティブの窓でも未知にする(already-matched の省略をしない)。
+#[must_use]
+pub const fn press_unknowns_applied(engine_unknowns_applied: bool, recovery_open: bool) -> bool {
+    engine_unknowns_applied || recovery_open
+}
+
+/// 回復キーが入力モードの belief をかなへ上書きしてよいか(ADR-294 決定4′)。
+///
+/// 閉じていた GJI は閉→開で変換モードを保持する(BUG-159)。awase が英数を追跡している(`gji_retains_tracked_eisu`)
+/// 閉の GJI では、開けても英数のままで、閉の IME へはひらがなキーを送らない(決定2b)ので、かなへ上書きすると
+/// NICOLA のかながリテラルで出る(develop では正しく英数のままだった場面の退行)。段階2(開の後にひらがなを書く順序づけ)
+/// までは、この組だけ従来どおり上書きしない。
+#[must_use]
+pub const fn overwrites_input_mode(was_open_before: bool, gji_retains_tracked_eisu: bool) -> bool {
+    was_open_before || !gji_retains_tracked_eisu
 }
 
 /// 回復の後の入力モード(開・かな)。`InputModeApplied { strategy: RecoveryKey }` で旧・Z の両方へ書く。
@@ -266,14 +330,14 @@ mod tests {
             RecoveryTrigger::TrayReset,
         ] {
             assert_eq!(
-                plan_recovery(t, &ev()),
+                plan_recovery(t, &ev(), false),
                 RecoveryPlan {
                     inner: true,
                     ime_write: true
                 }
             );
             assert_eq!(
-                plan_recovery(t, &composing),
+                plan_recovery(t, &composing, false),
                 RecoveryPlan {
                     inner: true,
                     ime_write: false
@@ -282,13 +346,61 @@ mod tests {
         }
         for e in [ev(), composing] {
             assert_eq!(
-                plan_recovery(RecoveryTrigger::HiraganaKey, &e),
+                plan_recovery(RecoveryTrigger::HiraganaKey, &e, true),
                 RecoveryPlan {
                     inner: true,
                     ime_write: false
                 }
             );
         }
+    }
+
+    /// 決定6(U4(a)): 1 回目は入力中で書かない、続けて押した 2 回目は書く。間に文字キーを挟むと切れる。リピート・修飾キー単独は
+    /// 数えない。種類の違う回復キーも続けて押したとみなす。
+    #[test]
+    fn second_consecutive_press_writes_even_while_composing() {
+        let composing = CompositionEvidence {
+            tracked_stage: Stage::Typing,
+            ..ev()
+        };
+        let key = |recovery_key, auto_repeat, modifier_only| RepeatKeyFacts {
+            recovery_key,
+            auto_repeat,
+            modifier_only,
+        };
+        let mut r = RecoveryRepeat::default();
+        let first = r.note_key_down(key(true, false, false));
+        assert!(!first);
+        assert!(!plan_recovery(RecoveryTrigger::EngineOnKey, &composing, first).ime_write);
+        // リピートと修飾キー単独の押し直しは数えない。
+        assert!(!r.note_key_down(key(true, true, false)));
+        assert!(!r.note_key_down(key(false, false, true)));
+        let second = r.note_key_down(key(true, false, false));
+        assert!(second, "種類の違う回復キーでも 2 回目");
+        assert!(plan_recovery(RecoveryTrigger::ImeOnCombo, &composing, second).ime_write);
+        // 間に文字キーを挟むと切れる。
+        assert!(!r.note_key_down(key(false, false, false)));
+        assert!(!r.note_key_down(key(true, false, false)));
+        // トレイも回復として数える。
+        assert!(r.note_tray_reset());
+        // ひらがなキーは続けて押しても書かない。
+        assert!(!plan_recovery(RecoveryTrigger::HiraganaKey, &ev(), true).ime_write);
+    }
+
+    /// U1: 回復キーの開は TsfNative(D1 が止まっている窓)でも applied を未知にする。他の押下は変えない。
+    #[test]
+    fn recovery_open_unknowns_applied_even_where_d1_is_held() {
+        assert!(press_unknowns_applied(false, true));
+        assert!(press_unknowns_applied(true, false));
+        assert!(!press_unknowns_applied(false, false));
+    }
+
+    /// 決定4′: 閉の GJI で英数を追跡しているときだけ、入力モードを上書きしない(BUG-159)。
+    #[test]
+    fn closed_gji_with_tracked_eisu_keeps_the_mode() {
+        assert!(overwrites_input_mode(true, true));
+        assert!(overwrites_input_mode(false, false));
+        assert!(!overwrites_input_mode(false, true));
     }
 
     #[test]

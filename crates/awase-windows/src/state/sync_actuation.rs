@@ -312,7 +312,13 @@ pub(crate) fn dispatch_set_open<S: CommandSink + ?Sized>(
     } = request;
     // D1: 押下の書き込みは `applied` を省略の根拠にしない（`applied` 自体は書き換えない）。ただし TsfNative の窓は
     // BUG-124 型の「@」の実機 A/B（ADR-208 L3'）が済むまで従来のまま（`engine_press_unknowns_applied`）。
-    let unknowns_applied = press.is_some() && engine_press_unknowns_applied(effectively_tsf_native);
+    // ADR-294 決定2(U1、所有者の決定): 回復キーの開だけは TsfNative でも省略しない(「@」の害が回復キーで出るかは未確認)。
+    let recovery_open = hub.take_recovery_open_press(press, open);
+    let unknowns_applied = press.is_some()
+        && crate::state::recovery_key::press_unknowns_applied(
+            engine_press_unknowns_applied(effectively_tsf_native),
+            recovery_open,
+        );
     inputs.shadow_on = explicit_press_applied_pair(inputs.shadow_on, open, unknowns_applied);
     if matches!(decide_gate(inputs), GateResult::NotOwned) {
         // /code-review指摘（B-3、PR #201）: ADR-163がDecisionSite::
@@ -711,6 +717,29 @@ mod tests {
         // AlreadyMatched は「送っていない」ではないので予約は残る（同じ押下は 2 回目を書かない）。
         let d = dispatch_set_open(&mut h, req, "", &mut FakeSink::default());
         assert!(matches!(d, SetOpenDispatch::SkipAlreadyClaimed), "{d:?}");
+    }
+
+    /// ADR-294 決定2(U1、所有者の決定): 回復キーの開（`mark_recovery_press` で控えた押下）だけは TsfNative でも
+    /// already-matched を省略せず送る。控えていない押下の開は従来どおり省略する（ADR-208 L3' 待ち）。
+    #[test]
+    fn dispatch_writes_recovery_open_even_when_applied_matches_in_tsf_native() {
+        let open_req = |press| SetOpenRequest {
+            open: true,
+            ..request(AppImeProfile::TsfNative, Some(true), Some(press))
+        };
+        let mut h = hub();
+        let mut sink = FakeSink::default();
+        let outcome = sync_outcome(dispatch_set_open(&mut h, open_req(1), "", &mut sink));
+        assert_eq!(
+            outcome,
+            ImeOpenOutcome::AlreadyMatched,
+            "回復キーでない押下"
+        );
+        h.mark_recovery_press(Some(PressId::new(2)));
+        let mut sink = FakeSink::default();
+        let outcome = sync_outcome(dispatch_set_open(&mut h, open_req(2), "", &mut sink));
+        assert_eq!(outcome, ImeOpenOutcome::Applied, "回復キーの開は送る");
+        assert!(!sink.sent.is_empty());
     }
 
     /// 何も送らなかった（`UnsafeToToggle`）同期の書き込みは予約を解き、同じ押下で書き直せる。

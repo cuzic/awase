@@ -15,7 +15,9 @@ use super::ime_event::{
     ObservationSource, UserIntentSource,
 };
 use super::key_effect_predictor::{KeyTrack, PredictedEffect, Prediction, Stage};
-use super::recovery_key::{plan_recovery, CompositionEvidence, RecoveryTrigger};
+use super::recovery_key::{
+    overwrites_input_mode, plan_recovery, CompositionEvidence, RecoveryTrigger, RepeatKeyFacts,
+};
 use super::scope_belief::{kana_on, WindowFacts};
 use super::{PlatformState, TickMs};
 use awase::config::{ConfirmMode, ParsedKeyCombo};
@@ -290,16 +292,31 @@ fn build(b: &Before) -> (PlatformState, Engine) {
     (ps, engine)
 }
 
-/// 殻と同じ順で回復キーを 1 回押す。戻り値: IME への書き込みの指令（`SetOpen`）が出たか。
+/// 押す前の belief（決定4′ の比較用）。
+#[derive(Debug, Clone, Copy)]
+struct BeliefBefore {
+    old_mode: InputModeState,
+    z_mode: InputModeState,
+    user_enabled: bool,
+}
+
+/// 殻と同じ順で回復キーを 1 回押す。`consecutive` は続けて押した 2 回目以降か（決定6）、`gji_retains` は閉→開で英数を保持すると
+/// 分かっている GJI か（決定4′）。戻り値: (IME への書き込みの指令〈`SetOpen`〉が出たか, 入力モードを上書きしたか)。
 fn press(
     ps: &mut PlatformState,
     engine: &mut Engine,
     trigger: RecoveryTrigger,
     evidence: &CompositionEvidence,
-) -> bool {
+    consecutive: bool,
+    gji_retains: bool,
+) -> (bool, bool) {
     let tick = TickMs(BASE_TICK + 10_000);
-    let plan = plan_recovery(trigger, evidence);
+    let plan = plan_recovery(trigger, evidence, consecutive);
     assert!(plan.inner);
+    let was_open_before = ps.ime.engine_belief().open;
+    // ひらがなキーは IME 自身がかなへ SET する（表の予測と同じ）ので、決定4′ の対象外。
+    let overwrite = trigger == RecoveryTrigger::HiraganaKey
+        || overwrites_input_mode(was_open_before, gji_retains);
     let wrote = match trigger {
         RecoveryTrigger::EngineOnKey | RecoveryTrigger::ImeOnCombo => {
             let shift = trigger == RecoveryTrigger::EngineOnKey;
@@ -320,16 +337,15 @@ fn press(
                 let _ = d.remove_ime_set_open();
             }
             let wrote = has_set_open(&d);
-            ps.apply_recovery_inner(tick);
-            // 殻（`recovery_inner`）と同じ: Engine 自身が ON にしていなければ（ここでは起きないはず）ON にする。
+            ps.apply_recovery_inner(tick, Some(overwrite));
             assert!(
                 engine.is_user_enabled(),
-                "回復キーは Engine 自身が user_enabled を ON にする"
+                "awase の回復キーは Engine 自身が user_enabled を ON にする"
             );
             wrote
         }
         RecoveryTrigger::TrayReset => {
-            ps.apply_recovery_inner(tick);
+            ps.apply_recovery_inner(tick, Some(overwrite));
             let ctx = ctx_of(ps, false, false);
             let d = engine.on_command(
                 if plan.ime_write {
@@ -342,32 +358,55 @@ fn press(
             has_set_open(&d)
         }
         RecoveryTrigger::HiraganaKey => {
-            // 表に行が無いひらがなキー（01M48BAF 型）。キー自体は IME へ素通しし、awase は何も書かない。
+            // 表に行が無いひらがなキー（01M48BAF 型）。キー自体は IME へ素通しし、awase は何も書かない。belief は予測だけで入れ、
+            // 開の明示意図は書かない。`user_enabled` は戻さない（U2）。
             let (p, z) = ps.ime.assumed_hiragana_prediction_events(tick);
             ps.ime.apply_key_effect_prediction(p, tick);
             ps.ime.scope_shadow_key(Some(z), tick);
-            ps.apply_recovery_inner(tick);
-            let ctx = ctx_of(ps, false, false);
-            let d = engine.on_command(EngineCommand::EnableForRecovery, &ctx);
-            has_set_open(&d)
+            ps.apply_recovery_inner(tick, None);
+            false
         }
     };
     let ctx = ctx_of(ps, false, false);
     let _ = engine.on_command(EngineCommand::RefreshState, &ctx);
-    wrote
+    (wrote, overwrite)
 }
 
-fn assert_recovered(ps: &PlatformState, engine: &Engine) {
+fn belief_before(ps: &PlatformState, engine: &Engine) -> BeliefBefore {
+    BeliefBefore {
+        old_mode: ps.ime.input_mode(),
+        z_mode: ps.ime.scope_shadow_view().input_mode,
+        user_enabled: engine.is_user_enabled(),
+    }
+}
+
+fn assert_recovered(
+    ps: &PlatformState,
+    engine: &Engine,
+    trigger: RecoveryTrigger,
+    before: BeliefBefore,
+    overwrite: bool,
+) {
     let now = TickMs(BASE_TICK + 10_000);
-    // (b) 旧と Z の両方が開・かな。
+    // (b) 旧と Z の両方が開・かな（決定4′: 閉の GJI が英数を保持する組は入力モードを上書きしない）。
     assert!(ps.ime.effective_open_at(now), "旧の開");
-    assert!(
-        ps.ime.input_mode().is_romaji_capable(),
-        "旧のかな: {:?}",
-        ps.ime.input_mode()
-    );
     let z = ps.ime.scope_shadow_view();
-    assert!(kana_on(z.open, z.input_mode), "Z の開・かな: {z:?}");
+    assert!(z.open, "Z の開: {z:?}");
+    if overwrite {
+        assert!(
+            ps.ime.input_mode().is_romaji_capable(),
+            "旧のかな: {:?}",
+            ps.ime.input_mode()
+        );
+        assert!(kana_on(z.open, z.input_mode), "Z の開・かな: {z:?}");
+    } else {
+        assert_eq!(
+            ps.ime.input_mode(),
+            before.old_mode,
+            "入力モードは上書きしない"
+        );
+        assert_eq!(z.input_mode, before.z_mode, "Z の入力モードは上書きしない");
+    }
     // 両方が開で入力中の段階を追跡しているときは、段階を消さないよう開の明示操作を書かない（開のまま）。
     if !super::recovery_key::stage_may_be_composing(z.track.stage) {
         assert_eq!(z.basis, "z-explicit", "Z は明示操作として開");
@@ -377,18 +416,35 @@ fn assert_recovered(ps: &PlatformState, engine: &Engine) {
     assert!(!hwa.is_toggle_active());
     assert!(!hwa.has_return_pending());
     assert!(!hwa.is_entered_by_lang_detect());
-    // (d) user_enabled が ON で、Engine は活性。
-    assert!(engine.is_user_enabled());
-    assert!(engine.compute_active(&ctx_of(ps, false, false)));
+    // (d) awase の回復キーは user_enabled を ON に、ひらがなキーは変えない（U2）。
+    if trigger == RecoveryTrigger::HiraganaKey {
+        assert_eq!(engine.is_user_enabled(), before.user_enabled);
+        // belief は予測で入れ、開の明示意図は書かない（PR #965 レビュー 1・2）。予測（BUG-233 の保持・柵の根拠）は残る。
+        assert!(ps
+            .ime
+            .model()
+            .key_effect()
+            .is_some_and(|p| p.open == Some(true)));
+    } else {
+        assert!(engine.is_user_enabled());
+    }
+    if engine.is_user_enabled() && overwrite {
+        assert!(engine.compute_active(&ctx_of(ps, false, false)));
+    }
 }
 
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(512))]
 
     /// ADR-294 決定5: どの到達しうる状態からでも、回復キーを 1 回押すと (b)(c)(d) がそろい、入力中かもしれないなら
-    /// IME への書き込みの指令が出ない（ひらがなキーは常に出ない）。
+    /// IME への書き込みの指令が出ない（続けて押した 2 回目は書く。ひらがなキーは常に書かない）。
     #[test]
-    fn one_recovery_key_press_recovers(b in arb_before(), trigger in arb_trigger()) {
+    fn one_recovery_key_press_recovers(
+        b in arb_before(),
+        trigger in arb_trigger(),
+        consecutive in any::<bool>(),
+        gji_retains in any::<bool>(),
+    ) {
         let (mut ps, mut engine) = build(&b);
         let evidence = CompositionEvidence {
             observed_composing: b.observed_composing,
@@ -398,18 +454,169 @@ proptest! {
             gji_recent_write: b.gji_recent_write,
         };
         let composing = evidence.may_be_composing();
-        let wrote = press(&mut ps, &mut engine, trigger, &evidence);
-        assert_recovered(&ps, &engine);
-        if composing || trigger == RecoveryTrigger::HiraganaKey {
-            prop_assert!(!wrote, "入力中・ひらがなキーでは IME へ書かない");
+        let before = belief_before(&ps, &engine);
+        let (wrote, overwrite) =
+            press(&mut ps, &mut engine, trigger, &evidence, consecutive, gji_retains);
+        assert_recovered(&ps, &engine, trigger, before, overwrite);
+        if trigger == RecoveryTrigger::HiraganaKey || (composing && !consecutive) {
+            prop_assert!(!wrote, "入力中（1 回目）・ひらがなキーでは IME へ書かない");
         } else {
-            prop_assert!(wrote, "入力中でなければ awase の回復キーは開を書く");
+            prop_assert!(wrote, "入力中でない、または続けて 2 回目なら awase の回復キーは開を書く");
         }
         // 入力中の段階は消さない（入力中の回復で追跡を壊さない）。旧・Z とも。
         if b.stage != Stage::None && b.old_open_intent != Some(false) {
             prop_assert_eq!(ps.ime.model().key_track().stage, b.stage);
         }
     }
+}
+
+/// ADR-294 決定6（所有者の決定 U4(a)）: 入力中とみなされる状態で、1 回目は書かず、続けて押した 2 回目は書く。間に文字キーを
+/// 挟むと続きが切れ、自動リピート・修飾キー単独の押し直しは数えない。
+#[test]
+fn second_consecutive_recovery_key_writes_while_composing() {
+    let b = Before {
+        old_open_intent: Some(true),
+        z_explicit_eisu: false,
+        old_mode_observed: None,
+        stage: Stage::Typing,
+        toggle: None,
+        return_pending: false,
+        user_enabled: true,
+        observed_composing: false,
+        gji_candidate_visible: false,
+        gji_recent_write: false,
+    };
+    let (mut ps, mut engine) = build(&b);
+    let evidence = CompositionEvidence {
+        tracked_stage: ps.ime.model().key_track().stage,
+        ..CompositionEvidence::default()
+    };
+    assert!(
+        evidence.may_be_composing(),
+        "前提: 古い Typing の追跡で入力中とみなされる"
+    );
+    let key = |recovery_key, auto_repeat, modifier_only| RepeatKeyFacts {
+        recovery_key,
+        auto_repeat,
+        modifier_only,
+    };
+    let push = |ps: &mut PlatformState, engine: &mut Engine, f: RepeatKeyFacts| -> bool {
+        let consecutive = ps.gate.recovery_repeat.note_key_down(f);
+        if f.recovery_key && !f.auto_repeat {
+            press(
+                ps,
+                engine,
+                RecoveryTrigger::EngineOnKey,
+                &evidence,
+                consecutive,
+                false,
+            )
+            .0
+        } else {
+            false
+        }
+    };
+    assert!(
+        !push(&mut ps, &mut engine, key(true, false, false)),
+        "1 回目は書かない"
+    );
+    assert!(
+        !push(&mut ps, &mut engine, key(true, true, false)),
+        "リピートは数えない"
+    );
+    let _ = push(&mut ps, &mut engine, key(false, false, true));
+    assert!(
+        push(&mut ps, &mut engine, key(true, false, false)),
+        "続けて 2 回目は書く（修飾キー単独の押し直しは挟んでよい）"
+    );
+    let _ = push(&mut ps, &mut engine, key(false, false, false));
+    assert!(
+        !push(&mut ps, &mut engine, key(true, false, false)),
+        "間に文字キーを挟むと 1 回目に戻る"
+    );
+}
+
+/// PR #965 レビュー 1・2: 物理のひらがなキーの回復は開の明示意図を書かない。打鍵の予測（`key_effect`、BUG-233 の保持の武装と
+/// `KEY_EFFECT_SETTLE_MS` の柵の根拠）が残り、明示意図（`last_intent`）が立たない（drift correction の授権にならない）。
+/// U2: user_enabled は戻さない。
+#[test]
+fn hiragana_key_recovery_keeps_prediction_and_writes_no_intent() {
+    let b = Before {
+        old_open_intent: None,
+        z_explicit_eisu: true,
+        old_mode_observed: Some(InputModeState::ObservedEisu),
+        stage: Stage::None,
+        toggle: Some(true),
+        return_pending: false,
+        user_enabled: false,
+        observed_composing: false,
+        gji_candidate_visible: false,
+        gji_recent_write: false,
+    };
+    let (mut ps, mut engine) = build(&b);
+    let before = belief_before(&ps, &engine);
+    let (wrote, overwrite) = press(
+        &mut ps,
+        &mut engine,
+        RecoveryTrigger::HiraganaKey,
+        &CompositionEvidence::default(),
+        false,
+        false,
+    );
+    assert!(!wrote);
+    assert_recovered(
+        &ps,
+        &engine,
+        RecoveryTrigger::HiraganaKey,
+        before,
+        overwrite,
+    );
+    assert!(ps
+        .ime
+        .model()
+        .key_effect()
+        .is_some_and(|p| p.open == Some(true)));
+    assert_eq!(ps.ime.explicit_intent(), None, "開の明示意図を書かない");
+    assert!(
+        !engine.is_user_enabled(),
+        "U2: ひらがなキーは user_enabled を戻さない"
+    );
+}
+
+/// PR #965 レビュー 5（決定4′）: 閉の GJI で英数を追跡しているときに Ctrl+変換。開は書くが入力モードは英数のまま
+/// （GJI は閉→開で英数を保持する。かなへ上書きすると BUG-159 のリテラルが出る。develop の振る舞いを保つ）。
+#[test]
+fn closed_gji_with_tracked_eisu_keeps_mode_on_ime_on_combo() {
+    let b = Before {
+        old_open_intent: Some(false),
+        z_explicit_eisu: true,
+        old_mode_observed: Some(InputModeState::ObservedEisu),
+        stage: Stage::None,
+        toggle: None,
+        return_pending: false,
+        user_enabled: true,
+        observed_composing: false,
+        gji_candidate_visible: false,
+        gji_recent_write: false,
+    };
+    let (mut ps, mut engine) = build(&b);
+    assert!(!ps.ime.engine_belief().open, "前提: 閉");
+    let before = belief_before(&ps, &engine);
+    let (wrote, overwrite) = press(
+        &mut ps,
+        &mut engine,
+        RecoveryTrigger::ImeOnCombo,
+        &CompositionEvidence::default(),
+        false,
+        true,
+    );
+    assert!(wrote);
+    assert!(!overwrite);
+    assert_recovered(&ps, &engine, RecoveryTrigger::ImeOnCombo, before, overwrite);
+    assert_eq!(
+        ps.ime.engine_belief().input_mode,
+        InputModeState::ObservedEisu
+    );
 }
 
 /// 報告 01M69DKE 型: belief が英数（旧・Z とも）のまま、エンジン ON キーを押しても Engine が戻らなかった。
@@ -432,14 +639,23 @@ fn report_01m69dke_engine_on_key_with_eisu_belief_recovers() {
         !engine.compute_active(&ctx_of(&ps, false, false)),
         "前提: 英数で非活性"
     );
-    let wrote = press(
+    let before = belief_before(&ps, &engine);
+    let (wrote, overwrite) = press(
         &mut ps,
         &mut engine,
         RecoveryTrigger::EngineOnKey,
         &CompositionEvidence::default(),
+        false,
+        false,
     );
     assert!(wrote);
-    assert_recovered(&ps, &engine);
+    assert_recovered(
+        &ps,
+        &engine,
+        RecoveryTrigger::EngineOnKey,
+        before,
+        overwrite,
+    );
 }
 
 /// #949 型: Z が `z-explicit` の英数（半角英数のトグル ON の写像）のまま、旧だけかなへ戻っていた。Ctrl+変換 で両方戻る。
@@ -463,13 +679,16 @@ fn issue_949_z_explicit_eisu_recovers_with_ime_on_combo() {
         InputModeState::ObservedEisu,
         "前提: Engine が読む Z は英数"
     );
-    let _ = press(
+    let before = belief_before(&ps, &engine);
+    let (_, overwrite) = press(
         &mut ps,
         &mut engine,
         RecoveryTrigger::ImeOnCombo,
         &CompositionEvidence::default(),
+        false,
+        false,
     );
-    assert_recovered(&ps, &engine);
+    assert_recovered(&ps, &engine, RecoveryTrigger::ImeOnCombo, before, overwrite);
 }
 
 /// 報告 01M48BAF 型: 予測表に行の無いひらがなキー。開・ひらがなとみなして内側の回復を行い、IME へは何も足さない。
@@ -488,14 +707,23 @@ fn report_01m48baf_hiragana_key_without_table_row_recovers() {
         gji_recent_write: false,
     };
     let (mut ps, mut engine) = build(&b);
-    let wrote = press(
+    let before = belief_before(&ps, &engine);
+    let (wrote, overwrite) = press(
         &mut ps,
         &mut engine,
         RecoveryTrigger::HiraganaKey,
         &CompositionEvidence::default(),
+        false,
+        false,
     );
     assert!(!wrote);
-    assert_recovered(&ps, &engine);
+    assert_recovered(
+        &ps,
+        &engine,
+        RecoveryTrigger::HiraganaKey,
+        before,
+        overwrite,
+    );
 }
 
 /// 報告 01M5ZZY7 型: 半角英数のトグル中（戻り待ちもある）にトレイの「状態をリセット」。入力中でなければ開を書き、
@@ -517,7 +745,8 @@ fn report_01m5zzy7_tray_reset_during_toggle_recovers() {
         };
         let (mut ps, mut engine) = build(&b);
         assert!(ps.gate.half_width_alnum.is_toggle_active());
-        let wrote = press(
+        let before = belief_before(&ps, &engine);
+        let (wrote, overwrite) = press(
             &mut ps,
             &mut engine,
             RecoveryTrigger::TrayReset,
@@ -525,8 +754,10 @@ fn report_01m5zzy7_tray_reset_during_toggle_recovers() {
                 observed_composing: composing,
                 ..CompositionEvidence::default()
             },
+            false,
+            false,
         );
         assert_eq!(wrote, !composing);
-        assert_recovered(&ps, &engine);
+        assert_recovered(&ps, &engine, RecoveryTrigger::TrayReset, before, overwrite);
     }
 }
