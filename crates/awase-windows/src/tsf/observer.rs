@@ -609,6 +609,7 @@ pub(crate) fn composition_facts_now(
                 ),
             ..Default::default()
         },
+        gji_candidate_show_seq: TSF_OBS.gji_candidate_show.value(),
     }
 }
 

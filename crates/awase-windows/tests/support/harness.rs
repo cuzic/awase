@@ -47,7 +47,7 @@ use awase::yab::YabLayout;
 use awase_windows::focus::class_names::AppImeProfile;
 use awase_windows::focus::learning_store::{apply_learned_imm_capability, ImmCapability};
 use awase_windows::state::app_ime_policy::{app_profile_follow_event, AppImePolicy};
-use awase_windows::state::composition_evidence::{CompositionEvidence, OsCompositionFacts};
+use awase_windows::state::composition_evidence::OsCompositionFacts;
 use awase_windows::state::conv_classify::ConvSyncReason;
 use awase_windows::state::drift_correction::{check_drift_correction, DriftCorrection};
 use awase_windows::state::drift_plan::{decide_drift_plan, DriftFacts, DriftPlan, DriftStep};
@@ -417,10 +417,11 @@ impl Harness {
             )
             // ADR-295 決定2′(所有者の判断 U4): 入力中の閉の読みを保留するのは GJI 系の IME だけ。格子の IME を渡す
             // (OS 側の入力中の証拠は無い。追跡の段階だけが証拠になる)。
+            // `Grid::Atok` は ATOK 本体ではなく **GJI の ATOK プリセット**(`pseudo_ime.rs::Grid` の doc)なので GJI 系。
             .with_composition_source(match setup.grid {
                 Grid::Atok | Grid::GjiMsime => |_| OsCompositionFacts {
                     gji_family: true,
-                    evidence: CompositionEvidence::default(),
+                    ..OsCompositionFacts::default()
                 },
                 Grid::MsimeNative => |_| OsCompositionFacts::default(),
             }),

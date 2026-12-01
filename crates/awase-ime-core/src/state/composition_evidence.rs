@@ -121,6 +121,23 @@ pub struct OsCompositionFacts {
     pub gji_family: bool,
     /// 入力中かもしれない証拠のうち OS 側のもの(観測の composing・GJI の候補窓・直近の GJI の書き込み)。
     pub evidence: CompositionEvidence,
+    /// GJI の候補窓の SHOW の通番(`gji_candidate_show` の現在値)。ハブが窓切替のときに控え、その後に SHOW が来たときだけ
+    /// 候補窓の可視を閉の保留の証拠に数える([`candidate_shown_since_focus`]、決定1⁗)。
+    pub gji_candidate_show_seq: u32,
+}
+
+/// 今のフォーカスへ移ってから GJI の候補窓の SHOW が来たか(ADR-295 決定1⁗、再レビュー推奨3)。
+///
+/// 候補窓の可視(`gji_candidate_visible`)は TSF の観測の全体で 1 つのフラグで、HIDE でしか戻らない(実機のログに可視が
+/// 715〜1479 秒続いた例が 3 件)。窓切替のときの SHOW の通番(`at_focus`、まだ窓切替を見ていなければ `None` = 0 とみなす)と
+/// 今の通番が違うときだけ、可視を「この窓で入力中」の証拠にする。定数は要らない。
+#[must_use]
+pub const fn candidate_shown_since_focus(seq_now: u32, at_focus: Option<u32>) -> bool {
+    let base = match at_focus {
+        Some(b) => b,
+        None => 0,
+    };
+    seq_now != base
 }
 
 /// この開閉の読みを、入力中なので belief に入れず保留するか(ADR-295 決定1・2・2′)。信頼度は問わない。
@@ -257,6 +274,15 @@ mod tests {
         };
         assert!(!composing_only.holds_closed_read());
         assert!(composing_only.may_be_composing());
+    }
+
+    /// 決定1⁗: 窓切替の後に SHOW が来たときだけ候補窓を数える。
+    #[test]
+    fn candidate_counts_only_when_shown_after_focus() {
+        assert!(!candidate_shown_since_focus(0, None));
+        assert!(candidate_shown_since_focus(1, None));
+        assert!(!candidate_shown_since_focus(7, Some(7)));
+        assert!(candidate_shown_since_focus(8, Some(7)));
     }
 
     #[test]

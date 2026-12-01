@@ -85,6 +85,9 @@ pub struct ImeStateHub {
     window_identity_source: fn(usize) -> (Option<String>, Option<u32>),
     /// ADR-295: 起動から保留した閉の読みの数(診断・閉ループのハーネスの仕分け用。判断には使わない)。
     closed_reads_held: u64,
+    /// ADR-295 決定1⁗: 直近の窓切替(`FocusChanged`)のときの GJI の候補窓の SHOW の通番。これと今の通番が同じなら、候補窓の
+    /// 可視は前の窓から残ったもので、閉の保留の証拠に数えない。
+    candidate_show_seq_at_focus: Option<u32>,
 
     /// エンジンが明示的 IME ON/OFF を適用した最終時刻 (tick_ms)。0 = 未操作。
     ///
@@ -263,6 +266,7 @@ impl ImeStateHub {
             },
             window_identity_source: |_| (None, None),
             closed_reads_held: 0,
+            candidate_show_seq_at_focus: None,
             last_explicit_ime_action_ms: 0,
             press_axes: None,
             conv_read_ok_scope: None,
@@ -355,6 +359,11 @@ impl ImeStateHub {
         // ADR-260 決定1: 読みが効く窓かの記録は、フォーカスを得てからの読みだけを数える（FocusChanged で失効）。
         if matches!(event, ImeEvent::FocusChanged { .. }) {
             self.conv_read_ok_scope = None;
+        }
+        // ADR-295 決定1⁗: この窓に入った時点の候補窓の SHOW の通番を控える。
+        if matches!(event, ImeEvent::FocusChanged { .. }) {
+            self.candidate_show_seq_at_focus =
+                Some((self.composition_source)(tick_ms.0).gji_candidate_show_seq);
         }
         // ADR-268 D1: 共有メモリの同じ報告の繰り返し（TTL を延ばすための毎 tick の報告）は、reduce はするが journal には書かない。
         let repeated_mozc_shm = match &event {
@@ -1519,9 +1528,15 @@ impl ImeStateHub {
         crate::state::composition_evidence::CompositionEvidence,
     ) {
         let os = (self.composition_source)(now_ms);
+        // 決定1⁗: 候補窓の可視は、今のフォーカスへ移ってから SHOW が来たときだけ数える(前の窓から残った可視を数えない)。
+        let candidate_fresh = crate::state::composition_evidence::candidate_shown_since_focus(
+            os.gji_candidate_show_seq,
+            self.candidate_show_seq_at_focus,
+        );
         (
             os.gji_family,
             crate::state::composition_evidence::CompositionEvidence {
+                gji_candidate_visible: os.evidence.gji_candidate_visible && candidate_fresh,
                 tracked_stage: self.shadow_model.key_track().stage,
                 // レビュー要修正1: Z の段階は、今のフォーカスへ移ってから打鍵で書かれたものだけ(戻った窓の古い段階を数えない)。
                 z_tracked_stage: self.scope_shadow.focused_stage_since_focus(),
@@ -6534,6 +6549,7 @@ mod tests {
             OsCompositionFacts {
                 gji_family: true,
                 evidence: CompositionEvidence::default(),
+                gji_candidate_show_seq: 0,
             }
         }
 
@@ -6604,6 +6620,7 @@ mod tests {
                         gji_recent_write: true,
                         ..CompositionEvidence::default()
                     },
+                    gji_candidate_show_seq: 0,
                 });
             for i in 0..48u64 {
                 let t = 1_000 + i * 20_000 / 48;
@@ -6633,6 +6650,8 @@ mod tests {
                         gji_candidate_visible: true,
                         ..CompositionEvidence::default()
                     },
+                    // この窓に入った後に SHOW が来た(窓切替のときの通番 0 と違う)。
+                    gji_candidate_show_seq: 1,
                 });
             dispatch_and_record_explicit_intent(&mut ps, false, 300);
             assert!(!ps.ime.effective_open_at(TickMs(310)));
@@ -6694,6 +6713,8 @@ mod tests {
                         gji_candidate_visible: true,
                         ..CompositionEvidence::default()
                     },
+                    // この窓に入った後に SHOW が来た(窓切替のときの通番 0 と違う)。
+                    gji_candidate_show_seq: 1,
                 });
             assert_eq!(
                 ps.ime.follow_external_change_in_scope(
@@ -6771,6 +6792,7 @@ mod tests {
                         observed_composing: true,
                         ..CompositionEvidence::default()
                     },
+                    gji_candidate_show_seq: 0,
                 });
             track(&mut ps, Stage::ConvHenkan, 200);
             ps.ime
@@ -6778,30 +6800,51 @@ mod tests {
             assert_eq!(both_open(&ps, 310), (false, false));
         }
 
-        /// U4: 直接観測の窓は呼び出し側の IME の同定に従う。MS-IME 本体と渡されたら、OS 側の読み口が GJI 系でも保留しない。
+        /// 決定1⁗(再レビュー推奨3): 前の窓で出た GJI の候補窓の可視が残ったまま窓を移ると、その可視は証拠にしない
+        /// (HIDE を取りこぼしても保留が無期限に続かない)。この窓で SHOW が来たら数える。
         #[test]
-        fn direct_follow_on_ms_ime_native_is_not_held_while_converting() {
+        fn candidate_visible_left_over_from_previous_window_does_not_hold() {
+            fn stale(_: u64) -> OsCompositionFacts {
+                OsCompositionFacts {
+                    gji_family: true,
+                    evidence: CompositionEvidence {
+                        gji_candidate_visible: true,
+                        ..CompositionEvidence::default()
+                    },
+                    gji_candidate_show_seq: 5,
+                }
+            }
             let mut ps = ps_for_test();
-            ps.ime.set_composition_source_for_test(gji);
+            ps.ime.set_composition_source_for_test(stale);
             dispatch_focus_changed(&mut ps, TARGET_HWND, 1, 0);
-            dispatch_and_record_explicit_intent(&mut ps, true, 100);
-            track(&mut ps, Stage::ConvHenkan, 500);
-            ps.ime.arm_direct_external_change_watch_in_scope(
-                1000,
-                crate::state::external_change_watch::HoldAdmission::Unknown,
-                test_foreground_scope(),
+            ps.ime
+                .write_observer_poll(true, TickMs(100), follow_fence());
+            ps.ime
+                .write_imm_cross_probe(false, TickMs(200), follow_fence());
+            assert!(
+                !ps.ime.effective_open_at(TickMs(210)),
+                "残った可視では保留しない"
             );
-            let _ = ps.ime.follow_direct_read_in_scope(
-                Some(false),
-                Some(0x19),
-                1032,
-                TickMs(1032),
-                follow_fence(),
-                crate::state::ime_kind::ImeKindId::MsIme,
-                test_foreground_scope(),
-            );
-            // 追随するかは今までどおりの条件(MS-IME 本体の窓の規則)で決まる。ADR-295 の保留は働かない。
             assert_eq!(ps.ime.closed_reads_held(), 0);
+            // この窓で SHOW が来た(通番 5 → 6)なら数える。
+            ps.ime
+                .set_composition_source_for_test(|_| OsCompositionFacts {
+                    gji_family: true,
+                    evidence: CompositionEvidence {
+                        gji_candidate_visible: true,
+                        ..CompositionEvidence::default()
+                    },
+                    gji_candidate_show_seq: 6,
+                });
+            ps.ime
+                .write_imm_cross_probe(true, TickMs(300), follow_fence());
+            ps.ime
+                .write_imm_cross_probe(false, TickMs(400), follow_fence());
+            assert!(
+                ps.ime.effective_open_at(TickMs(410)),
+                "この窓の SHOW の後の可視では保留する"
+            );
+            assert_eq!(ps.ime.closed_reads_held(), 1);
         }
 
         /// U3: 保留した閉の読みは journal に専用の記録(`ClosedReadHeld`)で残る。belief の `ImeEvent` には書かない。
