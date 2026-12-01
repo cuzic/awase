@@ -1305,6 +1305,10 @@ impl KeyEffectKeymap {
                 return Some(prediction);
             }
         }
+        // BUG-244: CUSTOM の表にある英数・ひらがな・カタカナの行から予測する（学習表の後、打ち切りの前）。
+        if let Some(prediction) = self.custom_mode_key_prediction(vk, input) {
+            return Some(prediction);
+        }
         // ADR-254 決定1: 旧UIのキーテンプレート(`keystyle`)が既定でなく、同梱表`MSIME_NATIVE`の予測が
         // 当たらない構成(互換 ON の Custom・名前付きスタイル・未知)では予測しない。**学習表の参照の後**に
         // 置く(学習表があればそれを使う、ADR-196)。窓別の規則(上の2つ)は MS-IME 本体では元から`None`。
@@ -1458,7 +1462,6 @@ impl KeyEffectKeymap {
     /// （英数=F16 で GJI が半角英数になっても Engine が ON のまま）。変換中（`Conversion`）は段階の追跡に依存するので
     /// 予測しない。行が無い・相対トグル系・未知のコマンドは `None`（観測に委ねる）。
     fn custom_f_key_prediction(&self, vk: u16, input: &PredictInput) -> Option<Prediction> {
-        use awase_gji_config::command::GjiCompositionMode as Mode;
         if !input.passive_rule_eligible
             || !(0x7C..=0x87).contains(&vk)
             || !matches!(self.preset, KeymapPreset::Custom)
@@ -1470,12 +1473,43 @@ impl KeyEffectKeymap {
         {
             return None;
         }
-        let name = format!("VK_F{}", vk - 0x6F);
+        self.custom_row_prediction(&format!("VK_F{}", vk - 0x6F), input)
+    }
+
+    /// BUG-244: GJI の CUSTOM 表にある英数・ひらがな・カタカナ（0xF0〜0xF2、無修飾）の行から、打鍵の効果を予測する
+    /// （ADR-247 の F キーと同じ読み方）。CUSTOM では同梱表が空なので、学習表が無いと予測が付かず、読めない窓
+    /// （Excel 等の `Imm32Unavailable`）では閉の既定のまま、ひらがなで GJI が開いても Engine が OFF に残った。
+    /// 学習表の参照の**後**に置く（学習表にセルがあればそれが勝つ、ADR-196）。変換中・overlay あり・プリセット・
+    /// 行が無い・相対トグル系は `None`（従来どおり `custom_table_overrides` の打ち切りへ進む）。
+    /// 自動リピート・修飾付き・消費された打鍵は呼び出し側（`plan_key_effect_track`）が先に除く。
+    fn custom_mode_key_prediction(&self, vk: u16, input: &PredictInput) -> Option<Prediction> {
+        let name = match vk {
+            0xF0 => "VK_DBE_ALPHANUMERIC",
+            0xF1 => "VK_DBE_KATAKANA",
+            0xF2 => "VK_DBE_HIRAGANA",
+            _ => return None,
+        };
+        if !matches!(self.preset, KeymapPreset::Custom)
+            || self.has_overlay()
+            || matches!(
+                input.track.stage,
+                Stage::ConvSpace | Stage::ConvHenkan | Stage::ConvMuhenkan
+            )
+        {
+            return None;
+        }
+        self.custom_row_prediction(name, input)
+    }
+
+    /// CUSTOM 表の `vk_name` の行から `Prediction` を作る（[`Self::custom_f_key_prediction`]・
+    /// [`Self::custom_mode_key_prediction`] の共通部分。ゲートは呼び出し側）。
+    fn custom_row_prediction(&self, vk_name: &str, input: &PredictInput) -> Option<Prediction> {
+        use awase_gji_config::command::GjiCompositionMode as Mode;
         let effect = awase_gji_config::role::custom_key_mode_effect(
             self.session_keymap,
             self.custom_table.as_deref(),
             &[],
-            &name,
+            vk_name,
             input.open,
             input.composing,
         )?;
@@ -1561,8 +1595,8 @@ pub fn custom_table_overrides(custom_table: &str, vk: u16) -> bool {
 ///
 /// - 両方かな → `Some(true)`（MS-IME プリセット。どの状態でも F2 はかなへ SET）。
 /// - (ii) が英数になる（トグル） → `Some(false)`。
-/// - 予測なし（Custom・MsImeNative 等の CannotPredict、表に無いセル）、または (i) が英数のまま
-///   （想定外） → `None`。
+/// - 予測なし（MsImeNative 等の CannotPredict、表に無いセル、CUSTOM でひらがなの行が無い）、または (i) が英数のまま
+///   （想定外） → `None`。CUSTOM でひらがなの行があるときは、その行から答える（BUG-244 の `custom_mode_key_prediction`）。
 ///
 /// `PredictInput` の `composing = false`（復元の時点で入力中の文字列は無い）と `passive_rule_eligible = false`
 /// （F2 は表のキー）はここで決める。`unreadable` と `learned`（検証済みの学習済み表）は呼び出し側の事実。
@@ -2903,6 +2937,97 @@ mod tests {
             .expect("追跡する変換モードは更新される");
         assert_eq!(p.effect.mode, None);
         assert_eq!(p.track.conv, Some(Conv::C10));
+    }
+
+    /// BUG-244（issue #952）: GJI の CUSTOM 表・学習表なしで、閉の既定（awase 起動後に開いた Excel）からひらがな（0xF2）を
+    /// 押したら、表の `DirectInput Hiragana` の行から「開く」と予測する。修正前は `None`（同梱表が空・`custom_table_overrides` で
+    /// 打ち切り）で、GJI が開いても Engine が OFF のまま残った。行が無い・変換中・overlay ありは予測しない。学習表が勝つ。
+    #[test]
+    fn bug244_custom_table_hiragana_opens_without_learned_table() {
+        let table = "DirectInput\tON\tIMEOn\n\
+                     DirectInput\tHiragana\tIMEOn\n\
+                     Precomposition\tHiragana\tInputModeHiragana\n\
+                     Precomposition\tEisu\tInputModeHalfAlphanumeric\n"
+            .to_string();
+        let km = KeyEffectKeymap::from_config(Some(0), Some(table), &[]).unwrap();
+        // 閉（安全デフォルト OFF）からのひらがな: 開く。passive_rule_eligible は偽（表のキー）。
+        let p = km
+            .predict_with_override(0xF2, &input(false, ROMAJI, false, NOTRACK), None)
+            .expect("CUSTOM 表のひらがなの行から予測される");
+        assert_eq!(p.effect.open, Some(true));
+        // 送り直しの合成（`predict_after_resent`、本番の入口）でも同じ。
+        let p = km
+            .predict_after_resent(&[], 0xF2, &input(false, ROMAJI, false, NOTRACK), None)
+            .unwrap();
+        assert_eq!(p.effect.open, Some(true));
+        // 読めない窓の指定があっても同じ（Excel は `Imm32Unavailable`）。
+        let unreadable = PredictInput {
+            unreadable: true,
+            ..input(false, ROMAJI, false, NOTRACK)
+        };
+        assert_eq!(
+            km.predict(0xF2, &unreadable).unwrap().effect.open,
+            Some(true)
+        );
+        // 開・半角英数でのひらがな: かなへ SET（開閉は変えない）。
+        let p = km
+            .predict(
+                0xF2,
+                &input(true, InputModeState::ObservedEisu, false, NOTRACK),
+            )
+            .unwrap();
+        assert_eq!(p.effect.open, None);
+        assert_eq!(p.track.conv, Some(Conv::C19));
+        // 開状態の英数: 半角英数へ SET。
+        let p = km
+            .predict(0xF0, &input(true, ROMAJI, false, NOTRACK))
+            .unwrap();
+        assert_eq!(p.effect.mode, Some(InputModeState::ObservedEisu));
+        // 行の無いキー（カタカナ）・閉状態の英数は予測しない（打ち切りへ進む）。
+        assert_eq!(
+            km.predict(0xF1, &input(false, ROMAJI, false, NOTRACK)),
+            None
+        );
+        assert_eq!(
+            km.predict(0xF0, &input(false, ROMAJI, false, NOTRACK)),
+            None
+        );
+        // 変換中は段階の追跡に依存するので予測しない。
+        let converting = KeyTrack {
+            conv: None,
+            stage: Stage::ConvSpace,
+        };
+        assert_eq!(
+            km.predict(0xF2, &input(true, ROMAJI, false, converting)),
+            None
+        );
+        // overlay ありは予測しない。
+        let table = "DirectInput\tHiragana\tIMEOn\n".to_string();
+        let ov = KeyEffectKeymap::from_config(Some(0), Some(table.clone()), &[100]).unwrap();
+        assert_eq!(
+            ov.predict(0xF2, &input(false, ROMAJI, false, NOTRACK)),
+            None
+        );
+        // 学習表にセルがあればそれが勝つ（ここでは学習表が「閉のまま」と言う）。
+        let km = KeyEffectKeymap::from_config(Some(0), Some(table), &[]).unwrap();
+        let learned = [cell(
+            false,
+            None,
+            Stage::None,
+            TableKey::Hiragana,
+            false,
+            None,
+            Disp::None,
+        )];
+        let p =
+            km.predict_with_override(0xF2, &input(false, ROMAJI, false, NOTRACK), Some(&learned));
+        assert!(p.is_none_or(|p| p.effect.open != Some(true)));
+        // 表が無い CUSTOM（行が読めない）は従来どおり予測しない（決め打ちで開かない）。
+        let bare = KeyEffectKeymap::from_config(Some(0), None, &[]).unwrap();
+        assert_eq!(
+            bare.predict(0xF2, &input(false, ROMAJI, false, NOTRACK)),
+            None
+        );
     }
 
     /// ADR-247: 閉状態の F17 が `InputModeHiragana`（DirectInput）なら開いてかなになる。表に行が無い状態・F キーは予測しない。
