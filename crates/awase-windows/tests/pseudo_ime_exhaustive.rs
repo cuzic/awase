@@ -176,6 +176,10 @@ enum Category {
 /// 分類は起点の機序（`←` の後）に従う。
 const CARRY_PREFIX: &str = "閉の間の持ち越し←";
 
+/// ADR-295 の閉の読みの保留による食い違いのラベル。
+const HELD_CLOSED_READ: &str =
+    "入力中とみなして閉の読みを保留した（追跡の段階が入力中のまま。ADR-295）";
+
 /// 機序のラベル → (分類, 根拠)。**ここに無いラベルが出たらテストが落ちる**（新しい種類の食い違いは仕分けてから載せる）。
 /// ラベルは `mechanism` が作る。根拠は golden の冒頭に 1 行ずつ出る。
 const TRIAGE: &[(&str, Category, &str)] = &[
@@ -203,6 +207,11 @@ const TRIAGE: &[(&str, Category, &str)] = &[
         "段階のずれ 起点=0x1B（押す前=Typing・予測あり）",
         Category::B,
         "BUG-162 の残る限界: MS-IME 本体の入力中の Esc は予測なし（候補窓依存）で段階を None に捨てるが、格子は保持（入力中のまま）。入力中を観測できる窓は composing で直り、観測できない窓だけに残る（key_effect_predictor.rs の msime_native_henkan_none_and_typing_esc_are_not_predicted の注記）",
+    ),
+    (
+        HELD_CLOSED_READ,
+        Category::P,
+        "ADR-295 の代償(所有者の判断 U1、2026-12-01 で受け入れた): GJI 系の IME で、入力中(追跡の段階が Typing・変換系)に予測しなかった打鍵で IME が実際に閉じると、その後の IMM 系の閉の読みを入力中とみなして保留し、段階が None に戻る(Enter・Esc・窓切替・明示操作・回復キー)まで belief が開のまま。このラベルはハブが直前の打鍵からその打鍵までに実際に閉の読みを保留したときだけ付く(closed_reads_held の増加)",
     ),
     (
         "変換モード 0x13 を予測器が表せない",
@@ -282,6 +291,13 @@ fn mechanism(records: &[PredictionRecord], i: usize, composing_visible: bool) ->
             }
         }
         return "閉→開で入力モードを予測しない（閉じる前・閉の間のモードの持ち越し）".to_owned();
+    }
+    // ADR-295: belief は開・真値は閉で、直前の打鍵からこの打鍵までの間にハブが実際に閉の読みを保留した = 予測しなかった
+    // 閉じる打鍵の後の閉の読みを、入力中とみなして保留した(入力の終わりまで追随しない、所有者が受け入れた代償)。
+    let held_since_prev =
+        r.closed_reads_held > i.checked_sub(1).map_or(0, |k| records[k].closed_reads_held);
+    if r.input_open && !before.open && held_since_prev {
+        return HELD_CLOSED_READ.to_owned();
     }
     if r.input_open != before.open
         || (before.open && mode_is_native(r.input_mode) != before.is_native())

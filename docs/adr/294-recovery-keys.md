@@ -72,6 +72,18 @@ team-lead の指示書の主張との違い(コードで確かめた点):
 - **内側の回復**(belief・持ち越し状態・`user_enabled`): IME に何も送らない。いつでも行う(入力中も)。
 - **IME への書き込み**(開・ひらがな): 入力中・変換中は行わない。入力中の文字があるなら IME は開で、ほぼ必ずかなのモード(GJI の半角英数は組成しない)なので書き込みは要らない。入力中でないときは、開は Engine の `SetOpen`(押下 ID 付き、既存の合流点 `dispatch_set_open`)、ひらがなは窓の種類に合った経路で書く(決定2b)。
 - **「入力中かもしれない」証拠が 1 つでもあれば入力中とみなす**(書かない側に倒す): 観測の composing(`ime_composition_active_now`)・旧と Z の追跡の段階(`Typing`・変換系・`Indeterminate`)・GJI の候補窓の可視・直近の GJI の書き込み(既存の `GJI_CONFIRM_WINDOW_MS` = 500ms の窓を流用。新しい定数は足さない)。核は `recovery_key::CompositionEvidence::may_be_composing`。ただし続けて 2 回目は書く(決定6)。
+  - **Z の段階と GJI の候補窓の可視は「今のフォーカスへ移った後」のものだけ数える**(2026-12-01、PR #967 で ADR-295 決定1‴・1⁗ と統合)。
+    Z はスコープの行に段階を持ち窓切替で捨てない(ADR-282 §4.5)ので、戻った窓に残った古い段階は、戻ってから打鍵が来るまで数えない
+    (`ScopeBelief::focused_stage_since_focus`)。候補窓の可視は全体で 1 つのフラグで HIDE でしか戻らないので、`FocusChanged` の後に
+    SHOW が来たときだけ数える(`composition_evidence::candidate_shown_since_focus`)。どちらも定数は要らない。これで、窓を移った後の
+    回復キーは 1 回で書ける(回帰テスト `recovery_key_tests.rs::stale_z_stage_after_window_round_trip_does_not_block_the_first_recovery_write`)。
+    旧の段階は `FocusChanged` で消えるのでそのまま数える。証拠の収集は ADR-295 の閉の保留と同じ `ImeStateHub::composition_evidence_at`。
+  - 型 `CompositionEvidence` は ADR-295 と共有する(`composition_evidence.rs`)。述語は 2 つ残す: 書き込みの止め(`may_be_composing`、
+    `Indeterminate`・観測の composing も数える)と ADR-295 の閉の保留(`holds_closed_read`、数えない)。倒す向きが逆なので 1 つにしない。
+  - **所有者の決定(2026-12-01): この代償を受け入れる(「必ず回復」を優先する)。** 窓を移った後は回復キーを 1 回押せば書く。
+    その代わり、未確定の文字を残したまま別の窓へ移って戻った直後に回復キーを押すと、入力中なのに IME へ書きうる(未確定の文字が
+    乱れるおそれ)。未確定の文字が窓の切り替えを越えて残るかは IME 次第で、実機では未確認。また、戻ったときの候補窓の SHOW の通番が
+    `FocusChanged` の処理より先に進むと、変換中でも候補窓を証拠に数えない穴がある(推測、未確認)。
 - **回復キーの開は、実質 TSF ネイティブの窓でも `applied` の already-matched の省略をしない**(所有者の決定 U1)。殻が回復キーの押下 ID を控え(`ImeStateHub::mark_recovery_press`)、`dispatch_set_open` がその押下の開(`open == true`)だけ `applied` を未知にする(`recovery_key::press_unknowns_applied`)。回復キー以外の押下・閉の向きは ADR-208 L3' の実機 A/B(WT × GJI × PSReadLine の「@」、BUG-124 型)を待つまま。**「@」の害が回復キーの開で出るかは未確認。所有者が容認**(L3' の A/B は OFF キーの単発 `VK_IME_OFF` を対象にしていた)。所有者の判断(2026-12-01): 回復キーの開を TSF ネイティブの窓で省略しないことで、Windows Terminal × GJI で「@」が出るおそれがある(ADR-208 L3' の件、実機の A/B は未実施)が、この退行を容認する。
 
 **決定2b: ひらがなの書き込みの経路**(`recovery_key::plan_mode_write`)。

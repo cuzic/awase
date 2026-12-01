@@ -282,7 +282,7 @@
 | [273](273-indicator-evidence-belief-wiring.md) | 入力インジケーターの証拠源(字形。メニューは断念・撤去)を belief へ入れる配線の入口条件と形(ADR-271 の第 3・第 4 段階) | 起草(2026-10-20)。段階 1(核の実装・配線なし)実装中。Opus 4 ラウンドで収束(確定可) |
 | [274](274-split-windows-core-by-role.md) | awase-windows-core を役割ごとの複数の core に分け、名前で責務が分かるようにする(葉から剥がす) | 段階 0・1・2 はすべて完了、core は 7 crate + 殻(2026-10-21) |
 | [275](275-platform-state-core-move-deferred.md) | platform_state.rs・sync_actuation.rs の core への移動は見送る(記録系の強制を強める小 PR を 3 本) | 決定: 移動は見送り。Opus レビュー反映済み |
-| [276](276-remove-unicode-injection.md) | Unicode 注入(既定モードと Tsf の eager かな送信)を撤去する(ADR-083 の申し送りを覆す) | 実装済み(P1〜P4、#767・#768。純減約 916 行)。追補(2026-10-22): `force_vk` 退役・`[injection_mode]` 読み込み撤去。追補 2: Tsf 注入経路・`force_tsf` 撤去(ADR-0004) |
+| [276](276-remove-unicode-injection.md) | Unicode 注入(既定モードと Tsf の eager かな送信)を撤去する(ADR-083 の申し送りを覆す) | 実装済み(P1〜P4、#767・#768。純減約 916 行)。追補(2026-10-22): `force_vk` 退役・`[injection_mode]` 読み込み撤去。追補 2: Tsf 注入経路・`force_tsf` 撤去(ADR-0004)。追補 3: 記述訂正・「／」を表から外す(BUG-236) |
 | [277](277-pseudo-ime-transition-table-and-ablation.md) | 擬似 IME の遷移を 1 つの表にまとめ、全列挙・ファズ・防御の ablation を同じ表で回す | 起草・段階 1・2 実装 |
 | [278](278-corpus-decision-diff-replay.md) | 実機 CI のジャーナルをコーパスにし、撤去・変更の候補の決定の差分を Linux で再生し、差分とコーパスの穴だけを実機で確かめる | 見送り(2026-10-22) |
 | [279](279-drift-episode-refutes-stale-explicit-off.md) | ずれが続く窓で打鍵列から日本語と判定したら残った明示 OFF の意図を取り下げて Engine を戻し、そのあとで drift 診断バルーンを撤去する | 段階 0(測定)の計画が主。Q1 確定(2026-10-22)。段階 0 測定済み(2026-10-23): (a2)、MS-IME は (b) も。実装はまだ・所有者判断待ち |
@@ -298,6 +298,7 @@
 | [291](291-mozc-shm-push-notify-and-engine-recheck.md) | belief_v2(候補Z)にmozc-shm追随の手放しを反映させ、Engineの活性再評価を明示的に呼ぶ(BUG-231)。mozc-shmのsettle機構の穴を塞ぐ(BUG-232) | D1′(BUG-231)はdevelopマージ済み(PR #938、`96fa5e40d`、2026-11-13)。D5(BUG-232)はdevelopマージ済み(PR #935、`97d849bfe`、2026-11-12)。`tickchurn`CIシナリオもマージ済み(PR #934、`6b29383d8`)。実機デプロイ後の再確認は未着手 |
 | [292](292-key-effect-prediction-vs-observation-priority.md) | KeyEffectPredictionがmozc-shm実測の裏取り前にローマ字を送りリテラル化する(BUG-233)。settle起点の訂正(G3)と未照合の物理キー保留(P) | G3・Pともコード実装・developマージ済み(PR #936、`6439bc7d2`、2026-11-12)。round5 Opusレビューで、Pの既知の限界(cold Mozcが`tsf_open`公開に遅れる場面で保持した打鍵を誤変換かなにしてしまう、BUG-233とは逆の症状)を発見・記録。R6(i)「開き直し」・実機確認(dragonflyg4、現在オフライン)・本ADRドキュメント自体のマージは未着手 |
 | [294](294-recovery-keys.md) | 回復キーの約束: エンジン ON キー・Ctrl+変換 等・トレイのリセット・ひらがなキーで、belief(旧・Z)・持ち越し状態を必ず戻す。IME への書き込みは入力中でないとき(または続けて 2 回目)だけ。トレイは窓が無い・違えば窓を選び直して押し直せば必ず | 段階1 実装(2026-12-01、PR #965。所有者の決定 U1〜U4 反映)。段階2 の一部(トレイの再起動の後始末、PR #968)実装。実機・e2e 未確認 |
+| [295](295-hold-closed-imm-read-while-composing.md) | 入力中・変換中の IMM 系の「閉」の読みは GJI 系の IME では belief(旧・Z)を閉に倒さない。捨てて入力の終了後の読みで決める | 実装(2026-12-01、PR #967)。U1〜U5 反映、実機未確認 |
 
 上表の ADR はすべて日本語・本ディレクトリ（`docs/adr/`）配下にある（旧来「ADR-009〜029
 は英語版が `docs/` 直下に別途存在する」という記載がここにあったが、実際にはそのような

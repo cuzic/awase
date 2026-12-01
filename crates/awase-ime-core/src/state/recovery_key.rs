@@ -15,7 +15,7 @@
 //! 殻(`crates/awase-windows/src/runtime/recovery_key.rs`)は事実を集めてここを呼び、結果を配線するだけ。
 
 use crate::state::ime_kind::ImeKindId;
-use crate::state::key_effect_predictor::{Conv, KeyTrack, PredictedEffect, Prediction, Stage};
+use crate::state::key_effect_predictor::{Conv, KeyTrack, PredictedEffect, Prediction};
 use awase::engine::{AssumedReason, InputModeState};
 
 /// 回復キーの種類(ADR-294 決定3・4)。`keys.ime_toggle` は冪等でないので含めない。
@@ -50,44 +50,13 @@ impl RecoveryTrigger {
     }
 }
 
-/// 入力中の段階が「入力中かもしれない」か(`Typing`・変換系・`Indeterminate`)。
-#[must_use]
-pub const fn stage_may_be_composing(stage: Stage) -> bool {
-    !matches!(stage, Stage::None)
-}
-
-/// 直近の GJI の書き込みが `window_ms` 以内か(`last_write_ms == 0` は未観測)。
-#[must_use]
-pub const fn gji_wrote_recently(last_write_ms: u64, now_ms: u64, window_ms: u64) -> bool {
-    last_write_ms > 0 && now_ms.saturating_sub(last_write_ms) < window_ms
-}
-
-/// 「入力中かもしれない」証拠(ADR-294 決定2)。1 つでも真なら入力中とみなす(書かない側に倒す)。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct CompositionEvidence {
-    /// 観測の composing(`EVENT_OBJECT_IME_SHOW`/`HIDE` の composition window の可視)。
-    pub observed_composing: bool,
-    /// 旧の belief の追跡の段階。
-    pub tracked_stage: Stage,
-    /// 候補 Z のスコープの追跡の段階。
-    pub z_tracked_stage: Stage,
-    /// GJI の候補窓が可視か。
-    pub gji_candidate_visible: bool,
-    /// 直近の GJI の書き込み([`gji_wrote_recently`])。GJI 以外の IME では偽を渡す。
-    pub gji_recent_write: bool,
-}
-
-impl CompositionEvidence {
-    /// 入力中かもしれないか。
-    #[must_use]
-    pub const fn may_be_composing(&self) -> bool {
-        self.observed_composing
-            || stage_may_be_composing(self.tracked_stage)
-            || stage_may_be_composing(self.z_tracked_stage)
-            || self.gji_candidate_visible
-            || self.gji_recent_write
-    }
-}
+// ADR-294 決定2 の「入力中かもしれない」証拠と書き込みの止めの述語(`CompositionEvidence::may_be_composing`)は、ADR-295 の閉の保留
+// (`holds_closed_read`)と同じ型を共有するので `composition_evidence` に置く(PR #967 で統合)。2 つの述語は倒す向きが逆なので両方残す
+// (書き込みの止めは `Indeterminate`・観測の composing を数え、閉の保留は数えない)。Z の段階と GJI の候補窓の可視は、どちらの述語でも
+// 殻(`ImeStateHub::composition_evidence_at`)が「今のフォーカスへ移った後」の規則で埋める。
+pub use crate::state::composition_evidence::{
+    gji_wrote_recently, stage_may_be_composing, CompositionEvidence,
+};
 
 /// 回復の計画。内側の回復は常に行う(`inner` は常に真。型で明示するために持つ)。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -393,6 +362,7 @@ pub const fn plan_mode_write(f: &ModeWriteFacts) -> ModeWritePlan {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::state::key_effect_predictor::Stage;
 
     fn ev() -> CompositionEvidence {
         CompositionEvidence::default()
