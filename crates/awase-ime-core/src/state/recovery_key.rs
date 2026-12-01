@@ -94,24 +94,55 @@ impl CompositionEvidence {
 pub struct RecoveryPlan {
     /// 内側の回復(belief・持ち越し状態・`user_enabled`)。常に真。
     pub inner: bool,
-    /// IME への書き込み(開・ひらがな)を行うか。入力中かもしれないとき・ひらがなキーでは偽。
+    /// IME への書き込み(開・ひらがな)を行うか。入力中かもしれないとき(awase のキーの 1 回目)・ひらがなキーでは偽。
+    /// トレイの「状態をリセット」は常に真(決定8)。
     pub ime_write: bool,
+    /// 書き込みの前に未確定の文字を取り消すか(トレイの「状態をリセット」で入力中かもしれないとき、決定8)。
+    pub cancel_composition: bool,
 }
 
 /// 回復の計画(ADR-294 決定2・3・決定6)。
 ///
 /// `consecutive`: awase が持つ回復キーを、間に他のキーを挟まずに続けて押した 2 回目以降か([`RecoveryRepeat`])。
 /// 2 回目は入力中とみなされていても IME へ書く(決定6、所有者の決定 U4(a))。ひらがなキーは常に書かない。
+///
+/// トレイの「状態をリセット」は最後の手段(決定8、所有者の決定): 入力中の判定で書き込みを止めず、常に書く(`consecutive` は
+/// 使わない)。入力中かもしれないなら、書く前に未確定の文字を取り消す(打ちかけの文字は消えてよい)。
 #[must_use]
 pub const fn plan_recovery(
     trigger: RecoveryTrigger,
     evidence: &CompositionEvidence,
     consecutive: bool,
 ) -> RecoveryPlan {
-    RecoveryPlan {
-        inner: true,
-        ime_write: trigger.awase_owned() && (consecutive || !evidence.may_be_composing()),
+    let composing = evidence.may_be_composing();
+    match trigger {
+        RecoveryTrigger::TrayReset => RecoveryPlan {
+            inner: true,
+            ime_write: true,
+            cancel_composition: composing,
+        },
+        RecoveryTrigger::HiraganaKey => RecoveryPlan {
+            inner: true,
+            ime_write: false,
+            cancel_composition: false,
+        },
+        RecoveryTrigger::EngineOnKey | RecoveryTrigger::ImeOnCombo => RecoveryPlan {
+            inner: true,
+            ime_write: consecutive || !composing,
+            cancel_composition: false,
+        },
     }
+}
+
+/// トレイの「状態をリセット」で、IME がかな入力モード(BUG-106)と分かるか(決定8)。既存の `[kana-lock]` の検出
+/// (`kp_stage_kana_lock_warn` のヒステリシスが警告中)か、OS のかな入力ロック(`GetKeyState(VK_KANA)`)が ON のとき。
+/// GJI のかな入力化などは、この 2 つでは分からない(既知の限界)。
+#[must_use]
+pub const fn kana_input_detected(
+    hysteresis_warned: bool,
+    os_kana_lock: awase::engine::KanaLockReading,
+) -> bool {
+    hysteresis_warned || matches!(os_kana_lock, awase::engine::KanaLockReading::On)
 }
 
 /// 回復キーを押した窓(ADR-294 決定6)。キーは前面の窓(`ForegroundScope::hwnd`)、トレイの「状態をリセット」はメニューを開く前の
@@ -185,6 +216,27 @@ impl RecoveryRepeat {
             modifier_only: false,
         })
     }
+}
+
+/// awase が持つ回復キーの belief の書き方(ADR-294 決定2・決定4′・決定7)。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RecoveryBeliefWrite {
+    /// 入力モードをかなへ上書きするか([`overwrites_input_mode`])。
+    pub overwrite_mode: bool,
+    /// この回復で IME へ書き込むか([`RecoveryPlan::ime_write`])。書くなら追跡の段階を消す(決定7)。
+    pub ime_write: bool,
+}
+
+/// 回復の開の明示意図(`UserImeSetIntent`)を書くか(ADR-294 決定7、所有者の決定)。`UserImeSetIntent` の reduce は旧・Z の両方の
+/// 追跡の段階(`KeyTrack::stage`)を `None` に消す。
+///
+/// - IME へ書き込むとき(`ime_write`)は必ず書く: 段階は belief が開である前提で進むので、入力が終わっていても(マウスでの確定・
+///   Tab 等)入力中のまま残ることがある。残ると回復キーの 1 回目が書かず、ADR-295(入力中は IMM 系の閉の読みを保留する)が
+///   閉の読みを保留し続ける。
+/// - 入力中とみなして書かない(1 回目)ときは、旧・Z の両方が既に開で入力中の段階を追跡していれば書かない(段階を消さない)。
+#[must_use]
+pub const fn writes_open_intent(ime_write: bool, both_open: bool, composing_stage: bool) -> bool {
+    ime_write || !(both_open && composing_stage)
 }
 
 /// 押下の書き込みで `applied` を未知にするか(ADR-208 D1 の `engine_press_unknowns_applied` に ADR-294 決定2(U1) を重ねる)。
@@ -355,33 +407,30 @@ mod tests {
             observed_composing: true,
             ..ev()
         };
-        for t in [
-            RecoveryTrigger::EngineOnKey,
-            RecoveryTrigger::ImeOnCombo,
-            RecoveryTrigger::TrayReset,
-        ] {
-            assert_eq!(
-                plan_recovery(t, &ev(), false),
-                RecoveryPlan {
-                    inner: true,
-                    ime_write: true
-                }
-            );
-            assert_eq!(
-                plan_recovery(t, &composing, false),
-                RecoveryPlan {
-                    inner: true,
-                    ime_write: false
-                }
-            );
+        let plan = |ime_write, cancel_composition| RecoveryPlan {
+            inner: true,
+            ime_write,
+            cancel_composition,
+        };
+        for t in [RecoveryTrigger::EngineOnKey, RecoveryTrigger::ImeOnCombo] {
+            assert_eq!(plan_recovery(t, &ev(), false), plan(true, false));
+            assert_eq!(plan_recovery(t, &composing, false), plan(false, false));
         }
         for e in [ev(), composing] {
             assert_eq!(
                 plan_recovery(RecoveryTrigger::HiraganaKey, &e, true),
-                RecoveryPlan {
-                    inner: true,
-                    ime_write: false
-                }
+                plan(false, false)
+            );
+        }
+        // 決定8: トレイは入力中でも書き、入力中なら先に未確定の文字を取り消す。続けて押したかは見ない。
+        for consecutive in [false, true] {
+            assert_eq!(
+                plan_recovery(RecoveryTrigger::TrayReset, &ev(), consecutive),
+                plan(true, false)
+            );
+            assert_eq!(
+                plan_recovery(RecoveryTrigger::TrayReset, &composing, consecutive),
+                plan(true, true)
             );
         }
     }
@@ -447,6 +496,25 @@ mod tests {
         assert!(press_unknowns_applied(false, true));
         assert!(press_unknowns_applied(true, false));
         assert!(!press_unknowns_applied(false, false));
+    }
+
+    /// 決定8: かな入力モードの検出は、既存のヒステリシスの警告か OS のかな入力ロックだけ。
+    #[test]
+    fn kana_input_is_detected_by_hysteresis_or_os_kana_lock() {
+        use awase::engine::KanaLockReading;
+        assert!(kana_input_detected(true, KanaLockReading::Unknown));
+        assert!(kana_input_detected(false, KanaLockReading::On));
+        assert!(!kana_input_detected(false, KanaLockReading::Off));
+        assert!(!kana_input_detected(false, KanaLockReading::Unknown));
+    }
+
+    /// 決定7: IME へ書き込むときは段階を消す(開の明示意図を書く)。書かない 1 回目は、両方開で入力中の段階があれば消さない。
+    #[test]
+    fn open_intent_is_written_whenever_the_ime_is_written() {
+        assert!(writes_open_intent(true, true, true));
+        assert!(!writes_open_intent(false, true, true));
+        assert!(writes_open_intent(false, false, true));
+        assert!(writes_open_intent(false, true, false));
     }
 
     /// 決定4′: 閉の GJI で英数を追跡しているときだけ、入力モードを上書きしない(BUG-159)。

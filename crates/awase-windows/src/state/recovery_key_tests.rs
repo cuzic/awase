@@ -16,8 +16,8 @@ use super::ime_event::{
 };
 use super::key_effect_predictor::{KeyTrack, PredictedEffect, Prediction, Stage};
 use super::recovery_key::{
-    overwrites_input_mode, plan_recovery, CompositionEvidence, RecoveryTrigger, RepeatKeyFacts,
-    RepeatWindow,
+    overwrites_input_mode, plan_recovery, CompositionEvidence, RecoveryBeliefWrite,
+    RecoveryTrigger, RepeatKeyFacts, RepeatWindow,
 };
 use super::scope_belief::{kana_on, WindowFacts};
 use super::{PlatformState, TickMs};
@@ -316,8 +316,11 @@ fn press(
     assert!(plan.inner);
     let was_open_before = ps.ime.engine_belief().open;
     // ひらがなキーは IME 自身がかなへ SET する（表の予測と同じ）ので、決定4′ の対象外。
-    let overwrite = trigger == RecoveryTrigger::HiraganaKey
-        || overwrites_input_mode(was_open_before, gji_retains);
+    // ひらがなキーは IME 自身がかなへ SET する（表の予測と同じ）、トレイは最後の手段（決定8）なので、決定4′ の対象外。
+    let overwrite = matches!(
+        trigger,
+        RecoveryTrigger::HiraganaKey | RecoveryTrigger::TrayReset
+    ) || overwrites_input_mode(was_open_before, gji_retains);
     let wrote = match trigger {
         RecoveryTrigger::EngineOnKey | RecoveryTrigger::ImeOnCombo => {
             let shift = trigger == RecoveryTrigger::EngineOnKey;
@@ -338,7 +341,13 @@ fn press(
                 let _ = d.remove_ime_set_open();
             }
             let wrote = has_set_open(&d);
-            ps.apply_recovery_inner(tick, Some(overwrite));
+            ps.apply_recovery_inner(
+                tick,
+                Some(RecoveryBeliefWrite {
+                    overwrite_mode: overwrite,
+                    ime_write: plan.ime_write,
+                }),
+            );
             assert!(
                 engine.is_user_enabled(),
                 "awase の回復キーは Engine 自身が user_enabled を ON にする"
@@ -346,16 +355,20 @@ fn press(
             wrote
         }
         RecoveryTrigger::TrayReset => {
-            ps.apply_recovery_inner(tick, Some(overwrite));
-            let ctx = ctx_of(ps, false, false);
-            let d = engine.on_command(
-                if plan.ime_write {
-                    EngineCommand::ForceEngineOn
-                } else {
-                    EngineCommand::EnableForRecovery
-                },
-                &ctx,
+            // 決定8: 常に書く。入力中なら先に未確定の文字を取り消す（殻は `reset_input_state_head(plan.cancel_composition)`）。
+            assert!(plan.ime_write, "トレイは常に書く");
+            assert_eq!(plan.cancel_composition, evidence.may_be_composing());
+            ps.apply_recovery_inner(
+                tick,
+                Some(RecoveryBeliefWrite {
+                    overwrite_mode: overwrite,
+                    ime_write: plan.ime_write,
+                }),
             );
+            // 殻（`recovery_from_tray`）と同じ: user_enabled を ON にし、読めない窓では Engine の SetOpen(true) を積む。
+            let ctx = ctx_of(ps, false, false);
+            let _ = engine.on_command(EngineCommand::EnableForRecovery, &ctx);
+            let d = engine.on_command(EngineCommand::ForceEngineOn, &ctx);
             has_set_open(&d)
         }
         RecoveryTrigger::HiraganaKey => {
@@ -459,14 +472,24 @@ proptest! {
         let (wrote, overwrite) =
             press(&mut ps, &mut engine, trigger, &evidence, consecutive, gji_retains);
         assert_recovered(&ps, &engine, trigger, before, overwrite);
-        if trigger == RecoveryTrigger::HiraganaKey || (composing && !consecutive) {
-            prop_assert!(!wrote, "入力中（1 回目）・ひらがなキーでは IME へ書かない");
-        } else {
-            prop_assert!(wrote, "入力中でない、または続けて 2 回目なら awase の回復キーは開を書く");
-        }
-        // 入力中の段階は消さない（入力中の回復で追跡を壊さない）。旧・Z とも。
-        if b.stage != Stage::None && b.old_open_intent != Some(false) {
+        let expect_write = match trigger {
+            RecoveryTrigger::HiraganaKey => false,
+            RecoveryTrigger::TrayReset => true,
+            RecoveryTrigger::EngineOnKey | RecoveryTrigger::ImeOnCombo => !composing || consecutive,
+        };
+        prop_assert_eq!(
+            wrote,
+            expect_write,
+            "awase のキーは入力中の 1 回目は書かず、トレイは常に書き、ひらがなキーは書かない"
+        );
+        if wrote {
+            // 決定7: IME へ書き込んだら旧・Z の両方の追跡の段階を消す（古い入力中の段階を残さない）。
+            prop_assert_eq!(ps.ime.model().key_track().stage, Stage::None);
+            prop_assert_eq!(ps.ime.scope_shadow_view().track.stage, Stage::None);
+        } else if b.stage != Stage::None && b.old_open_intent != Some(false) {
+            // 書かなかった（入力中の 1 回目・ひらがなキー）なら、入力中の段階は消さない。旧・Z とも。
             prop_assert_eq!(ps.ime.model().key_track().stage, b.stage);
+            prop_assert_eq!(ps.ime.scope_shadow_view().track.stage, b.stage);
         }
     }
 }
@@ -522,6 +545,9 @@ fn second_consecutive_recovery_key_writes_while_composing() {
         !push(&mut ps, &mut engine, key(true, false, false)),
         "1 回目は書かない"
     );
+    // 決定7: 書かなかった 1 回目は段階を残す。
+    assert_eq!(ps.ime.model().key_track().stage, Stage::Typing);
+    assert_eq!(ps.ime.scope_shadow_view().track.stage, Stage::Typing);
     assert!(
         !push(&mut ps, &mut engine, key(true, true, false)),
         "リピートは数えない"
@@ -531,6 +557,9 @@ fn second_consecutive_recovery_key_writes_while_composing() {
         push(&mut ps, &mut engine, key(true, false, false)),
         "続けて 2 回目は書く（修飾キー単独の押し直しは挟んでよい）"
     );
+    // 決定7: 書いた 2 回目は旧・Z の両方の段階を消す。
+    assert_eq!(ps.ime.model().key_track().stage, Stage::None);
+    assert_eq!(ps.ime.scope_shadow_view().track.stage, Stage::None);
     let _ = push(&mut ps, &mut engine, key(false, false, false));
     assert!(
         !push(&mut ps, &mut engine, key(true, false, false)),
@@ -789,7 +818,136 @@ fn report_01m5zzy7_tray_reset_during_toggle_recovers() {
             false,
             false,
         );
-        assert_eq!(wrote, !composing);
+        assert!(
+            wrote,
+            "決定8: トレイは入力中でも書く（入力中なら先に未確定の文字を取り消す）"
+        );
         assert_recovered(&ps, &engine, RecoveryTrigger::TrayReset, before, overwrite);
     }
+}
+
+/// ADR-294 決定7(所有者の決定): 入力中でない状態(証拠は観測の composing だけ・段階は無い〈開の窓で古い Typing を消した後〉ではなく、
+/// 段階が残っていても書くときの例として続けて 2 回目以外)で回復キーを押すと書き、旧・Z の段階が None になる。ここでは
+/// 段階が残っている状態で、入力中の証拠として段階を数えない計画(続けて 2 回目)ではなく、観測の証拠なしの通常の 1 回目を見る
+/// (段階が None なら入力中ではない)。
+#[test]
+fn recovery_key_writes_and_clears_stage_when_not_composing() {
+    let b = Before {
+        old_open_intent: Some(true),
+        z_explicit_eisu: true,
+        old_mode_observed: None,
+        stage: Stage::None,
+        toggle: None,
+        return_pending: false,
+        user_enabled: true,
+        observed_composing: false,
+        gji_candidate_visible: false,
+        gji_recent_write: false,
+    };
+    let (mut ps, mut engine) = build(&b);
+    let before = belief_before(&ps, &engine);
+    let (wrote, overwrite) = press(
+        &mut ps,
+        &mut engine,
+        RecoveryTrigger::ImeOnCombo,
+        &CompositionEvidence::default(),
+        false,
+        false,
+    );
+    assert!(wrote);
+    assert_recovered(&ps, &engine, RecoveryTrigger::ImeOnCombo, before, overwrite);
+    assert_eq!(ps.ime.model().key_track().stage, Stage::None);
+    assert_eq!(ps.ime.scope_shadow_view().track.stage, Stage::None);
+}
+
+/// ADR-294 決定7: 古い `Typing` が残っていても、IME へ書く(エンジン ON キーの続けて 2 回目)なら段階を消す。
+#[test]
+fn stale_typing_stage_is_cleared_when_the_recovery_writes() {
+    let b = Before {
+        old_open_intent: Some(true),
+        z_explicit_eisu: false,
+        old_mode_observed: None,
+        stage: Stage::Typing,
+        toggle: None,
+        return_pending: false,
+        user_enabled: true,
+        observed_composing: false,
+        gji_candidate_visible: false,
+        gji_recent_write: false,
+    };
+    let (mut ps, mut engine) = build(&b);
+    let evidence = CompositionEvidence {
+        tracked_stage: ps.ime.model().key_track().stage,
+        z_tracked_stage: ps.ime.scope_shadow_view().track.stage,
+        ..CompositionEvidence::default()
+    };
+    let (wrote, _) = press(
+        &mut ps,
+        &mut engine,
+        RecoveryTrigger::EngineOnKey,
+        &evidence,
+        false,
+        false,
+    );
+    assert!(!wrote, "1 回目は書かない");
+    assert_eq!(
+        ps.ime.model().key_track().stage,
+        Stage::Typing,
+        "段階は残る"
+    );
+    let (wrote, _) = press(
+        &mut ps,
+        &mut engine,
+        RecoveryTrigger::EngineOnKey,
+        &evidence,
+        true,
+        false,
+    );
+    assert!(wrote, "続けて 2 回目は書く");
+    assert_eq!(ps.ime.model().key_track().stage, Stage::None);
+    assert_eq!(ps.ime.scope_shadow_view().track.stage, Stage::None);
+}
+
+/// ADR-294 決定8(所有者の決定): トレイの「状態をリセット」は最後の手段。入力中(古い段階・観測の composing)でも 1 回で書き、
+/// 入力中なら取り消しの指令(`cancel_composition`)が出て、旧・Z の段階が消え、内側の回復がそろう。
+#[test]
+fn tray_reset_writes_once_even_while_composing_and_cancels_the_composition() {
+    let b = Before {
+        old_open_intent: Some(true),
+        z_explicit_eisu: true,
+        old_mode_observed: Some(InputModeState::ObservedEisu),
+        stage: Stage::Typing,
+        toggle: Some(true),
+        return_pending: true,
+        user_enabled: false,
+        observed_composing: true,
+        gji_candidate_visible: false,
+        gji_recent_write: false,
+    };
+    let (mut ps, mut engine) = build(&b);
+    let evidence = CompositionEvidence {
+        observed_composing: true,
+        tracked_stage: ps.ime.model().key_track().stage,
+        z_tracked_stage: ps.ime.scope_shadow_view().track.stage,
+        ..CompositionEvidence::default()
+    };
+    let plan = plan_recovery(RecoveryTrigger::TrayReset, &evidence, false);
+    assert!(plan.ime_write && plan.cancel_composition);
+    let before = belief_before(&ps, &engine);
+    let (wrote, overwrite) = press(
+        &mut ps,
+        &mut engine,
+        RecoveryTrigger::TrayReset,
+        &evidence,
+        false,
+        true,
+    );
+    assert!(wrote);
+    assert!(
+        overwrite,
+        "最後の手段なので閉の GJI の英数の保持も上書きする"
+    );
+    assert_recovered(&ps, &engine, RecoveryTrigger::TrayReset, before, overwrite);
+    assert_eq!(ps.ime.model().key_track().stage, Stage::None);
+    assert_eq!(ps.ime.scope_shadow_view().track.stage, Stage::None);
 }

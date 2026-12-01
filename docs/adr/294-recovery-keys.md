@@ -8,13 +8,15 @@ summary: |-
   01M5ZZY7(リセットで戻るときと戻らないとき)、01M48BAF(表に行の無いひらがなキー)、#949 型(Z が z-explicit の英数のまま)が対象。
   回復を「内側の回復」(IME に何も送らない。belief を旧・候補 Z とも開・かな、半角英数のトグル・戻り待ち・言語検出の由来・
   保持・raw-tsf-literal の連続カウントの解除、awase が持つキーでは user_enabled を ON)と「IME への書き込み」(開・ひらがな。入力中かもしれない
-  証拠が 1 つでもあれば行わない。ただし続けて 2 回目は書く)に分ける。物理のひらがなキーは IME に素通しし、表に行が無くても開・ひらがなの
+  証拠が 1 つでもあれば行わない。ただし続けて 2 回目は書く。書いたら追跡の段階を消す)に分ける。トレイの「状態をリセット」は最後の手段で、
+  入力中でも未確定の文字を取り消して書き、panic_reset の後始末を全部行う。物理のひらがなキーは IME に素通しし、表に行が無くても開・ひらがなの
   予測として belief に入れ、内側の回復だけを行う(user_enabled は戻さない)。
 status: |-
   段階1 実装(PR #965、2026-12-01。所有者の決定 U1〜U4 と Opus レビューを反映): 判断の核 `crates/awase-ime-core/src/state/recovery_key.rs`、
   内側の回復、ひらがなキー、awase のキーの入力中の書き込み止め・続けて 2 回目の書き込み・ひらがなの書き込みの一般化、回復キーの開の
-  TsfNative での already-matched の解禁、Linux の性質テスト・回帰テスト。実機・CI の e2e は未確認。
-  段階2(未着手): 閉の IME へのひらがなの書き込みの順序(と閉の GJI の英数の保持の上書き)、e2e の構成。
+  TsfNative での already-matched の解禁、書き込み時の段階の消去(決定7)、トレイを最後の手段にする(決定8、panic_reset と後始末を共有)、
+  Linux の性質テスト・回帰テスト。実機・CI の e2e は未確認。
+  段階2(未着手): 閉の IME へのひらがなの書き込みの順序(と閉の GJI の英数の保持の上書き)、トレイで IMM が効かない窓をひらがなに戻す仕組み、e2e の構成。
 related_adr:
   - "ADR-282"
   - "ADR-291"
@@ -59,7 +61,7 @@ team-lead の指示書の主張との違い(コードで確かめた点):
 
 - (a) 実際の IME が開・ひらがな(入力中でないとき。awase が持つキーは awase が書く。ひらがなキーは IME 自身が処理する)。
 - (b) 旧の belief(`ImeModel`)と候補 Z(`belief_v2`、`scope_belief.rs`)の両方が開・かな。awase が持つキーは明示操作として、ひらがなキーは打鍵の予測として入れる(決定3)。例外は決定4′(閉の GJI が英数を保持する組)。
-- (c) 半角英数のトグル・戻り待ち(ADR-245)・言語検出の由来(ADR-263)・raw-tsf-literal の連続カウントが解ける。保持(focus_switch_hold・key_effect_open_hold・resume_hold)も解いて保持中の打鍵を再生するが、**キーで回復したときは、そのキー自身が保持に入るので、実際に解けるのは事実上トレイの「状態をリセット」だけ**(キーの回復では保持の解除は no-op の保険)。
+- (c) 追跡の段階が消える(IME へ書き込んだとき、決定7)。半角英数のトグル・戻り待ち(ADR-245)・言語検出の由来(ADR-263)・raw-tsf-literal の連続カウントが解ける。保持(focus_switch_hold・key_effect_open_hold・resume_hold)も解いて保持中の打鍵を再生するが、**キーで回復したときは、そのキー自身が保持に入るので、実際に解けるのは事実上トレイの「状態をリセット」だけ**(キーの回復では保持の解除は no-op の保険)。トレイの「状態をリセット」は、さらに panic_reset の後始末を全部行う(決定8)。
 - (d) **awase が持つ回復キー**(エンジン ON キー・修飾付きの `keys.ime_on`・トレイの「状態をリセット」)では `user_enabled` が ON。**物理のひらがなキーは `user_enabled` を戻さない**(所有者の決定 U2: 利用者が意図して awase を無効にしている状態を尊重する)。
 
 ### 決定2: 回復を 2 つに分ける
@@ -88,7 +90,7 @@ team-lead の指示書の主張との違い(コードで確かめた点):
 
 ### 決定4: awase が持つ回復キー
 
-- 対象: エンジン ON キー、`keys.ime_on` の**修飾(Ctrl・Shift・Alt)付き**のコンボ、トレイの「状態をリセット」。どれも内側の回復を必ず行い、入力中でなければ(または続けて 2 回目なら)IME への書き込み(開+ひらがな)も行う。
+- 対象: エンジン ON キー、`keys.ime_on` の**修飾(Ctrl・Shift・Alt)付き**のコンボ、トレイの「状態をリセット」。どれも内側の回復を必ず行い、入力中でなければ(または続けて 2 回目なら)IME への書き込み(開+ひらがな)も行う。トレイの「状態をリセット」は入力中でも書く(決定8)。
 - `keys.ime_toggle` は冪等でないので対象外。
 - `keys.ime_on` を修飾なしの物理キー単独(変換など)に割り当てた場合は**回復キーにしない**(所有者の決定 U3、現状どおり): 親指キーの単独タップは日常の打鍵で頻繁に起き、エンジン活性中は FSM の KeyUp で解決する(ADR-192 決定3b・ADR-206)。ADR-206 決定5 は単独タップの開で GJI が閉→開で保持した英数を守る(`gji_retains_tracked_eisu`、BUG-159)。
 - エンジン ON キーは、エンジンが enabled かつ active のときも照合する(belief と実 IME がずれて active に見える場合に回復する)。ただしエンジン活性中の修飾なし親指キーは従来どおり照合しない(同時打鍵へ渡す)、同じコンボが `keys.engine_off` にもあるなら enabled かつ active では従来どおり EngineOff を優先する。**エンジン ON キーの決定は常に消費**にする(`keys.ime_on` のコンボと揃える。以前は `user_enabled` が既に真だと素通しでアプリにも届いた)。
@@ -117,10 +119,46 @@ GJI は閉→開で変換モードを保持する(BUG-159)。回復の前に bel
 - 「続けて」は、間に他のキーの押下が無く、**直前の回復キーと同じ窓で押した**こと(`recovery_key::RecoveryRepeat`・`RepeatWindow`)。窓は回復キーを押した時点の前面の窓(`ForegroundScope::hwnd`)で比べる。**時間の上限は設けない**: 実測が無く、既存の tuning 定数に「回復キーの 2 回の間隔」の意味を持つものが無いため(`.claude/rules/tuning-constants.md`)。
 - 自動リピートは 2 回目に数えない。修飾キー単独の押下(Ctrl・Shift の押し直し)は他のキーに数えない(コンボを 2 回押すときに押し直すため)。
 - 回復キーの種類が違っても(1 回目エンジン ON キー、2 回目 Ctrl+変換)同じ窓なら続けて押したとみなす。
-- **トレイの「状態をリセット」はトレイ同士で、同じ対象の窓(メニューを開く前のフォーカスの窓、`tray::menu_target_hwnd`)のときだけ続きとみなす**。キーの窓(前面の窓)とトレイの窓(フォーカスの子窓)は取り方が違うので、キー↔トレイは続きにしない(PR #965 の 3 回目のレビュー)。
+- トレイの「状態をリセット」の計画は「続けて」を使わない(1 回で必ず書く、決定8)。追跡には記録する: **トレイはトレイ同士で、同じ対象の窓(メニューを開く前のフォーカスの窓、`tray::menu_target_hwnd`)のときだけ続きとみなす**。キーの窓(前面の窓)とトレイの窓(フォーカスの子窓)は取り方が違うので、キー↔トレイは続きにしない(PR #965 の 3 回目のレビュー)。
 - 物理のひらがなキーは awase から IME へ書かないので対象外(押すと他のキーとして続きを切る)。
 - **窓の切り替えで続きを切る**: 回復キーを押した窓が直前と違えば切る(同じプロセスの別の窓・タブ〈Chrome の別の窓、Office の別の文書、Windows Terminal のタブ等〉でも切れる。PR #965 の 3 回目のレビュー)。加えて `ir_notify_focus_changed`(**別のプロセスへの切り替えでだけ呼ばれる**: `ir_stage_focus` の `focus_changed` は `process_changed`)でも `RecoveryRepeat::reset_on_focus_change` で切る(保険)。
 - エンジンの打鍵処理(`kp_run_inner`)より前に返るキーの押下(NonText の窓・`[[keymap]]` に一致したキー・`[[post_bypass]]` のキー・入れ子の再注入、`message_handlers.rs::deliver_key_event`)も、他のキーとして続きを切る(`RecoveryRepeat::note_other_key_down`。自動リピート・修飾キー単独は数えない)。
+
+### 決定7: IME へ書き込んだら、旧・Z の両方の追跡の段階を消す(所有者の決定)
+
+回復キーで IME へ書き込んだとき(入力中でない 1 回目・続けて 2 回目・トレイ)は、旧の belief(`ImeModel::key_track`)と候補 Z の
+スコープの行の両方の追跡の段階(`KeyTrack::stage`: `Typing`・変換系・`Indeterminate`)を `None` に消す。段階は belief が開である
+前提で進むので、実際には入力が終わっていても(マウスでの確定・Tab 等)入力中のまま残ることがある。残ると、回復キーの 1 回目が
+書かない、ADR-295(PR #967。入力中は IMM 系の閉の読みを保留する)が閉の読みを保留し続ける、の 2 つが起きる。
+
+- 消し方は belief の規律に従い、既存の `UserImeSetIntent{Command}` の reduce を使う(旧の reduce は `key_track.stage = None`、
+  Z の写像は `track.stage = None`)。回復で IME へ書くときは開の明示意図を必ず書く(`recovery_key::writes_open_intent`)。
+- 入力中とみなして書かなかった 1 回目では消さない(旧・Z とも既に開で入力中の段階を追跡していれば、開の明示意図を書かない)。
+- 物理のひらがなキーは書き込まないので対象外(段階は既存の予測の規則のまま)。
+- **ADR-295 はこの性質(回復キーで IME へ書けば段階が消える)に頼る**。
+
+### 決定8: トレイの「状態をリセット」は最後の手段(所有者の決定)
+
+所有者の要求: 「タスクトレイから状態をリセットしたら、どんな状態からでも必ずモード固着から脱却する」。
+
+- **入力中の判定で書き込みを止めない**: 常に IME へ書き込み、旧・Z の段階を消す(決定7)。続けて押したかの数(決定6)は使わない
+  (1 回で必ず書く)。本当に入力中かもしれない(決定2 の証拠)ときは、**未確定の文字を取り消してから**リセットする
+  (`cancel_ime_composition`、panic_reset と同じ。打ちかけの文字は消えてよい、と所有者が決めた)。`recovery_key::plan_recovery` の
+  `cancel_composition`。
+- 書き込みは、読める窓では OFF→ON→ひらがな(panic_reset と同じ直列の async)と、メニューを開く前の対象の窓への IMM の書き込み
+  (`set_ime_mode_for_target`、従来から)。読めない窓では Engine の `SetOpen(true)` を executor へ積む(BUG-182 の経路、押下 ID 付きで
+  回復キーの開として控える = U1 で already-matched を省略しない)。
+- **panic_reset の後始末を全部含める**: 保留のフラッシュ(`invalidate_engine_context`)、`send_all_modifier_key_ups`・
+  `hook::reset_physical_key_state`、`keymap_latch.release_all`、`clear_input_barrier`・`sync_key_gate.clear`、最後の
+  `refresh_ime_state_cache`。panic_reset と共通の `Runtime::reset_input_state_head`(前半)・`reset_input_state_tail`(後半)に
+  切り出した(panic_reset の呼び出し元・挙動は変えない。未確定の文字の取り消しは panic_reset では常に行う)。
+- **belief は ADR-294 の回復で書く**(旧・Z とも明示操作の開・かな、段階を消す)。panic_reset の `apply_panic_reset`(belief を開に戻し
+  `applied` を未知にする・PanicReset の force guard)は使わない(二重に書かない): 回復の開は押下 ID 付きで U1 の未知化を受けるので
+  `applied` を落とす必要が無く、force guard の 1 サイクルの保護も回復の明示操作の柵(`note_explicit_ime_action`)が代わる。
+  最後の手段なので閉の GJI の英数の保持(決定4′)も上書きする。
+- **BUG-106(IME がかな入力モード)の検出**: 既存の `[kana-lock]` の検出(`kp_stage_kana_lock_warn` のヒステリシスが警告中)か、OS の
+  かな入力ロック(`GetKeyState(VK_KANA)`、`tsf::read_os_kana_lock`)が ON なら、リセットの後に既存の
+  `tray::show_kana_lock_help_dialog`(別スレッドのダイアログ)を自動で出す(`recovery_key::kana_input_detected`)。
 
 ## 実装(段階1)
 
@@ -128,7 +166,7 @@ GJI は閉→開で変換モードを保持する(BUG-159)。回復の前に bel
 - belief: `InputModeApplyStrategy::RecoveryKey` と `AssumedReason::RecoveryKey` を足した。旧の reduce は入力モードを書き、追跡の変換モードをひらがな(C19)へ揃える(段階は変えない)。Z は `scope_event_of` で入力モードの明示操作(追跡の変換モードも C19)として受ける(BUG-231 の「Z に届かない」穴を作らない)。開は `write_set_open_request`(`UserImeSetIntent{Command}`、IntentStore には記録しない)。ただし旧・Z とも既に開で入力中の段階を追跡しているときは書かない(`UserImeSetIntent` は段階を消す)。この窓に残る閉の明示意図(IntentStore)は消す。`ImeStateHub::apply_recovery_belief`(awase が持つキーだけ)。
 - 持ち越し状態: `HalfWidthAlnumState::clear_for_recovery`、`PlatformState::apply_recovery_inner`(ひらがなキーは belief を書かない)。殻 `runtime/recovery_key.rs::recovery_inner` が保持(`ReleaseReason::RecoveryKey` を足した)と raw-tsf-literal の連続カウント、`user_enabled`(`EngineCommand::EnableForRecovery`: `SetOpen` を出さない)を解く。
 - Engine(ルート `awase`): `Engine::recovery_key_of`(`on_input` の前に照合)、`RecoveryKey`、`Decision::remove_ime_set_open`、`EngineCommand::EnableForRecovery`、上記の照合・`SetOpen`・消費・自動リピートの変更。
-- 殻: `key_pipeline.rs::kp_run_inner`(`RecoveryRepeat::note_key_down` → `kp_recovery_key_gate`〈入力中なら `SetOpen` を取り除く、書くなら押下 ID を控える〉→ `kp_stage_post_decision` → `kp_recovery_key_after_decision`)、ひらがなキーは `kp_stage_key_effect_track`/`kp_predict_key_effect`(表に行が無ければ `ImeStateHub::assumed_hiragana_prediction_events` を表の予測の代わりに同じ後処理へ通す)、トレイは `message_handlers.rs` の `TrayCommand::ResetState`(`recovery_tray_plan` → 入力中でなければ IMM の書き込み → `recovery_from_tray`)。トレイはメニューの操作中に前面の窓が定まらないので、ひらがなキー・捕獲した窓への IMC の書き込みは使わない(対象の窓へ IMM で書く既存の書き込みだけ)。
+- 殻: `key_pipeline.rs::kp_run_inner`(`RecoveryRepeat::note_key_down` → `kp_recovery_key_gate`〈入力中なら `SetOpen` を取り除く、書くなら押下 ID を控える〉→ `kp_stage_post_decision` → `kp_recovery_key_after_decision`)、ひらがなキーは `kp_stage_key_effect_track`/`kp_predict_key_effect`(表に行が無ければ `ImeStateHub::assumed_hiragana_prediction_events` を表の予測の代わりに同じ後処理へ通す)、トレイは `message_handlers.rs` の `TrayCommand::ResetState`(単一の入口 `Runtime::reset_all_for_recovery` → `recovery_tray_plan` → `recovery_from_tray`。決定8)。トレイはメニューの操作中に前面の窓が定まらないので、ひらがなキー・捕獲した窓への IMC の書き込みは使わない(対象の窓へ IMM で書く既存の書き込みだけ)。
 - `kp_stage_post_decision` の「既定の Ctrl+変換 の一致だけで IMC リセット」は撤去し、回復キーの書き込み(`recovery_mode_write`)へ移した。
 
 ## 既知の限界(段階1)
@@ -138,9 +176,21 @@ GJI は閉→開で変換モードを保持する(BUG-159)。回復の前に bel
 - 閉の GJI が英数を保持する組では入力モードを戻さない(決定4′)。この組の実 IME をかなにするのは段階2。
 - 回復キーの「続けて」(決定6)は、マウスのクリックでは切れない(awase はマウスを見ていない)。前面の窓が同じなら、子窓・欄の間をクリックで移っても続きのまま(窓の比較は前面の窓の hwnd で、子窓は見ない)。
 
+- **トレイのリセットでも、読めない窓(Chrome・Windows Terminal など IMM が効かない窓)では入力モードが戻らないことがある**:
+  開は Engine の `SetOpen` で書けるが、ひらがなへの書き込み(OFF→ON→ひらがな・IMM の書き込み)は IMM 経由なので効かない。
+- **BUG-106 の検出の取りこぼし**: GJI のかな入力化など、ヒステリシスの警告も OS のかな入力ロックも立たない形では案内を出さない。
+
 ## 段階2(残りの作業)
 
 - 閉だった IME へのひらがなの書き込み: 開の書き込みの完了の後にひらがなキーを送る順序づけ(既知の限界の 2 つ目も同時に直る)を、CI で閉の状態のひらがなキーの効果を測ってから入れる。入ったら決定4′ を外す。
+- トレイの「再起動」「管理者として再起動」(`tray::restart_self`・`restart_as_admin`。今は新しいプロセスを起動して
+  `process::exit(0)` するだけ)でも、トレイのリセットと同じ後始末をする(所有者の決定 2026-12-01。#965 のマージ後に別の PR):
+  古いプロセスは終了の前に押しっぱなしの修飾キーを離す(SendInput は同期なので終了前に済む)。新しいプロセスには「トレイから
+  再起動された」ことを示す引数を渡し、新しいプロセスはフックを入れた後に共通の後始末の単一の入口
+  (`Runtime::reset_all_for_recovery`)で IME を開・かなにし、エンジンを ON にする(IME の書き込みは非同期なので古いプロセス側では
+  行わない)。普通の起動(ログイン時の自動起動など)では IME の状態を変えない。
+- トレイの「状態をリセット」で、IMM が効かない窓(Chrome・Windows Terminal 等)をひらがなに戻す仕組み: 対象の窓を前面に戻してから、
+  窓に合った経路(IME 自身のキー等)で書き、読める窓では効いたかを確かめる(別の PR)。
 - e2e: `tools/e2e/ime_key_matrix/` に「半角英数(または英数の belief)にずらしてから回復キー → NICOLA の文字が出る」を `expect='observe'`(`until=` 付き)で足す(エンジン ON キー・Ctrl+変換・ひらがなキー × GJI・MS-IME × 読める窓・実 Chrome)。今回は足していない(擬似窓の上でずれを作る手順と、awase の本体の入りの組み立てが段階1の範囲を超えるため)。
 - 回復キーの開の TsfNative での解禁(U1)で「@」の害が出るかの実機確認(WT × GJI × PSReadLine。所有者は退行を容認済み)。
 

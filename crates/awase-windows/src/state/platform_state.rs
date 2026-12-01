@@ -1990,12 +1990,22 @@ impl ImeStateHub {
     ///
     /// `overwrite_mode`(決定4′、`recovery_key::overwrites_input_mode`): 偽なら入力モードは書かない(閉の GJI が英数を
     /// 保持すると分かっているとき。BUG-159)。
-    pub(crate) fn apply_recovery_belief(&mut self, tick_ms: TickMs, overwrite_mode: bool) {
-        use crate::state::recovery_key::stage_may_be_composing;
+    pub(crate) fn apply_recovery_belief(
+        &mut self,
+        tick_ms: TickMs,
+        write: crate::state::recovery_key::RecoveryBeliefWrite,
+    ) {
+        use crate::state::recovery_key::{stage_may_be_composing, writes_open_intent};
+        let overwrite_mode = write.overwrite_mode;
         let z = self.scope_shadow.view();
         let composing_stage = stage_may_be_composing(self.shadow_model.key_track().stage)
             || stage_may_be_composing(z.track.stage);
-        if !(self.effective_open() && z.open && composing_stage) {
+        // 決定7: IME へ書き込むときは必ず書く（`UserImeSetIntent` の reduce が旧・Z の追跡の段階を `None` に消す）。
+        if writes_open_intent(
+            write.ime_write,
+            self.effective_open() && z.open,
+            composing_stage,
+        ) {
             self.write_set_open_request(true, tick_ms);
         }
         if let Some(hwnd) = self.shadow_model.current_focus() {
@@ -3115,18 +3125,18 @@ impl PlatformState {
     /// IME へは何も送らない。保持（focus_switch_hold 等）・raw-tsf-literal の連続カウント・`user_enabled` は殻
     /// （`runtime/recovery_key.rs`）が解く。
     ///
-    /// `belief`: awase が持つ回復キーは `Some(overwrite_mode)`（[`ImeStateHub::apply_recovery_belief`]）。物理のひらがなキーは
+    /// `belief`: awase が持つ回復キーは `Some(RecoveryBeliefWrite)`（[`ImeStateHub::apply_recovery_belief`]）。物理のひらがなキーは
     /// `None`: belief は打鍵の予測（`KeyEffectPredicted`、Z は `scope_event_of_prediction`）だけで入れ、開の明示意図を書かない
     /// （書くと `UserImeSetIntent` が予測〈`key_effect`〉を消して BUG-233 の保持と予測の柵が外れ、`last_intent` が drift
     /// correction の授権になって awase が開を書く。PR #965 レビュー 1・2）。
     pub(crate) fn apply_recovery_inner(
         &mut self,
         tick_ms: TickMs,
-        belief: Option<bool>,
+        belief: Option<crate::state::recovery_key::RecoveryBeliefWrite>,
     ) -> crate::state::half_width_alnum::RecoveryClear {
         let cleared = self.gate.half_width_alnum.clear_for_recovery();
-        if let Some(overwrite_mode) = belief {
-            self.ime.apply_recovery_belief(tick_ms, overwrite_mode);
+        if let Some(write) = belief {
+            self.ime.apply_recovery_belief(tick_ms, write);
         }
         cleared
     }
@@ -5647,7 +5657,13 @@ mod tests {
         dispatch_focus_changed(&mut ps, TARGET_HWND, 1, BASE_TICK);
         dispatch_and_record_explicit_intent(&mut ps, false, BASE_TICK + 10);
         assert!(!ps.ime.effective_open(), "前提: 閉の明示意図");
-        ps.ime.apply_recovery_belief(TickMs(BASE_TICK + 20), true);
+        ps.ime.apply_recovery_belief(
+            TickMs(BASE_TICK + 20),
+            crate::state::recovery_key::RecoveryBeliefWrite {
+                overwrite_mode: true,
+                ime_write: true,
+            },
+        );
         assert!(ps.ime.effective_open());
         assert!(ps.ime.input_mode().is_romaji_capable());
         assert!(ps
@@ -5659,7 +5675,13 @@ mod tests {
         let mut ps = ps_for_test();
         dispatch_focus_changed(&mut ps, TARGET_HWND, 1, BASE_TICK);
         dispatch_and_record_explicit_intent(&mut ps, true, BASE_TICK + 10);
-        ps.ime.apply_recovery_belief(TickMs(BASE_TICK + 20), true);
+        ps.ime.apply_recovery_belief(
+            TickMs(BASE_TICK + 20),
+            crate::state::recovery_key::RecoveryBeliefWrite {
+                overwrite_mode: true,
+                ime_write: true,
+            },
+        );
         assert!(
             ps.ime
                 .intent_store

@@ -1276,29 +1276,9 @@ pub(crate) unsafe fn handle_wm_command(wparam: WPARAM) {
             if caps_lock_on {
                 crate::ime::toggle_caps_lock();
             }
-            // ADR-294（回復キー）: 内側の回復（belief を旧・Z とも開・かな、半角英数のトグル・戻り待ち・保持等の解除、
-            // user_enabled を ON）は必ず行う。IME への書き込み（下の IMM と Engine の SetOpen）は入力中でないときだけ。
-            let plan =
-                with_app(|app| app.recovery_tray_plan(ime_target.map_or(0, |h| h.0 as isize)))
-                    .unwrap_or(crate::state::recovery_key::RecoveryPlan {
-                        inner: true,
-                        ime_write: false,
-                    });
-            // 2026-08-17、ADR-094 で charset 軸の追跡を撤去したのに伴い、書き込み
-            // マスクから IME_CMODE_ROMAN を外した（ユーザーの明示決定。romaji/JISかな
-            // の区別自体は ADR-091 決定3 §D3.4 により別軸として残るが、この
-            // リセット操作の対象からは外す）。
-            if plan.ime_write {
-                if let Some(hwnd) = ime_target {
-                    let _ = crate::ime::set_ime_mode_for_target(
-                        hwnd,
-                        true,
-                        crate::imm::IME_CMODE_NATIVE | crate::imm::IME_CMODE_FULLSHAPE,
-                        crate::imm::IME_CMODE_KATAKANA,
-                    );
-                }
-            }
-            let _ = with_app(|app| app.recovery_from_tray(plan));
+            // ADR-294 決定8（最後の手段）: 入力中でも書き込み、入力中なら先に未確定の文字を取り消す。panic_reset と後始末を
+            // 共有し、belief は ADR-294 の回復で書く（`Runtime::recovery_from_tray`）。
+            let _ = with_app(|app| app.reset_all_for_recovery(ime_target));
         }
         Some(tray::TrayCommand::KanaLockHelp) => tray::show_kana_lock_help_dialog(),
         Some(tray::TrayCommand::StartupWarnings) => tray::show_startup_warnings_dialog(),

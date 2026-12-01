@@ -65,7 +65,7 @@ impl Runtime {
 
     /// 内側の回復（IME へは何も送らない）。
     ///
-    /// - `belief`: awase が持つキーは `Some(overwrite_mode)`（開の明示意図・かなを書く）。物理のひらがなキーは `None`
+    /// - `belief`: awase が持つキーは `Some(RecoveryBeliefWrite)`（開の明示意図・かなを書く。IME へ書くなら段階も消す、決定7）。物理のひらがなキーは `None`
     ///   （belief は打鍵の予測だけで入れる。`PlatformState::apply_recovery_inner` の doc）。
     /// - `enable_user`: 真なら `user_enabled` を ON にする（`EnableForRecovery`）。awase が持つキーでは Engine 自身も ON にする
     ///   （エンジン ON キー・`keys.ime_on` のコンボ・`ForceEngineOn`）。物理のひらがなキーは偽（決定1(d)・所有者の決定 U2:
@@ -74,7 +74,7 @@ impl Runtime {
         &mut self,
         trigger: RecoveryTrigger,
         enable_user: bool,
-        belief: Option<bool>,
+        belief: Option<crate::state::recovery_key::RecoveryBeliefWrite>,
     ) {
         let tick = crate::state::TickMs(hook::current_tick_ms());
         let cleared = self.platform_state.apply_recovery_inner(tick, belief);
@@ -170,38 +170,89 @@ impl Runtime {
         }
     }
 
-    /// トレイの「状態をリセット」の計画（ADR-294 決定4）。IMM の書き込み（メニューを開く前の対象の窓へ、`set_ime_mode_for_target`）は
-    /// 呼び出し元（`message_handlers.rs`）が `ime_write` のときだけ行い、その後で [`Self::recovery_from_tray`] を呼ぶ。
-    /// 続けて押したかの追跡（決定6）では、トレイ同士・同じ対象の窓（`target`）だけを続きとみなす。
+    /// ADR-294 決定8: トレイの「状態をリセット」の単一の入口（計画 → [`Self::recovery_from_tray`]）。`ime_target` はリセットの
+    /// 対象の窓（トレイではメニューを開く前のフォーカスの窓、無ければ `None`）。トレイの「再起動」「管理者として再起動」の後の
+    /// 新しいプロセスからも、フックを入れた後にこの入口を呼ぶ予定（ADR-294 段階2）。
+    pub(crate) fn reset_all_for_recovery(
+        &mut self,
+        ime_target: Option<windows::Win32::Foundation::HWND>,
+    ) {
+        let plan = self.recovery_tray_plan(ime_target.map_or(0, |h| h.0 as isize));
+        self.recovery_from_tray(plan, ime_target);
+    }
+
+    /// トレイの「状態をリセット」の計画（ADR-294 決定8: 最後の手段。入力中の判定で書き込みを止めず、入力中かもしれないなら
+    /// 先に未確定の文字を取り消す）。`target` はメニューを開く前のフォーカスの窓。続けて押したかの追跡（決定6）にはトレイ同士・
+    /// 同じ対象の窓だけを記録するが、トレイの計画はそれを使わない（1 回で必ず書く）。
     pub(crate) fn recovery_tray_plan(&mut self, target: isize) -> RecoveryPlan {
-        let consecutive = self
+        let _ = self
             .platform_state
             .gate
             .recovery_repeat
             .note_tray_reset(target);
-        let (plan, evidence) = self.recovery_plan(RecoveryTrigger::TrayReset, consecutive);
+        let (plan, evidence) = self.recovery_plan(RecoveryTrigger::TrayReset, false);
         tracing::info!(
-            "[recovery-key] tray-reset plan={plan:?} composing={} consecutive={consecutive} evidence={evidence:?}",
+            "[recovery-key] tray-reset plan={plan:?} composing={} evidence={evidence:?}",
             evidence.may_be_composing()
         );
         plan
     }
 
-    /// トレイの「状態をリセット」の内側の回復と開の書き込み。メニューの操作中は前面の窓が定まらないので、ひらがなキー・
-    /// 捕獲した窓への IMC の書き込み（[`Self::recovery_mode_write`]）は使わない（対象の窓へは呼び出し元が IMM で書く）。
-    pub(crate) fn recovery_from_tray(&mut self, plan: RecoveryPlan) {
-        let was_open_before = self.platform_state.ime.engine_belief().open;
-        let overwrite_mode = self.recovery_overwrites_mode(was_open_before);
-        // 無変換ソロ連打の緊急停止（ADR-055 追補）等で user_enabled が false になっていても、必ず Engine ON まで復帰させる。
-        // 入力中は IME へ書かない（`SetOpen` を出さない `EnableForRecovery`）。
+    /// トレイの「状態をリセット」（ADR-294 決定8: どんな状態からでも 1 回でモード固着から脱却する、最後の手段）。
+    ///
+    /// panic_reset と後始末を共有する（`reset_input_state_head`/`reset_input_state_tail`）: 保留のフラッシュ、入力中なら未確定の
+    /// 文字の取り消し、読める窓での OFF→ON→ひらがな（直列の async）、修飾キー・物理キー・`[[keymap]]` のラッチの解放、
+    /// chord barrier・sync key gate の解除、IME 状態の再取得。belief は panic_reset の `apply_panic_reset` ではなく ADR-294 の
+    /// 回復（旧・Z とも明示操作の開・かな、段階を消す）で書く（二重に書かない）。開は、読めない窓では Engine の
+    /// `SetOpen(true)`（押下 ID 付き、回復キーの開として控える。BUG-182 の経路）、読める窓では上の async と対象の窓への IMM の
+    /// 書き込み（`set_ime_mode_for_target`）。メニューの操作中は前面の窓が定まらないので、ひらがなキー・捕獲した窓への IMC の
+    /// 書き込み（[`Self::recovery_mode_write`]）は使わない。最後に、IME がかな入力モード（BUG-106）と分かれば案内を出す
+    /// （別スレッドのダイアログ）。
+    #[allow(unsafe_code)] // set_ime_mode_for_target が Win32 IMM API を呼ぶ
+    pub(crate) fn recovery_from_tray(
+        &mut self,
+        plan: RecoveryPlan,
+        ime_target: Option<windows::Win32::Foundation::HWND>,
+    ) {
+        let kana_input = crate::state::recovery_key::kana_input_detected(
+            self.platform.tray.kana_lock_warned(),
+            crate::tsf::read_os_kana_lock(),
+        );
+        self.reset_input_state_head(plan.cancel_composition);
+        // 2026-08-17、ADR-094 で charset 軸の追跡を撤去したのに伴い、書き込みマスクから IME_CMODE_ROMAN を外した
+        // （ユーザーの明示決定。romaji/JISかな の区別自体は ADR-091 決定3 §D3.4 により別軸として残るが、この
+        // リセット操作の対象からは外す）。
+        if let Some(hwnd) = ime_target {
+            // SAFETY: Win32 IMM API を呼ぶ。メッセージループ上（メインスレッド）から呼んでいる。
+            let _ = unsafe {
+                crate::ime::set_ime_mode_for_target(
+                    hwnd,
+                    true,
+                    crate::imm::IME_CMODE_NATIVE | crate::imm::IME_CMODE_FULLSHAPE,
+                    crate::imm::IME_CMODE_KATAKANA,
+                )
+            };
+        }
+        // 最後の手段なので閉の GJI の英数の保持（決定4′）も上書きする（読める窓では上の書き込みがひらがなにする）。
+        let readable = self.can_use_imm32_cross_process();
         self.recovery_inner(
             RecoveryTrigger::TrayReset,
-            !plan.ime_write,
-            Some(overwrite_mode),
+            true,
+            Some(crate::state::recovery_key::RecoveryBeliefWrite {
+                overwrite_mode: true,
+                ime_write: plan.ime_write,
+            }),
         );
-        if plan.ime_write {
+        if !readable {
             // `force_engine_on` は押下 ID を載せ、回復キーの開として控える（TsfNative でも already-matched を省略しない、U1）。
             self.force_engine_on();
+        }
+        self.reset_input_state_tail();
+        if kana_input {
+            tracing::info!(
+                "[recovery-key] tray-reset: かな入力モード（BUG-106）を検出 → 案内を出す"
+            );
+            crate::tray::show_kana_lock_help_dialog();
         }
     }
 }

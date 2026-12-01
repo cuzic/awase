@@ -2265,17 +2265,57 @@ impl Runtime {
     ///
     /// エンジン状態・IME・修飾キー・フック・キャッシュをすべて初期状態に戻す。
     /// メッセージループ上で呼ぶこと（ブロッキング OK）。
-    #[allow(unsafe_code)] // cancel_ime_composition() が Win32 IMM API を呼ぶ
+    ///
+    /// ADR-294 決定8: トレイの「状態をリセット」（`recovery_from_tray`）と後始末を共有する（`reset_input_state_head`・
+    /// `reset_input_state_tail`）。belief の書き方だけが違う（ここは `apply_panic_reset`）。
     pub fn panic_reset(&mut self) {
         tracing::warn!("Panic reset triggered!");
 
+        self.reset_input_state_head(true);
+
+        // 4. PlatformState を全面リセット
+        // panic_reset 直後に refresh_ime_state_cache() が走ると、ここで書いた
+        // ime_on=true を stale な observe() 結果が即座に上書きしてしまう。
+        // force_on_guard で 1 サイクルだけ保護し、次の検出成功時に自然に解除する。
+        let tick_ms = crate::state::TickMs(crate::hook::current_tick_ms());
+        self.platform_state.ime.apply_panic_reset(tick_ms);
+        // 非 Imm32 窓（Chrome/Edge=Imm32Unavailable, TsfNative）では上の OFF→ON が走らず、
+        // belief を ON に戻しただけでは実 IME が開かない（ADR-213 P2c で撤去した ActivationSync が
+        // パニック後の最初の打鍵で肩代わりしていた、BUG-182）。Engine の decision と同じ executor 経路
+        // （`dispatch_ime_set_open`）へ SetOpen(true) を積む。授権は PanicReset ガード（SafetyValve）、
+        // 押下に由来しない起案なので press=None。`apply_panic_reset` が `applied` を未知に落とした後に積む。
+        if !self.can_use_imm32_cross_process() {
+            let mut effects = awase::engine::EffectVec::new();
+            effects.push(awase::engine::Effect::Ime(
+                awase::engine::ImeEffect::SetOpen {
+                    open: true,
+                    press: None,
+                },
+            ));
+            self.execute_decision(awase::engine::Decision::pass_through_with(effects));
+        }
+        self.reset_input_state_tail();
+
+        // 7. バルーン通知
+        self.platform
+            .tray
+            .show_balloon("awase", "状態をリセットしました");
+    }
+
+    /// panic_reset とトレイの「状態をリセット」（ADR-294 決定8）が共有する前半: 保留のフラッシュ、未確定の文字の取り消し
+    /// （`cancel_composition`）、読める窓での OFF→ON→ひらがな（直列の async）、修飾キー・物理キーの状態・`[[keymap]]` の
+    /// ラッチの解放。belief は書かない（呼び出し元が書く）。
+    #[allow(unsafe_code)] // cancel_ime_composition() が Win32 IMM API を呼ぶ
+    pub(crate) fn reset_input_state_head(&mut self, cancel_composition: bool) {
         // 1. エンジンの保留状態をフラッシュ
         self.invalidate_engine_context(ContextChange::InputLanguageChanged);
 
         // 2. IME 未確定文字列をキャンセル → OFF → ON
-        // SAFETY: `cancel_ime_composition` は Win32 IMM API を呼ぶ unsafe fn。
-        //         `panic_reset` はメッセージループ上（メインスレッド）から呼ばれるため安全。
-        unsafe { cancel_ime_composition() };
+        if cancel_composition {
+            // SAFETY: `cancel_ime_composition` は Win32 IMM API を呼ぶ unsafe fn。
+            //         呼び出し元はメッセージループ上（メインスレッド）。
+            unsafe { cancel_ime_composition() };
+        }
         // OFF → ON を順序保証付きで実行する。`WindowsPlatform::set_ime_open` は
         // 内部で spawn_local して fire-and-forget するため、2 連発で呼ぶと async race で
         // 順序が逆転しうる (true→false の終端で IME OFF のまま残るリスク)。単一の
@@ -2299,39 +2339,16 @@ impl Runtime {
         // [[keymap]] latch も同じ理由で解放する（ADR-114 決定4「latch
         // 漏れ対策」経路5）。
         self.platform_state.keymap.keymap_latch.release_all();
+    }
 
-        // 4. PlatformState を全面リセット
-        // panic_reset 直後に refresh_ime_state_cache() が走ると、ここで書いた
-        // ime_on=true を stale な observe() 結果が即座に上書きしてしまう。
-        // force_on_guard で 1 サイクルだけ保護し、次の検出成功時に自然に解除する。
-        let tick_ms = crate::state::TickMs(crate::hook::current_tick_ms());
-        self.platform_state.ime.apply_panic_reset(tick_ms);
-        // 非 Imm32 窓（Chrome/Edge=Imm32Unavailable, TsfNative）では上の OFF→ON が走らず、
-        // belief を ON に戻しただけでは実 IME が開かない（ADR-213 P2c で撤去した ActivationSync が
-        // パニック後の最初の打鍵で肩代わりしていた、BUG-182）。Engine の decision と同じ executor 経路
-        // （`dispatch_ime_set_open`）へ SetOpen(true) を積む。授権は PanicReset ガード（SafetyValve）、
-        // 押下に由来しない起案なので press=None。`apply_panic_reset` が `applied` を未知に落とした後に積む。
-        if !self.can_use_imm32_cross_process() {
-            let mut effects = awase::engine::EffectVec::new();
-            effects.push(awase::engine::Effect::Ime(
-                awase::engine::ImeEffect::SetOpen {
-                    open: true,
-                    press: None,
-                },
-            ));
-            self.execute_decision(awase::engine::Decision::pass_through_with(effects));
-        }
+    /// panic_reset とトレイの「状態をリセット」が共有する後半: chord barrier・sync key gate の解除と、IME 状態の再取得。
+    pub(crate) fn reset_input_state_tail(&mut self) {
         // Step 4: chord barrier も clear (旧 ctrl_bypass_hold 相当)
         self.platform_state.ime.clear_input_barrier();
         self.platform_state.gate.sync_key_gate.clear();
 
         // 6. IME 状態を再取得
         self.refresh_ime_state_cache();
-
-        // 7. バルーン通知
-        self.platform
-            .tray
-            .show_balloon("awase", "状態をリセットしました");
     }
 }
 

@@ -10113,3 +10113,30 @@ fn adr294_recovery_repeat_is_cut_on_every_path() {
     )));
     assert!(tray.contains(".note_tray_reset(target);"));
 }
+
+/// ADR-294 決定8: トレイの「状態をリセット」は panic_reset と後始末(`reset_input_state_head`/`reset_input_state_tail`)を共有する。
+/// belief はトレイが ADR-294 の回復(`recovery_inner`)、panic_reset が `apply_panic_reset` で書く(二重に書かない)。
+#[test]
+fn adr294_tray_reset_shares_the_panic_reset_cleanup() {
+    let squash = |s: &str| s.split_whitespace().collect::<String>();
+    let rk_src = read_crate_file("src/runtime/recovery_key.rs");
+    let tray = squash(&non_comment_lines(extract_fn_body(
+        production_code_only(&rk_src),
+        "fn recovery_from_tray(",
+    )));
+    assert!(tray.contains("self.reset_input_state_head(plan.cancel_composition);"));
+    assert!(tray.contains("self.reset_input_state_tail();"));
+    assert!(tray.contains("self.recovery_inner("));
+    assert!(
+        !tray.contains("apply_panic_reset"),
+        "トレイは apply_panic_reset で belief を書かない"
+    );
+    let mod_src = read_crate_file("src/runtime/mod.rs");
+    let panic = squash(&non_comment_lines(extract_fn_body(
+        production_code_only(&mod_src),
+        "fn panic_reset(",
+    )));
+    assert!(panic.contains("self.reset_input_state_head(true);"));
+    assert!(panic.contains("self.reset_input_state_tail();"));
+    assert!(panic.contains("apply_panic_reset(tick_ms);"));
+}

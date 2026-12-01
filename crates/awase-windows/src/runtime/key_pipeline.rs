@@ -1710,7 +1710,14 @@ impl Runtime {
         was_open_before: bool,
     ) {
         let overwrite_mode = self.recovery_overwrites_mode(was_open_before);
-        self.recovery_inner(trigger, true, Some(overwrite_mode));
+        self.recovery_inner(
+            trigger,
+            true,
+            Some(crate::state::recovery_key::RecoveryBeliefWrite {
+                overwrite_mode,
+                ime_write: plan.ime_write,
+            }),
+        );
         if plan.ime_write {
             self.recovery_mode_write(was_open_before);
         }
