@@ -34,17 +34,6 @@ use std::sync::atomic::{AtomicIsize, Ordering};
 /// 復旧できない」として観測。トレイの「状態をリセット」がこの経路だった）。
 static MENU_TARGET_HWND: AtomicIsize = AtomicIsize::new(0);
 
-/// 右クリックの時点のスコープ（belief の行）の窓（`tray_recovery::ScopeRoot::encode`）。メニューを開くとスコープは awase 自身の
-/// トレイの窓へ移る（実機の awase.log で約 0.3 秒後、PR #968 の再レビュー）ので、状態をリセットで控えた窓と比べるのは
-/// メニューを開く前のスコープ（ADR-294 決定8）。
-static MENU_SCOPE_ROOT: AtomicIsize = AtomicIsize::new(0);
-
-/// 右クリックの時点のスコープの窓（[`MENU_SCOPE_ROOT`]）。
-#[must_use]
-pub(crate) fn menu_scope_root() -> crate::tray_recovery::ScopeRoot {
-    crate::tray_recovery::ScopeRoot::decode(MENU_SCOPE_ROOT.load(Ordering::Relaxed))
-}
-
 /// 直近の `handle_tray_message` 呼び出し時に捕捉したフォーカスウィンドウを返す。
 /// 捕捉できていなければ `None`（呼び出し元は生の `GetForegroundWindow()` 等に
 /// フォールバックすること）。
@@ -575,7 +564,7 @@ fn set_tooltip(
 ///
 /// `WM_APP` メッセージを受け取った時にメッセージループから呼ばれる。
 /// 右クリックでコンテキストメニューを表示する。
-pub(crate) fn handle_tray_message(
+pub fn handle_tray_message(
     hwnd: HWND,
     lparam: LPARAM,
     layout_names: &[String],
@@ -583,7 +572,6 @@ pub(crate) fn handle_tray_message(
     elevated: bool,
     kana_lock_warned: bool,
     update_check_enabled: bool,
-    scope: crate::tray_recovery::ScopeRoot,
 ) {
     #[expect(clippy::cast_sign_loss)]
     let event = (lparam.0 & 0xFFFF) as u32;
@@ -607,7 +595,6 @@ pub(crate) fn handle_tray_message(
     }
     .focused_hwnd;
     MENU_TARGET_HWND.store(captured.map_or(0, |h| h.0 as isize), Ordering::Relaxed);
-    MENU_SCOPE_ROOT.store(scope.encode(), Ordering::Relaxed);
 
     // 更新確認が無効なら update_check.json を読みもしない（右クリックのたびに無駄な
     // ファイルI/O + JSONパースが走るのを避ける。display() はどのみち enabled=false を

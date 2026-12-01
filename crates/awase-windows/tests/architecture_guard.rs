@@ -10130,7 +10130,7 @@ fn adr294_tray_reset_shares_the_panic_reset_cleanup() {
     assert!(tray.contains("ResetCaller::TrayReset,ime_target.map(|h|h.0asisize),"));
     assert!(tray.contains("self.reset_input_state_head(target,plan.cancel_composition);"));
     // 控えた窓が無いときは IME へ書かない(Engine の SetOpen も積まない、PR #965 の 5 回目のレビュー)。
-    assert!(tray.contains("ifime_target.is_none(){"));
+    assert!(tray.contains("crate::tray_recovery::TrayWritePlan::Nothing=>{"));
     // リセットの経路に代わりの前面(GetForegroundWindow)を入れない: 入口は控えた窓だけを渡す。
     let mh_src = read_crate_file("src/runtime/message_handlers.rs");
     let mh = squash(&non_comment_lines(production_code_only(&mh_src)));
@@ -10141,9 +10141,7 @@ fn adr294_tray_reset_shares_the_panic_reset_cleanup() {
         .find("Some(tray::TrayCommand::")
         .map_or(reset_arm.len(), |i| i + 1)];
     assert!(
-        reset_arm.contains(
-            "app.reset_all_for_recovery(tray::menu_target_hwnd(),Some(tray::menu_scope_root()));"
-        ),
+        reset_arm.contains("app.reset_all_for_recovery(tray::menu_target_hwnd()));"),
         "状態をリセットには控えた窓だけを渡す(代わりの前面を入れない)"
     );
     assert!(!reset_arm.contains("ime_target"));
@@ -10294,25 +10292,24 @@ fn adr294_tray_restart_hands_off_reset_to_the_new_process() {
     )));
     assert!(handler.contains("crate::tray_recovery::restart_recovery_target(passed,live_pid)"));
     assert!(handler.contains("get_window_process_id(h)"));
-    assert!(
-        handler.contains("app.reset_all_for_recovery(") && handler.contains(",None);"),
-        "再起動の後は今のスコープ(起動時の実際の前面)と比べる"
-    );
+    assert!(handler.contains("app.reset_all_for_recovery(target.map("));
     assert!(
         !handler.contains("GetForegroundWindow"),
         "起動の時点の前面で宛先を代えない"
     );
 }
 
-/// ADR-294 決定8(PR #968 の所有者の決定・レビュー): Caps Lock の解除は単一の入口 `reset_all_for_recovery` の中で 2 つの入口
-/// (トレイの「状態をリセット」・再起動の後の新しいプロセス)が共有する。書き込みの範囲は控えた窓と今のスコープの窓の比較
-/// (`TrayResetScope`)で決め、違う・無いときは belief も Engine の `SetOpen` も出さない。
+/// ADR-294 決定8(PR #968 の 3 回目のレビュー・所有者の決定): Caps Lock の解除は単一の入口 `reset_all_for_recovery` の中で
+/// 2 つの入口(トレイの「状態をリセット」・再起動の後の新しいプロセス)が共有する。belief の明示操作と読めない窓の Engine の
+/// `SetOpen` は、書き込み先がその時点のスコープ・前面なので、控えた窓を前面に戻し、スコープがその窓になってから
+/// (`tray_reset_write` の 1 か所、WriteNow か待ちの Write からだけ)出す。
 #[test]
-fn adr294_tray_reset_scope_and_caps_lock_are_shared() {
+fn adr294_tray_reset_writes_belief_only_after_the_target_is_in_front() {
     let squash = |s: &str| s.split_whitespace().collect::<String>();
     let rk_src = read_crate_file("src/runtime/recovery_key.rs");
+    let rk = production_code_only(&rk_src);
     let entry = squash(&non_comment_lines(extract_fn_body(
-        production_code_only(&rk_src),
+        rk,
         "fn reset_all_for_recovery(",
     )));
     assert!(
@@ -10332,57 +10329,91 @@ fn adr294_tray_reset_scope_and_caps_lock_are_shared() {
         "Caps Lock の解除を分岐に戻さない(再起動の経路で解除されなくなる)"
     );
 
+    // 即時の部分: 同期の後始末と内側の回復(belief は書かない)→ 計画 → 前面に戻す / すぐ書く。
     let tray = squash(&non_comment_lines(extract_fn_body(
-        production_code_only(&rk_src),
+        rk,
         "fn recovery_from_tray(",
     )));
-    assert!(tray.contains("crate::tray_recovery::TrayResetScope::classify("));
+    assert!(
+        tray.contains("self.recovery_inner(RecoveryTrigger::TrayReset,true,None);"),
+        "WM_COMMAND の時点では belief を書かない(スコープはトレイの窓)"
+    );
+    assert!(tray.contains("crate::tray_recovery::plan_tray_write(target_root,current)"));
     assert!(tray.contains(
-        "ime_target.map(|h|crate::focus::classify::root_hwnd_of(h.0asusize)),scope_root,"
+        "crate::tray_recovery::TrayWritePlan::WriteNow=>self.tray_reset_write(pending),"
     ));
-    // 比べるスコープ: トレイは右クリックの時点のもの(メニューを開くと今のスコープは awase 自身のトレイの窓へ移る、PR #968 の
-    // 再レビュー)。awase 自身の窓かは `ScopeRoot::of` で印を付け、比較で無視する。
-    assert!(entry.contains("letscope=scope_at_menu.unwrap_or_else(||self.current_scope_root());"));
+    assert!(tray.contains("self.tray_reset_bring_to_front(pending);"));
+    let head_at = tray
+        .find("self.reset_input_state_head(target,plan.cancel_composition);")
+        .expect("同期の後始末");
+    let plan_at = tray.find("plan_tray_write(").expect("計画");
+    assert!(head_at < plan_at, "同期の後始末の後に前面へ戻す");
+    assert!(
+        !tray.contains("force_engine_on") && !tray.contains("apply_recovery_inner"),
+        "recovery_from_tray は belief・SetOpen を直接出さない(tray_reset_write だけ)"
+    );
+
+    // belief と SetOpen は tray_reset_write の 1 か所だけで、そこへ来るのは「今のスコープが控えた窓」(WriteNow)か、
+    // 待ちの状態機械の Write(refresh の完了でスコープが控えた窓になった)だけ。
+    let write = squash(&non_comment_lines(extract_fn_body(
+        rk,
+        "fn tray_reset_write(",
+    )));
+    assert!(write.contains(".apply_recovery_inner(tick,Some(pending.write));"));
+    assert!(write.contains("ifpending.queues_engine_set_open(){self.force_engine_on();}"));
+    assert_eq!(rk.matches("self.tray_reset_write(").count(), 2);
+    let step = squash(&non_comment_lines(extract_fn_body(
+        rk,
+        "fn tray_reset_pending_step(",
+    )));
+    assert!(step.contains("matchpending.step(event){"));
+    let write_arm = &step[step
+        .find("crate::tray_recovery::PendingStep::Write=>{")
+        .expect("Write の分岐")..];
+    let write_arm = &write_arm[..write_arm
+        .find("crate::tray_recovery::PendingStep::GiveUp")
+        .expect("GiveUp の分岐")];
+    assert!(write_arm.contains("self.tray_reset_write(pending);"));
+    let give_up = &step[step
+        .find("crate::tray_recovery::PendingStep::GiveUp=>{")
+        .expect("GiveUp の分岐")..];
+    assert!(
+        !give_up.contains("tray_reset_write") && give_up.contains("pending.balloon_on_give_up()")
+    );
+    let refresh = squash(&non_comment_lines(extract_fn_body(
+        rk,
+        "fn tray_reset_pending_on_refresh(",
+    )));
+    assert!(
+        refresh.contains("PendingEvent::RefreshSettled(scope)")
+            && refresh.contains("self.current_scope_root()")
+    );
+    let front = squash(&non_comment_lines(extract_fn_body(
+        rk,
+        "fn tray_reset_bring_to_front(",
+    )));
+    assert!(front.contains("SetForegroundWindow(root)"));
+    assert!(
+        front.contains("crate::tuning::FOCUS_SWITCH_HOLD_MAX_MS"),
+        "期限は既存の定数を流用する"
+    );
+    assert!(front.contains("PendingEvent::ForegroundRefused"));
     let current_scope = squash(&non_comment_lines(extract_fn_body(
-        production_code_only(&rk_src),
+        rk,
         "fn current_scope_root(",
     )));
     assert!(current_scope
         .contains("crate::tray_recovery::ScopeRoot::of(root,current.pid,std::process::id())"));
-    let app_tray = squash(&non_comment_lines(extract_fn_body(
-        production_code_only(&mh_src),
-        "fn handle_wm_app_tray(",
-    )));
-    assert!(
-        app_tray.contains("Some(app.current_scope_root())"),
-        "右クリックの時点のスコープを控える"
-    );
-    let tray_src = read_crate_file("src/tray.rs");
-    let tray_msg = squash(&non_comment_lines(extract_fn_body(
-        production_code_only(&tray_src),
-        "fn handle_tray_message(",
-    )));
-    let target_at = tray_msg.find("MENU_TARGET_HWND.store(").expect("控えた窓");
-    let scope_at = tray_msg
-        .find("MENU_SCOPE_ROOT.store(scope.encode(),Ordering::Relaxed);")
-        .expect("右クリックの時点のスコープを控える");
-    let menu_at = tray_msg
-        .find("SetForegroundWindow(")
-        .expect("メニューの前面化");
-    assert!(
-        target_at < menu_at && scope_at < menu_at,
-        "メニューを開く前に控える"
-    );
-    assert!(
-        tray.contains(
-            "scope.writes_belief().then_some(crate::state::recovery_key::RecoveryBeliefWrite{"
-        ),
-        "belief は同じ窓のときだけ書く"
-    );
-    let set_open_at = tray.find("self.force_engine_on();").expect("SetOpen");
-    let gate_at = tray
-        .find("ifscope.may_queue_engine_set_open(){")
-        .expect("SetOpen は同じ窓のときだけ");
-    assert!(gate_at < set_open_at);
-    assert_eq!(tray.matches("self.force_engine_on();").count(), 1);
+
+    // 待ちの契機: refresh の完了(同期・prefetched の両方)と期限のタイマー。
+    let ir_src = read_crate_file("src/runtime/ime_refresh.rs");
+    let ir = production_code_only(&ir_src);
+    for f in ["fn run_ime_refresh(", "fn run_ime_refresh_with_prefetched("] {
+        let body = squash(&non_comment_lines(extract_fn_body(ir, f)));
+        assert!(
+            body.contains("self.tray_reset_pending_on_refresh();"),
+            "{f}"
+        );
+    }
+    assert!(mh.contains("Some(id)ifid==crate::TIMER_TRAY_RESET_FOREGROUND=>{app.platform.timer.kill(crate::TIMER_TRAY_RESET_FOREGROUND);app.tray_reset_pending_on_timer();}"));
 }

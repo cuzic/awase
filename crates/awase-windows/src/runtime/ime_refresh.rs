@@ -40,6 +40,8 @@ impl Runtime {
         self.ir_execute(IoMode::Sync);
         // PR #809 の M1: 窓切替直後に保持した打鍵を、新しい窓を読んだ後に再生する(同期の refresh は今の世代を読んでいる)。
         self.focus_switch_hold_on_refresh_settled(self.focus_event_seq);
+        // ADR-294 決定8: トレイのリセットで控えた窓を前面に戻した後の待ち(スコープがその窓になったら belief を書く)。
+        self.tray_reset_pending_on_refresh();
     }
 
     /// pre-fetch 済みデータを使ってパイプラインを実行（blocking なし）。
@@ -56,6 +58,8 @@ impl Runtime {
         });
         // PR #809 の M1: 窓切替直後に保持した打鍵を、新しい窓を読んだ後に再生する。`focus_seq` は spawn 時点の世代。
         self.focus_switch_hold_on_refresh_settled(focus_seq);
+        // ADR-294 決定8: トレイのリセットで控えた窓を前面に戻した後の待ち(スコープがその窓になったら belief を書く)。
+        self.tray_reset_pending_on_refresh();
     }
 
     fn ir_execute(&mut self, mode: IoMode<'_>) {

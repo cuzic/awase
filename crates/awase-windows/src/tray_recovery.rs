@@ -2,14 +2,14 @@
 //! (純粋。殻は `tray.rs`・`app/bootstrap.rs`・`runtime/message_handlers.rs`・`runtime/recovery_key.rs`)。
 //!
 //! - 古いプロセス: 新しいプロセスの起動に成功した後、終了の直前に押しっぱなしの修飾キーを離す(殻)。新しいプロセスへは
-//!   元の起動の引数(前の再起動の組を除く)の末尾に `--restarted-from-tray <HWND> <PID>` を足して渡す([`restart_args`])。
+//!   元の起動の引数(前の再起動の組・`--exit-after` を除く)の末尾に `--restarted-from-tray <HWND> <PID>` を足して渡す([`restart_args`])。
 //!   HWND はメニューを開く前に控えた窓(`tray::menu_target_hwnd`)、PID はその窓のプロセス。無ければ `0 0`。
 //! - 新しいプロセス: 引数があるときだけ([`parse_startup_recovery`])、メッセージループが動き出した後に単一の入口
 //!   `Runtime::reset_all_for_recovery` を呼ぶ。普通の起動(ログイン時の自動起動など、引数なし)では IME の状態を変えない。
 //!   渡された窓がもう無い・別のプロセスの窓になっていれば(UAC で数分待つことがある)宛先なし([`restart_recovery_target`])。
-//! - トレイの「状態をリセット」(再起動の後も同じ): 宛先の窓が無い・スコープの窓(トレイは右クリックの時点、再起動は今)と違う
-//!   ときは belief を書かない。スコープが awase 自身の窓なら無視する
-//!   ([`TrayResetScope`]。ADR-294 決定8)。
+//! - トレイの「状態をリセット」(再起動の後も同じ): belief の明示操作と読めない窓の Engine の `SetOpen` は、書き込み先が
+//!   その時点のスコープ・前面なので、控えた窓を前面に戻し、スコープがその窓になってから出す([`plan_tray_write`]・
+//!   [`PendingTrayWrite`])。前面に戻せない・期限なら書かない(ADR-294 決定8)。
 
 use crate::cli_args::{
     strip_restart_group, windows_command_line, RESTARTED_FROM_TRAY_FLAG, RESTARTED_FROM_TRAY_VALUES,
@@ -86,14 +86,13 @@ pub(crate) const fn restart_recovery_target(
     }
 }
 
-/// 比べるスコープ(belief の行)の窓。トレイの「状態をリセット」は右クリックの時点のスコープ(メニューを開くとスコープは
-/// awase 自身のトレイの窓へ移る。実機の awase.log で約 0.3 秒後に `awase_tray_window` へ移っていた、PR #968 の再レビュー)、
-/// 再起動の後の新しいプロセスは今のスコープ(起動時の実際の前面)。
+/// スコープ(belief の行)の窓。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ScopeRoot {
     /// awase 以外の窓のトップレベル(`GetAncestor(GA_ROOT)`。`0` は不明)。
     Window(usize),
-    /// awase 自身のプロセスの窓(トレイの窓など)。比較では無視する(違う窓の証拠にしない)。
+    /// awase 自身のプロセスの窓(トレイの窓など)。トレイのメニューの後は、前面・スコープが数秒間ここに残る(実機の awase.log、
+    /// PR #968 の再レビュー)。
     Awase,
 }
 
@@ -107,62 +106,90 @@ impl ScopeRoot {
             Self::Window(root)
         }
     }
-
-    /// 右クリックの時点で控えるための 1 語の符号(`AtomicIsize`)。`-1` は awase 自身。
-    #[must_use]
-    pub(crate) const fn encode(self) -> isize {
-        match self {
-            Self::Awase => -1,
-            Self::Window(root) => root.cast_signed(),
-        }
-    }
-
-    /// [`Self::encode`] の逆。
-    #[must_use]
-    pub(crate) const fn decode(raw: isize) -> Self {
-        if raw == -1 {
-            Self::Awase
-        } else {
-            Self::Window(raw.cast_unsigned())
-        }
-    }
 }
 
-/// トレイの「状態をリセット」の宛先と、スコープ(belief の行)の関係(ADR-294 決定8、所有者の決定 2026-12-01)。
+/// トレイの「状態をリセット」(再起動の後も同じ)の、belief の明示操作と読めない窓の Engine の `SetOpen` の出し方(ADR-294 決定8、
+/// 所有者の決定 2026-12-01)。どちらも書き込み先は「その時点のスコープ・前面」なので、スコープが控えた窓になってから出す。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum TrayResetScope {
-    /// 宛先の窓が無い。IME へも belief へも書かない。
-    NoTarget,
-    /// 宛先の窓と今のスコープの窓が同じトップレベルの窓。belief も書き、読めない窓では Engine の `SetOpen` も積む。
-    SameWindow,
-    /// 宛先の窓と今のスコープの窓が違う(またはスコープの窓が分からない)。IME へは控えた窓へだけ書き、belief と Engine の
-    /// `SetOpen`(読めない窓では前面へ行き、控えた窓ではない窓へ届きうる)は行わない。
-    OtherWindow,
+pub(crate) enum TrayWritePlan {
+    /// 控えた窓が無い(根が取れない = 窓が消えた、を含む)。書かない(バルーンで押し直しを促す)。
+    Nothing,
+    /// 今のスコープが既に控えた窓。すぐ書く。
+    WriteNow,
+    /// 控えた窓を前面に戻し(`SetForegroundWindow`)、スコープがその窓になってから書く([`PendingTrayWrite`])。
+    BringToFront,
 }
 
-impl TrayResetScope {
-    /// 控えた窓のトップレベル(`GetAncestor(GA_ROOT)`)と比べるスコープの窓([`ScopeRoot`])から決める。スコープが awase 自身の
-    /// 窓なら無視する(控えた窓があれば同じ窓とみなす)。根が `0`(不明)なら違う窓。
+/// 控えた窓のトップレベルと今のスコープから [`TrayWritePlan`] を決める。
+#[must_use]
+pub(crate) const fn plan_tray_write(
+    target_root: Option<usize>,
+    current: ScopeRoot,
+) -> TrayWritePlan {
+    match (target_root, current) {
+        (None | Some(0), _) => TrayWritePlan::Nothing,
+        (Some(t), ScopeRoot::Window(r)) if t == r => TrayWritePlan::WriteNow,
+        (Some(_), _) => TrayWritePlan::BringToFront,
+    }
+}
+
+/// 前面に戻した後の待ち(状態機械の入力)。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PendingEvent {
+    /// `SetForegroundWindow` が断られた。
+    ForegroundRefused,
+    /// IME の refresh が終わった(フォーカスの追跡がスコープを確立した後)。その時点のスコープ。
+    RefreshSettled(ScopeRoot),
+    /// 待ちの期限(`TIMER_TRAY_RESET_FOREGROUND`)。
+    Deadline,
+}
+
+/// 前面に戻した後の待ちの次の手。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PendingStep {
+    /// まだ待つ(スコープが awase 自身の窓・別の窓のまま)。
+    Wait,
+    /// スコープが控えた窓になった。belief と(読めない窓では)`SetOpen` を出す。
+    Write,
+    /// 前面に戻せなかった・期限。書かない(読めない窓では「前面に無いため IME は開いていない」のバルーン)。
+    GiveUp,
+}
+
+/// 前面に戻した後、スコープが控えた窓になるのを待つ書き込み。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PendingTrayWrite {
+    /// 控えた窓のトップレベル。
+    pub target_root: usize,
+    /// 書く belief(開・かなの明示操作)。
+    pub write: crate::state::recovery_key::RecoveryBeliefWrite,
+    /// 控えた窓が読める窓か(読めない窓では Engine の `SetOpen` を出す。読める窓は IMM で控えた窓へ書き終えている)。
+    pub readable: bool,
+}
+
+impl PendingTrayWrite {
+    /// 待ちの状態機械の 1 歩。
     #[must_use]
-    pub(crate) const fn classify(target_root: Option<usize>, scope: ScopeRoot) -> Self {
-        match (target_root, scope) {
-            (None, _) => Self::NoTarget,
-            (Some(_), ScopeRoot::Awase) => Self::SameWindow,
-            (Some(t), ScopeRoot::Window(r)) if t != 0 && t == r => Self::SameWindow,
-            (Some(_), ScopeRoot::Window(_)) => Self::OtherWindow,
+    pub(crate) const fn step(&self, event: PendingEvent) -> PendingStep {
+        match event {
+            PendingEvent::RefreshSettled(ScopeRoot::Window(r)) if r == self.target_root => {
+                PendingStep::Write
+            }
+            PendingEvent::RefreshSettled(_) => PendingStep::Wait,
+            PendingEvent::ForegroundRefused | PendingEvent::Deadline => PendingStep::GiveUp,
         }
     }
 
-    /// belief(旧・Z の開・かなの明示操作、段階の消去)を書くか。
+    /// 書くときに Engine の `SetOpen(true)` を積むか(読めない窓だけ。届く先は前面 = 控えた窓になっている)。
     #[must_use]
-    pub(crate) const fn writes_belief(self) -> bool {
-        matches!(self, Self::SameWindow)
+    pub(crate) const fn queues_engine_set_open(&self) -> bool {
+        !self.readable
     }
 
-    /// 読めない窓で Engine の `SetOpen(true)` を積んでよいか(届く先は前面)。
+    /// 諦めたときに「前面に無いため IME は開いていない」のバルーンを出すか(読めない窓だけ。読める窓は IMM で控えた窓の IME を
+    /// 書き終えていて、belief は戻った窓の観測が直す)。
     #[must_use]
-    pub(crate) const fn may_queue_engine_set_open(self) -> bool {
-        matches!(self, Self::SameWindow)
+    pub(crate) const fn balloon_on_give_up(&self) -> bool {
+        !self.readable
     }
 }
 
@@ -290,26 +317,58 @@ mod tests {
         }
     }
 
-    /// 書き込みの範囲の表: (控えた窓のトップレベル, 比べるスコープ) → (分類, belief, Engine の SetOpen)。
+    /// 書き込みの出し方の表: (控えた窓のトップレベル, 今のスコープ) → 計画。
     #[test]
-    fn tray_reset_scope_table() {
+    fn plan_tray_write_table() {
         use ScopeRoot::{Awase, Window};
-        use TrayResetScope::{NoTarget, OtherWindow, SameWindow};
+        use TrayWritePlan::{BringToFront, Nothing, WriteNow};
         let table = [
-            (None, Window(100), NoTarget, false, false), // 宛先の窓が無い
-            (None, Window(0), NoTarget, false, false),   // 宛先もスコープも分からない
-            (None, Awase, NoTarget, false, false),       // 宛先の窓が無い(スコープは awase 自身)
-            (Some(100), Window(100), SameWindow, true, true), // 同じトップレベルの窓(子窓同士でも根が同じ)
-            (Some(100), Window(200), OtherWindow, false, false), // 再起動の間に窓が替わった
-            (Some(100), Window(0), OtherWindow, false, false), // スコープの窓が分からない
-            (Some(0), Window(0), OtherWindow, false, false),  // 根が取れなかった(窓が消えた)
-            (Some(100), Awase, SameWindow, true, true), // スコープが awase 自身の窓(トレイの窓)は無視する
+            (None, Window(100), Nothing),           // 控えた窓が無い
+            (None, Awase, Nothing),                 // 控えた窓が無い(スコープはトレイ)
+            (Some(0), Window(0), Nothing),          // 根が取れない(窓が消えた)
+            (Some(100), Window(100), WriteNow), // 今のスコープが既に控えた窓(再起動の後の普通の形)
+            (Some(100), Awase, BringToFront),   // メニューの後はスコープがトレイの窓のまま
+            (Some(100), Window(200), BringToFront), // 別の窓がスコープ
+            (Some(100), Window(0), BringToFront), // スコープが分からない
         ];
-        for (target_root, scope, want, belief, set_open) in table {
-            let got = TrayResetScope::classify(target_root, scope);
-            assert_eq!(got, want, "{target_root:?} {scope:?}");
-            assert_eq!(got.writes_belief(), belief, "{got:?}");
-            assert_eq!(got.may_queue_engine_set_open(), set_open, "{got:?}");
+        for (target_root, current, want) in table {
+            assert_eq!(
+                plan_tray_write(target_root, current),
+                want,
+                "{target_root:?} {current:?}"
+            );
+        }
+    }
+
+    /// 前面に戻した後の待ちの表: (読める窓か, 事象) → (次の手, SetOpen を積むか, 諦めのバルーンか)。
+    #[test]
+    fn pending_tray_write_state_machine() {
+        use PendingEvent::{Deadline, ForegroundRefused, RefreshSettled};
+        use PendingStep::{GiveUp, Wait, Write};
+        use ScopeRoot::{Awase, Window};
+        let write = crate::state::recovery_key::RecoveryBeliefWrite {
+            overwrite_mode: true,
+            ime_write: true,
+        };
+        for readable in [false, true] {
+            let p = PendingTrayWrite {
+                target_root: 100,
+                write,
+                readable,
+            };
+            let table = [
+                (RefreshSettled(Awase), Wait),        // まだトレイの窓(前面に戻る途中)
+                (RefreshSettled(Window(200)), Wait), // 別の窓(期限まで待つ。控えた窓になったときだけ書く)
+                (RefreshSettled(Window(0)), Wait),   // スコープが分からない
+                (RefreshSettled(Window(100)), Write), // 控えた窓がスコープになった
+                (ForegroundRefused, GiveUp),         // 前面に戻せなかった
+                (Deadline, GiveUp),                  // 期限
+            ];
+            for (event, want) in table {
+                assert_eq!(p.step(event), want, "readable={readable} {event:?}");
+            }
+            assert_eq!(p.queues_engine_set_open(), !readable);
+            assert_eq!(p.balloon_on_give_up(), !readable);
         }
     }
 
@@ -322,12 +381,5 @@ mod tests {
             ScopeRoot::Window(0),
             "pid 0(未取得)は awase とみなさない"
         );
-        for scope in [
-            ScopeRoot::Awase,
-            ScopeRoot::Window(0),
-            ScopeRoot::Window(0x0012_34ab),
-        ] {
-            assert_eq!(ScopeRoot::decode(scope.encode()), scope);
-        }
     }
 }

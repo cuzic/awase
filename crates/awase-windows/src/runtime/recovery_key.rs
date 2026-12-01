@@ -162,14 +162,12 @@ impl Runtime {
     /// ADR-294 決定8: トレイの「状態をリセット」の単一の入口（計画 → [`Self::recovery_from_tray`]）。`ime_target` はリセットの
     /// 対象の窓（トレイではメニューを開く前のフォーカスの窓、無ければ `None`）。トレイの「再起動」「管理者として再起動」の後の
     /// 新しいプロセスも、フックを入れてメッセージループが動き出した後にこの入口を呼ぶ（ADR-294 段階2、
-    /// `message_handlers::handle_wm_tray_restart_recovery`。宛先は古いプロセスが控えた窓）。`scope_at_menu` は控えた窓と比べる
-    /// スコープ: トレイは右クリックの時点のスコープ（`tray::menu_scope_root`。メニューを開くと今のスコープは awase 自身のトレイの
-    /// 窓へ移る）、`None` は今のスコープ（再起動の後の新しいプロセス）。
+    /// `message_handlers::handle_wm_tray_restart_recovery`。宛先は古いプロセスが控えた窓。控えた窓が前面でなければ同じく前面に
+    /// 戻してから書く。新しいプロセスが前面に戻せなければ書かない）。
     #[allow(unsafe_code)] // Caps Lock の解除が Win32 の GetKeyState・SendInput を呼ぶ
     pub(crate) fn reset_all_for_recovery(
         &mut self,
         ime_target: Option<windows::Win32::Foundation::HWND>,
-        scope_at_menu: Option<crate::tray_recovery::ScopeRoot>,
     ) {
         // Caps Lock を解除する（2 つの入口〈トレイの「状態をリセット」・再起動の後の新しいプロセス〉で共有する。PR #968 の
         // レビュー: 以前は `handle_wm_command` の分岐の中にあり、再起動の経路では解除されなかった）。
@@ -180,8 +178,7 @@ impl Runtime {
             }
         }
         let plan = self.recovery_tray_plan(ime_target.map_or(0, |h| h.0 as isize));
-        let scope = scope_at_menu.unwrap_or_else(|| self.current_scope_root());
-        self.recovery_from_tray(plan, ime_target, scope);
+        self.recovery_from_tray(plan, ime_target);
     }
 
     /// 今のスコープ（belief の行）の窓（ADR-294 決定8）。トップレベル（`GetAncestor(GA_ROOT)`）と、awase 自身のプロセスの窓か。
@@ -213,79 +210,72 @@ impl Runtime {
 
     /// トレイの「状態をリセット」（ADR-294 決定8: どんな状態からでも 1 回でモード固着から脱却する、最後の手段）。
     ///
-    /// panic_reset と後始末を共有する（`reset_input_state_head`/`reset_input_state_tail`）: 保留のフラッシュ、IME への書き込み、
-    /// 修飾キー・物理キー・`[[keymap]]` のラッチの解放、chord barrier・sync key gate の解除、IME 状態の再取得。IME への宛先は
-    /// メニューを開く前に控えた窓（`ime_target`、前面はトレイ自身・メニューなので使わない）で、読める窓かも控えた窓の種類で
-    /// 決める。読める窓では控えた窓へ閉→開・ひらがな、読めない窓では Engine の `SetOpen(true)`（押下 ID 付き、回復キーの開として
-    /// 控える。BUG-182 の経路。控えた窓と `scope_root` の窓が同じときだけ）。belief も同じときだけ書く（`TrayResetScope`）。控えた窓の未確定の文字は取り消せない（閉→開で IME に任せる、ADR-294 決定8）。belief は
-    /// panic_reset の `apply_panic_reset` ではなく ADR-294 の回復（旧・Z とも明示操作の開・かな、段階を消す）で書く（二重に
-    /// 書かない）。ひらがなキー・捕獲した窓への IMC の書き込み（[`Self::recovery_mode_write`]）は使わない。最後に、IME がかな入力
-    /// モード（BUG-106）と分かれば案内を出す（別スレッドのダイアログ）。
+    /// panic_reset と後始末を共有する（`reset_input_state_head`/`reset_input_state_tail`）: 保留のフラッシュ、控えた窓への IMM の
+    /// 書き込み、修飾キー・物理キー・`[[keymap]]` のラッチの解放、chord barrier・sync key gate の解除、IME 状態の再取得。IME への
+    /// 宛先はメニューを開く前に控えた窓（`ime_target`、前面はトレイ自身・メニューなので使わない）で、読める窓かも控えた窓の種類で
+    /// 決める。読める窓では控えた窓へ閉→開・ひらがなを同期で書く。控えた窓の未確定の文字は取り消せない（閉→開で IME に任せる）。
+    ///
+    /// belief の明示操作（旧・Z とも開・かな、段階を消す。panic_reset の `apply_panic_reset` は使わない）と、読めない窓での Engine の
+    /// `SetOpen(true)`（押下 ID 付き、回復キーの開として控える。BUG-182 の経路）は、書き込み先がその時点のスコープ・前面なので、
+    /// **控えた窓を前面に戻し、スコープがその窓になってから出す**（[`Self::tray_reset_bring_to_front`]・
+    /// [`Self::tray_reset_pending_on_refresh`]。PR #968 の 3 回目のレビュー: メニューの後は前面・スコープが数秒間トレイの窓のまま）。
+    /// ひらがなキー・捕獲した窓への IMC の書き込み（[`Self::recovery_mode_write`]）は使わない。最後に、IME がかな入力モード
+    /// （BUG-106）と分かれば案内を出す（別スレッドのダイアログ）。
     pub(crate) fn recovery_from_tray(
         &mut self,
         plan: RecoveryPlan,
         ime_target: Option<windows::Win32::Foundation::HWND>,
-        scope_root: crate::tray_recovery::ScopeRoot,
     ) {
         let kana_input = crate::state::recovery_key::kana_input_detected(
             self.platform.tray.kana_lock_warned(),
             crate::tsf::read_os_kana_lock(),
         );
+        // 前のリセットの待ちは捨てる（今回のリセットが置き換える）。
+        self.tray_reset_pending_clear();
         // 宛先はメニューを開く前に控えた窓（前面はトレイ自身・メニュー。PR #965 の 4 回目のレビュー）。読める窓かも控えた窓の
         // 種類で決める（今のフォーカスで決めると、Chrome 等で BUG-182 の経路の SetOpen が出ない）。
         let target = crate::state::recovery_key::reset_target(
             crate::state::recovery_key::ResetCaller::TrayReset,
             ime_target.map(|h| h.0 as isize),
         );
+        // 同期の後始末（控えた窓への IMM の書き込み・修飾キー・ラッチ）。
         self.reset_input_state_head(target, plan.cancel_composition);
-        // 最後の手段なので閉の GJI の英数の保持（決定4′）も上書きする（読める窓では上の書き込みがひらがなにする）。
         let readable = ime_target.is_some_and(|hwnd| {
             self.platform
                 .app_profile_for_hwnd(hwnd)
                 .can_use_imm32_cross_process()
         });
-        // 書き込みの範囲（ADR-294 決定8、所有者の決定 2026-12-01）: 控えた窓とスコープ（belief の行。トレイは右クリックの時点、
-        // 再起動は今。awase 自身の窓なら無視する）の窓をトップレベル（`GetAncestor(GA_ROOT)`）で比べる。同じときだけ belief（開・かなの明示操作）を書き、読めない窓では Engine の `SetOpen` を
-        // 積む。窓が無い・違うときは belief を書かない（IME へ書かない・別の窓へ書くのに、このスコープへ明示操作を入れると drift
-        // correction が開を書きうる）。違うときの読めない窓では `SetOpen` も積まない（届く先は前面で、控えた窓ではない）。
-        // 保持の解除・`user_enabled`（`EnableForRecovery` は IME へ書かない）・後始末は常に行う。
-        let scope = crate::tray_recovery::TrayResetScope::classify(
-            ime_target.map(|h| crate::focus::classify::root_hwnd_of(h.0 as usize)),
-            scope_root,
-        );
+        // 内側の回復のうち、スコープに依らない部分（保持の解除・`user_enabled`〈`EnableForRecovery` は IME へ書かない〉）。
+        // belief はスコープが控えた窓になってから書く（下）。
+        self.recovery_inner(RecoveryTrigger::TrayReset, true, None);
+        let target_root = ime_target.map(|h| crate::focus::classify::root_hwnd_of(h.0 as usize));
+        let current = self.current_scope_root();
+        let step = crate::tray_recovery::plan_tray_write(target_root, current);
         tracing::info!(
-            "[recovery-key] tray-reset: 宛先={ime_target:?} 比べるスコープ={scope_root:?} 今のスコープ={:?} → {scope:?} readable={readable}",
-            self.current_scope_root()
+            "[recovery-key] tray-reset: 宛先={ime_target:?} 根={target_root:?} 今のスコープ={current:?} → {step:?} readable={readable}"
         );
-        self.recovery_inner(
-            RecoveryTrigger::TrayReset,
-            true,
-            scope
-                .writes_belief()
-                .then_some(crate::state::recovery_key::RecoveryBeliefWrite {
-                    overwrite_mode: true,
-                    ime_write: plan.ime_write,
-                }),
-        );
-        if ime_target.is_none() {
-            // 控えた窓が無い（メニューを開く前の `get_gui_thread_info_with_timeout` がフォーカスの窓を返さなかった、または再起動の
-            // 後に窓が無かった）。前面はトレイ自身なので IME へは書かない（PR #965 の 5 回目のレビュー）。利用者に伝える。
-            tracing::warn!("[recovery-key] tray-reset: 対象の窓が無い → IME へも belief へも書かない（保持の解除・user_enabled・後始末だけ）");
-            self.platform.tray.show_balloon(
-                "awase",
-                "状態をリセットしました（対象のウィンドウが分からなかったため IME の状態は変えていません。入力していたウィンドウをクリックしてから、トレイの「状態をリセット」をお試しください）",
-            );
-        } else if !readable {
-            if scope.may_queue_engine_set_open() {
-                // `force_engine_on` は押下 ID を載せ、回復キーの開として控える（TsfNative でも already-matched を省略しない、U1）。
-                self.force_engine_on();
-            } else {
-                // 読めない窓で控えた窓と前面が違う: IME の開を控えた窓へ届ける手段が無い（ADR-294 決定8）。
-                tracing::warn!("[recovery-key] tray-reset: 控えた窓（読めない窓）が今のスコープの窓と違う → IME の開を書けない");
+        // 最後の手段なので閉の GJI の英数の保持（決定4′）も上書きする（読める窓では上の書き込みがひらがなにする）。
+        let pending = crate::tray_recovery::PendingTrayWrite {
+            target_root: target_root.unwrap_or(0),
+            write: crate::state::recovery_key::RecoveryBeliefWrite {
+                overwrite_mode: true,
+                ime_write: plan.ime_write,
+            },
+            readable,
+        };
+        match step {
+            crate::tray_recovery::TrayWritePlan::Nothing => {
+                // 控えた窓が無い（メニューを開く前の `get_gui_thread_info_with_timeout` がフォーカスの窓を返さなかった、再起動の
+                // 後に窓が無かった、窓が消えた）。前面はトレイ自身なので IME へも belief へも書かない（PR #965 の 5 回目のレビュー）。
+                tracing::warn!("[recovery-key] tray-reset: 対象の窓が無い → IME へも belief へも書かない（保持の解除・user_enabled・後始末だけ）");
                 self.platform.tray.show_balloon(
                     "awase",
-                    "状態をリセットしました（対象のウィンドウが前面に無いため IME は開いていません。入力していたウィンドウをクリックしてから、トレイの「状態をリセット」をお試しください）",
+                    "状態をリセットしました（対象のウィンドウが分からなかったため IME の状態は変えていません。入力していたウィンドウをクリックしてから、トレイの「状態をリセット」をお試しください）",
                 );
+            }
+            crate::tray_recovery::TrayWritePlan::WriteNow => self.tray_reset_write(pending),
+            crate::tray_recovery::TrayWritePlan::BringToFront => {
+                self.tray_reset_bring_to_front(pending);
             }
         }
         self.reset_input_state_tail();
@@ -294,6 +284,88 @@ impl Runtime {
                 "[recovery-key] tray-reset: かな入力モード（BUG-106）を検出 → 案内を出す"
             );
             crate::tray::show_kana_lock_help_dialog();
+        }
+    }
+
+    /// 控えた窓を前面に戻し（`SetForegroundWindow`。トレイのメニューの後は awase が前面のプロセスなので許される）、スコープが
+    /// その窓になるのを待つ（ADR-294 決定8）。待ちは refresh の完了（[`Self::tray_reset_pending_on_refresh`]）を契機にし、期限は
+    /// 一発タイマー `TIMER_TRAY_RESET_FOREGROUND`（既存の `tuning::FOCUS_SWITCH_HOLD_MAX_MS` を流用: フォーカス変更の検知から
+    /// refresh が新しい窓を反映するまでの実測最大 228ms + マージン。新しい定数は足さない）。断られたらすぐ諦める。
+    #[allow(unsafe_code)] // SetForegroundWindow を呼ぶ
+    fn tray_reset_bring_to_front(&mut self, pending: crate::tray_recovery::PendingTrayWrite) {
+        let root = windows::Win32::Foundation::HWND(pending.target_root as *mut core::ffi::c_void);
+        self.tray_reset_pending = Some(pending);
+        self.platform.timer.set(
+            crate::TIMER_TRAY_RESET_FOREGROUND,
+            std::time::Duration::from_millis(crate::tuning::FOCUS_SWITCH_HOLD_MAX_MS),
+        );
+        // SAFETY: `SetForegroundWindow` は任意の値のハンドルを受け付ける（無効なら FALSE を返す）。メインスレッドから呼んでいる。
+        let ok =
+            unsafe { windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow(root) }.as_bool();
+        tracing::info!("[recovery-key] tray-reset: 控えた窓を前面に戻す root={root:?} ok={ok}");
+        if !ok {
+            self.tray_reset_pending_step(crate::tray_recovery::PendingEvent::ForegroundRefused);
+        }
+    }
+
+    /// refresh が終わった（フォーカスの追跡が今のスコープを確立した後。`run_ime_refresh`・`run_ime_refresh_with_prefetched`）。
+    /// 前面に戻した後の待ちがあれば、スコープが控えた窓になったかを見る。
+    pub(super) fn tray_reset_pending_on_refresh(&mut self) {
+        if self.tray_reset_pending.is_some() {
+            let scope = self.current_scope_root();
+            self.tray_reset_pending_step(crate::tray_recovery::PendingEvent::RefreshSettled(scope));
+        }
+    }
+
+    /// `TIMER_TRAY_RESET_FOREGROUND`（一発タイマー）の満了。冒頭で自ら kill するのは呼び出し側（`message_handlers`）。
+    pub(crate) fn tray_reset_pending_on_timer(&mut self) {
+        self.tray_reset_pending_step(crate::tray_recovery::PendingEvent::Deadline);
+    }
+
+    /// 待ちの状態機械（`tray_recovery::PendingTrayWrite::step`）を 1 歩進め、書く・諦めるを実行する。
+    fn tray_reset_pending_step(&mut self, event: crate::tray_recovery::PendingEvent) {
+        let Some(pending) = self.tray_reset_pending else {
+            return;
+        };
+        match pending.step(event) {
+            crate::tray_recovery::PendingStep::Wait => {}
+            crate::tray_recovery::PendingStep::Write => {
+                self.tray_reset_pending_clear();
+                tracing::info!("[recovery-key] tray-reset: スコープが控えた窓になった → belief を書く {event:?}");
+                self.tray_reset_write(pending);
+            }
+            crate::tray_recovery::PendingStep::GiveUp => {
+                self.tray_reset_pending_clear();
+                tracing::warn!(
+                    "[recovery-key] tray-reset: 控えた窓を前面に戻せなかった {event:?} → belief・SetOpen は書かない readable={}",
+                    pending.readable
+                );
+                if pending.balloon_on_give_up() {
+                    self.platform.tray.show_balloon(
+                        "awase",
+                        "状態をリセットしました（対象のウィンドウが前面に無いため IME は開いていません。入力していたウィンドウをクリックしてから、トレイの「状態をリセット」をお試しください）",
+                    );
+                }
+            }
+        }
+    }
+
+    /// 待ちを捨てる（タイマーも止める）。
+    fn tray_reset_pending_clear(&mut self) {
+        self.tray_reset_pending = None;
+        self.platform.timer.kill(crate::TIMER_TRAY_RESET_FOREGROUND);
+    }
+
+    /// スコープが控えた窓のときの書き込み: belief の明示操作（旧・Z とも開・かな、段階を消す、決定7）と、読めない窓での Engine の
+    /// `SetOpen(true)`（届く先の前面は控えた窓。`force_engine_on` は押下 ID を載せ、回復キーの開として控える = U1）。
+    fn tray_reset_write(&mut self, pending: crate::tray_recovery::PendingTrayWrite) {
+        let tick = crate::state::TickMs(hook::current_tick_ms());
+        let _ = self
+            .platform_state
+            .apply_recovery_inner(tick, Some(pending.write));
+        self.notify_engine_refresh();
+        if pending.queues_engine_set_open() {
+            self.force_engine_on();
         }
     }
 }

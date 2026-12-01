@@ -324,6 +324,11 @@ pub const TIMER_FOCUS_SWITCH_HOLD: usize = 115;
 /// 張り直す。保持の解放(確定・期限・上限・フォーカス変化・panic・設定再読み込み)でも必ず kill される
 /// (`runtime/key_effect_open_hold.rs`)。
 pub const TIMER_KEY_EFFECT_OPEN_HOLD: usize = 116;
+/// ADR-294 決定8: トレイの「状態をリセット」で控えた窓を前面に戻した後、スコープがその窓になるのを待つ期限のタイマー ID。
+///
+/// 一発タイマーで、ハンドラ冒頭で自ら `kill` する。期間は既存の `tuning::FOCUS_SWITCH_HOLD_MAX_MS` を流用する(新しい定数は
+/// 足さない)。待ちの解放(書く・諦める・次のリセット)でも必ず kill される(`runtime/recovery_key.rs`)。
+pub const TIMER_TRAY_RESET_FOREGROUND: usize = 117;
 
 // ── Windows メッセージ定数 ──────────────────────────────────────────────────────
 

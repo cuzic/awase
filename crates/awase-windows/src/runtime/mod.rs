@@ -322,6 +322,9 @@ pub struct Runtime {
     drift_follow_would: drift_follow_would::DriftFollowWould,
     /// ADR-245 追補 2 R2: 戻った窓の最初の打鍵の保持(MS-IME 本体の復元後、R1 の観測が記録されるまで)。
     resume_hold: crate::state::half_width_resume_hold::ResumeHold<RawKeyEvent>,
+    /// ADR-294 決定8: トレイの「状態をリセット」で控えた窓を前面に戻した後、スコープがその窓になるのを待つ書き込み
+    /// (`runtime/recovery_key.rs::tray_reset_bring_to_front`)。
+    tray_reset_pending: Option<crate::tray_recovery::PendingTrayWrite>,
     /// PR #809 の M1: 窓切替直後、refresh が新しい窓を読み終える前に届いた打鍵の保持(`runtime/focus_switch_hold.rs`)。
     focus_switch_hold: crate::state::focus_switch_hold::FocusSwitchHold<RawKeyEvent>,
     /// ADR-292 P(BUG-233): モードキー予測の開が mozc-shm で未照合の間の打鍵の保持(`runtime/key_effect_open_hold.rs`)。
@@ -1457,6 +1460,7 @@ impl Runtime {
             mozc_shm: mozc_shm_shadow::MozcShmShadow::disabled(),
             drift_follow_would: drift_follow_would::DriftFollowWould::default(),
             resume_hold: crate::state::half_width_resume_hold::ResumeHold::new(),
+            tray_reset_pending: None,
             focus_switch_hold: crate::state::focus_switch_hold::FocusSwitchHold::new(
                 crate::tuning::FOCUS_SWITCH_HOLD_MAX_MS,
             ),
