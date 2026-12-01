@@ -56,6 +56,9 @@ pub use awase_scancode::{
 pub mod scancode_registry;
 pub mod scanmap;
 pub mod single_thread_cell;
+// 起動時の警告の表示文字列（issue #953）。呼び出し元（`app`・`tray`）は `#[cfg(windows)]`。
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) mod startup_warning_text;
 pub mod state;
 #[cfg(windows)]
 pub mod vk_windows;
