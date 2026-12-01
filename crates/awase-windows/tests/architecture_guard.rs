@@ -4797,9 +4797,9 @@ fn direct_follow_holds_reads_for_unconfirmed_awase_write() {
         "未確認の書き込みを控えるのは record_ime_apply_result_in_scope の1箇所だけ"
     );
     let dispatch = ps
-        .split("pub fn dispatch_event")
+        .split("fn dispatch_event_with_scope")
         .nth(1)
-        .expect("dispatch_event が無い");
+        .expect("dispatch_event の本体(dispatch_event_with_scope、issue #948)が無い");
     let dispatch = &dispatch[..dispatch.find("\n    }\n").unwrap_or(dispatch.len())];
     let dispatch_squashed: String = dispatch.split_whitespace().collect();
     assert!(

@@ -744,6 +744,35 @@ pub fn scope_event_of(
     }
 }
 
+/// ADR-188/244 の直接観測(`[direct-follow]`、モードキー直後の窓の中の読み)の入力モードを Z の事象へ写す(issue #948、BUG-240)。
+///
+/// ADR-282 §4.4 の信頼表で、読めない窓(tsf-native・imm32-unavailable)の GJI・MS-IME 本体の「ADR-188/244 の直接観測」は
+/// **モード軸のみ反証可**で、IMM 系(反証不可)とは別の列である。ところが殻は直接観測の入力モードを
+/// `InputModeObserved{ConvBitsInference}`(IMM 系)として dispatch するので、[`scope_event_of`] の写像では読めない窓で捨てられ、
+/// ADR-260 B1o(読みが効く窓の英数トグルは入力モードを予測せず、直接観測に任せる)と組み合わさって Z だけが英数に追随しなかった。
+/// 直接観測の窓の読みを採る殻(`follow_direct_read_in_scope`)だけがこの写像を使う。開閉の軸は写さない(信頼表どおり)。
+/// 直接観測が採る窓は ADR-260 決定1 の条件(このスコープで `conversion_mode` の読みが成功している)と ADR-188 の監視窓で
+/// 絞られており、読み自体が嘘をつく窓(BUG-223(a)・BUG-219 の IMM の読み)とは別の経路である。`Unknown` は写さない。
+#[must_use]
+pub const fn scope_event_of_direct_mode_read(
+    mode: InputModeState,
+    source: ObservationSource,
+    confidence: ObservationConfidence,
+    at_ms: u64,
+) -> Option<ScopeEvent> {
+    match mode_class_of(mode) {
+        Some(m) => Some(ScopeEvent::Observed {
+            open: None,
+            mode: Some(m),
+            source,
+            confidence,
+            imm_family: false,
+            read_started_ms: at_ms,
+        }),
+        None => None,
+    }
+}
+
 /// shadow で、この事象の後に旧と Z を比べるか。窓切替(Z は殻の `scope_shadow_focus` が動かす)と打鍵の予測(殻の
 /// `scope_shadow_key` が Z の予測と一緒に比べる)は、ここでは比べない(旧だけが先に動いた中間の値を記録しない)。
 ///
@@ -1186,6 +1215,72 @@ mod tests {
                 ..
             })
         ));
+    }
+
+    /// issue #948(BUG-240): GJI × 読めない窓で英数を押すと、ADR-260 B1o で予測は入力モードを持たない(開閉だけの明示操作)。
+    /// 直後の直接観測の英数の読みは、IMM 系の写像では捨てられるが、直接観測の写像では Z の入力モードを英数にする。
+    #[test]
+    fn direct_mode_read_reaches_z_in_unreadable_windows_but_imm_mapping_does_not() {
+        let mut z = ScopeBelief::new(170);
+        focus(&mut z, 2, UNREADABLE, 0);
+        explicit(&mut z, true, 10);
+        // 英数の打鍵(B1o: 開閉だけ、入力モードの予測なし)。
+        z.evolve(ScopeEvent::Explicit {
+            open: Some(true),
+            mode: None,
+            track: None,
+            at_ms: 1000,
+        });
+        let observed = ImeEvent::InputModeObserved {
+            mode: InputModeState::ObservedEisu,
+            source: ObservationSource::ConvBitsInference,
+            confidence: ObservationConfidence::Medium,
+        };
+        let imm = scope_event_of(&observed, &z.view(), 0, 1025).unwrap();
+        z.evolve(imm);
+        assert!(
+            kana_on(z.view().open, z.view().input_mode),
+            "IMM 系の写像は読めない窓で捨てる(BUG-223(a)・BUG-219 を壊さない)"
+        );
+        let direct = scope_event_of_direct_mode_read(
+            InputModeState::ObservedEisu,
+            ObservationSource::ConvBitsInference,
+            ObservationConfidence::Medium,
+            1025,
+        )
+        .unwrap();
+        z.evolve(direct);
+        assert_eq!(z.view().input_mode, InputModeState::ObservedEisu);
+        assert!(z.view().open, "開閉の軸は写さない");
+        assert!(!kana_on(z.view().open, z.view().input_mode));
+        // もう一度英数を押してかなへ戻った読みにも追随する。
+        z.evolve(ScopeEvent::Explicit {
+            open: Some(true),
+            mode: None,
+            track: None,
+            at_ms: 2000,
+        });
+        z.evolve(
+            scope_event_of_direct_mode_read(
+                InputModeState::AssumedRomaji {
+                    reason: AssumedReason::ImmBridgeBroken,
+                },
+                ObservationSource::ConvBitsInference,
+                ObservationConfidence::Medium,
+                2025,
+            )
+            .unwrap(),
+        );
+        assert!(kana_on(z.view().open, z.view().input_mode));
+        assert_eq!(
+            scope_event_of_direct_mode_read(
+                InputModeState::Unknown,
+                ObservationSource::ConvBitsInference,
+                ObservationConfidence::Medium,
+                3000,
+            ),
+            None
+        );
     }
 
     /// ADR-282 §4.9: パニックリセットは開の主張に入る。半角英数トグルの出入りは入力モードの主張に入る。

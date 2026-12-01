@@ -260,6 +260,17 @@ impl ImeStateHub {
     ///
     /// 閉ループのハーネス（`tests/support/harness.rs`）からも呼ぶ。本番の呼び出し元は crate 内だけ。
     pub fn dispatch_event(&mut self, event: ImeEvent, tick_ms: TickMs) {
+        self.dispatch_event_with_scope(event, tick_ms, None);
+    }
+
+    /// [`Self::dispatch_event`] の本体。`scope_override` が `Some` なら、候補 Z へは既定の写像(`scope_event_of`)の代わりに
+    /// その事象を渡す(`None` は既定の写像)(issue #948: 直接観測の入力モードの読みだけが使う。`scope_belief::scope_event_of_direct_mode_read`)。
+    fn dispatch_event_with_scope(
+        &mut self,
+        event: ImeEvent,
+        tick_ms: TickMs,
+        scope_override: Option<crate::state::scope_belief::ScopeEvent>,
+    ) {
         // ユーザー明示の IME OFF/ON を永続タイムスタンプに反映する。
         // FocusChanged で last_intent がクリアされても guard が機能し続けるよう、
         // ImeStateHub 側で独自に保持する。
@@ -306,7 +317,10 @@ impl ImeStateHub {
             }
             _ => false,
         };
-        let (scope_event, compare) = self.scope_shadow_map(&event, tick_ms);
+        let (scope_event, compare) = scope_override.map_or_else(
+            || self.scope_shadow_map(&event, tick_ms),
+            |e| (Some(e), true),
+        );
         let time = self
             .event_log
             .record_at(&event, tick_ms, self.clock.now_instant());
@@ -909,13 +923,22 @@ impl ImeStateHub {
                     reason: awase::engine::AssumedReason::ImmBridgeBroken,
                 }
             };
-            self.dispatch_event(
+            // issue #948(BUG-240): 候補 Z へは IMM 系としてではなく直接観測(ADR-282 §4.4 の信頼表で、読めない窓でもモード軸は
+            // 反証可)として渡す。既定の写像だと読めない窓で捨てられ、B1o で英数の予測を持たない Z がかなのまま残る。
+            let scope_event = crate::state::scope_belief::scope_event_of_direct_mode_read(
+                mode,
+                ObservationSource::ConvBitsInference,
+                ObservationConfidence::Medium,
+                tick_ms.0,
+            );
+            self.dispatch_event_with_scope(
                 ImeEvent::InputModeObserved {
                     mode,
                     source: ObservationSource::ConvBitsInference,
                     confidence: ObservationConfidence::Medium,
                 },
                 tick_ms,
+                scope_event,
             );
             // ADR-260（Opus レビュー R1）: reduce の fence（`KEY_EFFECT_SETTLE_MS`）が、前の打鍵から持ち越された未照合の
             // 入力モードの予測を理由に、この観測を拒否することがある。その軸は「採った」ことにしない（戻り値・ログ・
@@ -5379,6 +5402,64 @@ mod tests {
             ps.ime.input_mode(),
             InputModeState::AssumedRomaji { .. }
         ));
+    }
+
+    /// issue #948(BUG-240): GJI × 読めない窓(Chrome・Edge)で英数を押した直後の直接観測の英数の読みは、旧の belief だけでなく
+    /// 候補 Z(Engine が読む)の入力モードも英数にする。IMM 系の写像(読めない窓では捨てる)を通すと Z はかなのまま残り、
+    /// `asdf` が「うしてけ」になった。開閉の軸は Z へ写さない(ADR-282 §4.4 の信頼表)。
+    #[test]
+    fn follow_direct_read_moves_scope_belief_mode_in_unreadable_window() {
+        use crate::state::scope_belief::{kana_on, WindowFacts};
+        const UNREADABLE: WindowFacts = WindowFacts {
+            imm_trusted: false,
+            inherit_open_on_entry: false,
+            new_thread: false,
+            on_lean: true,
+        };
+        let mut ps = ps_for_test();
+        dispatch_focus_changed(&mut ps, TARGET_HWND, 1, 0);
+        ps.ime.scope_shadow_focus(7, UNREADABLE, TickMs(0));
+        ps.ime.scope_shadow_end_focus(TickMs(0));
+        dispatch_and_record_explicit_intent(&mut ps, true, 100);
+        let z = ps.ime.scope_shadow_view();
+        assert!(kana_on(z.open, z.input_mode), "前提: Z は開・かな");
+        ps.ime.arm_direct_external_change_watch_in_scope(
+            1000,
+            crate::state::external_change_watch::HoldAdmission::Unknown,
+            test_foreground_scope(),
+        );
+        let read = |ps: &mut PlatformState, open: bool, conv: u32, t: u64| {
+            ps.ime.follow_direct_read_in_scope(
+                Some(open),
+                Some(conv),
+                t,
+                TickMs(t),
+                follow_fence(),
+                crate::state::ime_kind::ImeKindId::Gji,
+                test_foreground_scope(),
+            )
+        };
+        assert_eq!(
+            read(&mut ps, true, 16, 1025),
+            Some(direct_follow(None, Some(true)))
+        );
+        assert_eq!(ps.ime.input_mode(), InputModeState::ObservedEisu);
+        let z = ps.ime.scope_shadow_view();
+        assert_eq!(
+            z.input_mode,
+            InputModeState::ObservedEisu,
+            "Z も英数に追随する(Engine が親指シフトを止める)"
+        );
+        assert!(!kana_on(z.open, z.input_mode));
+        assert_eq!(
+            read(&mut ps, true, 25, 1100),
+            Some(direct_follow(None, Some(false)))
+        );
+        let z = ps.ime.scope_shadow_view();
+        assert!(
+            kana_on(z.open, z.input_mode),
+            "かなへ戻った読みにも追随する"
+        );
     }
 
     /// ADR-244 D4: MS-IME 本体は英数の軸（と「閉→開」の開閉）だけを採る。閉の読み（「開いているのに 0」の型を含む）では belief の開閉を
