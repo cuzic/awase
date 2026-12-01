@@ -6066,6 +6066,33 @@ fn post_bypass_rules_are_compiled_at_bootstrap_and_reload() {
     );
 }
 
+/// BUG-239（issue #944）: `kp_stage_shift_conv_guard` は、偽の Shift（`SCANCODE_SIMULATED`、
+/// NumLock ON の Shift+矢印でキーボードが挟む `scan 0x22A`）を、単独タップ候補に触れる
+/// どの呼び出し（`note_physical_key_down`・`kp_shift_conv_guard_key_down`/`_key_up`）よりも
+/// 前で除くこと。判定そのものと、偽の Shift で入切しないことは
+/// `awase-hook-core` の `half_width_alnum::simulated_shift_tests` が固定する。
+#[test]
+fn shift_conv_guard_skips_simulated_shift_before_touching_tap_candidates() {
+    let src = read_crate_file("src/runtime/key_pipeline.rs");
+    let body = extract_fn_body(&src, "fn kp_stage_shift_conv_guard(");
+    let skip = body
+        .find("is_simulated_shift_scan(event.scan_code)")
+        .expect("kp_stage_shift_conv_guard は偽の Shift を is_simulated_shift_scan で除くこと");
+    for callee in [
+        "note_physical_key_down(",
+        "kp_shift_conv_guard_key_down(",
+        "kp_shift_conv_guard_key_up(",
+    ] {
+        let pos = body
+            .find(callee)
+            .unwrap_or_else(|| panic!("kp_stage_shift_conv_guard に {callee} が無い"));
+        assert!(
+            skip < pos,
+            "偽の Shift の除外は {callee} より前に置くこと（BUG-239）"
+        );
+    }
+}
+
 /// `config.general.half_width_alnum_toggle` の反映（`Runtime::
 /// set_half_width_alnum_toggle_policy`）が、起動時（`app/bootstrap.rs`）と
 /// 設定リロード時（`Runtime::apply_config_update`）の**両方**から呼ばれて
@@ -9826,5 +9853,42 @@ fn mozc_shm_abandon_writes_z_reachable_strategy_and_notifies_engine() {
         write_pos < notify_pos,
         "apply_input_mode_correction はnotify_engine_refreshより前であること(新しいbeliefを \
          書いてからEngineへ再評価させる順序が入れ替わっている)"
+    );
+}
+
+/// トレイの「起動時の警告を見る」（issue #953）のダイアログは、メインスレッドで `MessageBoxW` を
+/// 呼ばず、別スレッドに出す `spawn_ok_dialog` を使う。メインスレッドのモーダルループの間は
+/// スレッドタイマー（`TIMER_PENDING`/`TIMER_SPECULATIVE` の同時打鍵の判定期限など）と
+/// `WM_HOTKEY` が処理されず、ダイアログを開いたままの打鍵で保留中の文字が確定しない
+/// （PR #956 レビュー指摘1）。共有する `spawn_message_box` は `MessageBoxW` を
+/// `std::thread::spawn` の中で呼ぶ。
+#[test]
+fn startup_warnings_dialog_shows_message_box_off_the_main_thread() {
+    let tray = read_crate_file("src/tray.rs");
+    let tray_prod = production_code_only(&tray);
+    let body = extract_fn_body(tray_prod, "pub fn show_startup_warnings_dialog(");
+    assert!(
+        !body.contains("MessageBoxW"),
+        "show_startup_warnings_dialog はメインスレッドで MessageBoxW を呼ばないこと:\n{body}"
+    );
+    assert!(
+        body.contains("spawn_ok_dialog("),
+        "show_startup_warnings_dialog は spawn_ok_dialog（別スレッドの MessageBox）を使うこと:\n{body}"
+    );
+
+    let msime = read_crate_file("src/msime_key_assignment.rs");
+    let msime_prod = production_code_only(&msime);
+    let ok = extract_fn_body(msime_prod, "pub(crate) fn spawn_ok_dialog(");
+    assert!(ok.contains("spawn_message_box("), "{ok}");
+    let shared = extract_fn_body(msime_prod, "fn spawn_message_box(");
+    let spawn_at = shared
+        .find("std::thread::spawn(")
+        .unwrap_or_else(|| panic!("spawn_message_box は std::thread::spawn を使うこと:\n{shared}"));
+    let box_at = shared
+        .find("MessageBoxW(")
+        .unwrap_or_else(|| panic!("spawn_message_box に MessageBoxW の呼び出しが無い:\n{shared}"));
+    assert!(
+        spawn_at < box_at,
+        "MessageBoxW は std::thread::spawn の中で呼ぶこと:\n{shared}"
     );
 }
