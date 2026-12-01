@@ -132,6 +132,12 @@ pub struct Output {
     /// これ以前に始まった ImmCrossProbe の読みは、書き込み前の状態を見うるので棄却する
     /// (`state::resume_observation::read_predates_restore_write`)。R1 を予約したときだけ書く。解除しない。
     pub(crate) resume_restore_floor: std::cell::Cell<Option<crate::state::TickMs>>,
+    /// BUG-242(PR #958 レビュー推奨1): `actuate_conv_mode` が非同期に起動した conv 書き込みの通し番号(起動した数)。
+    pub(crate) conv_write_issued_seq: std::cell::Cell<u64>,
+    /// 同じ通し番号で、完了した(結果がどれでも、capture 失敗を含む)最大の番号。半角英数トグルの entry verify は、
+    /// 自分の書き込みの番号以下になったのを確かめてから conv を読む(書き込み前の NATIVE を読んで取り消さない)。
+    /// 書き込みの非同期タスクが `with_app` を使わずに書けるよう `Rc` で共有する(layer-boundaries.md B-1)。
+    pub(crate) conv_write_completed_seq: std::rc::Rc<std::cell::Cell<u64>>,
     /// `confirm_gate_deadline_override_ms` の所有権世代（ADR-084 BUG-49 追補2、
     /// Opus pass-5 レビュー指摘）。
     ///
@@ -262,6 +268,8 @@ impl Output {
             ms_ime_gate_give_up: std::cell::Cell::new(false),
             confirm_gate_deadline_override_ms: std::cell::Cell::new(0),
             resume_restore_floor: std::cell::Cell::new(None),
+            conv_write_issued_seq: std::cell::Cell::new(0),
+            conv_write_completed_seq: std::rc::Rc::new(std::cell::Cell::new(0)),
             shift_conv_guard_gen: std::cell::Cell::new(
                 crate::state::focus_gen::ShiftConvGuardGen::INITIAL,
             ),
