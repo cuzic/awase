@@ -161,6 +161,19 @@ impl Profile {
         literal_at: Some(1),
         candidate: Candidate::None,
     };
+    /// GJI の書き込みが常に閾値の 1/4 以下の窓(BUG-243、issue #951)。サジェスト・リアルタイム変換を切った GJI の
+    /// Chrome、GJI 3.34 の Firefox。値は報告の journal(`LiteralDetect` の `write_delta`): 子音・語頭の母音は 44〜58B、
+    /// 確認済みの子音に続く母音は 90B、最初の書き込みは送信の約 16ms 後(`last_write_ms - epoch_send_ms`)。
+    /// 候補窓は出ない(`show_changed=false`)。本物のリテラルが起きたかは報告から分からないので `None`(正しく入る前提)。
+    pub(super) const LOW_WRITE_GJI: Self = Self {
+        name: "low-write-gji",
+        class: "MozillaWindowClass",
+        first_write_ms: 16,
+        consonant: &[(0, 58)],
+        vowel: &[(0, 90)],
+        literal_at: None,
+        candidate: Candidate::None,
+    };
     /// 候補窓が一度出たら表示されたままの窓(対照): 2 打鍵目以降は SHOW が来ず、`LiteralDetector` の「候補窓が既に可視」
     /// ショートカット(ADR-079 の世代の突き合わせ)に入る。書き込みは閾値未満だが、猶予(20ms)の内に着く。
     pub(super) const CANDIDATE_STAYS_VISIBLE: Self = Self {
@@ -605,6 +618,7 @@ mod tests {
             Profile::TEAMS_LIKE,
             Profile::CANDIDATE_STAYS_VISIBLE,
             Profile::LATE_WRITE,
+            Profile::LOW_WRITE_GJI,
         ] {
             with_window(profile, |w| {
                 let n = 12;
@@ -626,6 +640,50 @@ mod tests {
                 );
             });
         }
+    }
+
+    /// BUG-243(issue #951): GJI の書き込みが閾値に届かない窓(サジェスト・リアルタイム変換を切った GJI の Chrome、
+    /// GJI 3.34 の Firefox)。**現状を固定するテスト**: 正しく入った文字でも毎回 `SuspectedLiteral` になる。
+    /// 最初の語だけ Backspace ×1 + 全体の再送が起き(入力中の子音を消して送り直すので、文字は崩れない)、2 語目以降は
+    /// 連続カウントが残るので諦める分岐(Backspace なし、疑いが出た VK の後ろだけを送る)になる。文字列は正しいが、
+    /// 語ごとに確認の待ち(約 313ms)が 2 回入る。誤判定そのものを減らす修正をしたら、この期待を見直す。
+    #[test]
+    fn bug_243_low_write_window_keeps_text_but_backspaces_once_on_the_first_word() {
+        with_window(Profile::LOW_WRITE_GJI, |w| {
+            w.type_cold("ko");
+            let s = w.stats();
+            assert_eq!(w.text(), "こ", "{s:?}");
+            assert_eq!(s.backspaces, 1, "最初の語は Backspace ×1 + 再送: {s:?}");
+            assert_eq!(s.escapes, 0, "{s:?}");
+            assert!(!s.runaway, "{s:?}");
+            for word in ["a", "ki", "ta", "i"] {
+                w.type_cold(word);
+            }
+            let s = w.stats();
+            assert_eq!(w.text(), "こあきたい", "{s:?}");
+            assert_eq!(
+                s.backspaces, 1,
+                "2 語目以降は諦める分岐で、Backspace は送らない(BUG-215 の修正 B): {s:?}"
+            );
+            assert_eq!(s.escapes, 0, "{s:?}");
+            assert!(!s.runaway, "{s:?}");
+        });
+    }
+
+    /// BUG-243 の望ましい挙動(未達、`#[ignore]`): 正しく入った文字には、最初の語でも Backspace・再送を起こさない。
+    /// 書き込み量以外の証拠で誤判定を減らせたら、`#[ignore]` を外す(上の現状固定テストの期待も合わせて直す)。
+    #[test]
+    #[ignore = "BUG-243: 書き込み量が閾値に届かない窓の誤判定は未修正(実機の測定が要る)"]
+    fn bug_243_low_write_window_should_not_backspace_correct_input() {
+        with_window(Profile::LOW_WRITE_GJI, |w| {
+            for word in ["ko", "a", "ki"] {
+                w.type_cold(word);
+            }
+            let s = w.stats();
+            assert_eq!(w.text(), "こあき", "{s:?}");
+            assert_eq!(s.backspaces, 0, "{s:?}");
+            assert_eq!(s.resends, 0, "{s:?}");
+        });
     }
 
     /// 証拠の経路(候補窓): Teams 型は書き込みが閾値(350B)に届かないが、候補窓の SHOW は打鍵ごとに来る。SHOW だけで
