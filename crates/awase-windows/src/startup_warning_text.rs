@@ -120,6 +120,16 @@ pub(crate) fn balloon_text(warnings: &[String]) -> String {
     text
 }
 
+/// 件数だけのバルーン通知の本文（`general.startup_warning_notify = "count"`、v2.3.0 までの形に一覧の見方を足したもの）。
+/// `count == 0` なら空文字列（呼び出し元は通知を出さない）。
+#[must_use]
+pub(crate) fn count_balloon_text(count: usize) -> String {
+    if count == 0 {
+        return String::new();
+    }
+    format!("{count}件の警告があります\n一覧: トレイのメニュー「{MENU_ITEM_NAME}」")
+}
+
 /// 一覧ダイアログの本文。警告が無ければその旨を返す。[`DIALOG_MAX_ITEMS`] 件を超える分は
 /// 「ほか M 件」とし awase.log を案内する（MessageBox が画面より縦に伸びないように）。
 #[must_use]
@@ -154,6 +164,15 @@ mod tests {
 
     fn s(v: &str) -> String {
         v.to_owned()
+    }
+
+    #[test]
+    fn count_balloon_shows_only_the_count_and_where_to_look() {
+        assert_eq!(count_balloon_text(0), "");
+        let text = count_balloon_text(3);
+        assert!(text.starts_with("3件の警告があります"));
+        assert!(text.contains(MENU_ITEM_NAME));
+        assert!(utf16_len(&text) <= BALLOON_TEXT_MAX_UTF16);
     }
 
     #[test]

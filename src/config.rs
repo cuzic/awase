@@ -48,9 +48,7 @@ pub enum KeystrokeSequencePolicy {
 
 /// 左Shift単独タップによる「IME-ON 半角英数」持続トグルをどの IME で許可するか。
 ///
-/// 既定値は `All`（MS-IME / GJI の両方で有効）。設定GUIからは `Off`/`All` の
-/// 二択チェックボックスとして操作する（`MsImeOnly` はGUIからは選べない、
-/// config.toml に残っている場合のみ有効な中間値）。
+/// 既定値は `All`（MS-IME / GJI の両方で有効）。設定GUIからは 3 択のプルダウンで選ぶ。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum HalfWidthAlnumTogglePolicy {
@@ -61,6 +59,65 @@ pub enum HalfWidthAlnumTogglePolicy {
     /// MS-IME と Google 日本語入力の両方で許可する。
     #[default]
     All,
+}
+
+/// 起動時・設定の再読み込み時の警告をトレイのバルーン通知でどう知らせるか（issue #953）。
+///
+/// どれを選んでも、警告はログとトレイメニューの「起動時の警告を見る」には残る。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum StartupWarningNotify {
+    /// 警告の内容を通知に出す（v2.4.0〜の動作）。
+    #[default]
+    Full,
+    /// 件数だけを通知に出す（v2.3.0 までの動作）。
+    Count,
+    /// 通知を出さない。
+    Off,
+}
+
+/// awase が Caps Lock を OFF にする場面（ADR-294 の回復キー・トレイの「状態をリセット」）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum CapsLockReset {
+    /// 回復キー（`keys.engine_on`・修飾付きの `keys.ime_on`）でひらがなへそろえるときと、トレイの「状態をリセット」・
+    /// 再起動の後の後始末で OFF にする（v2.4.0〜の動作）。
+    #[default]
+    RecoveryKeysAndTray,
+    /// 回復キーでひらがなへそろえるときだけ OFF にする（トレイの「状態をリセット」・再起動では触れない）。
+    RecoveryKeysOnly,
+    /// トレイの「状態をリセット」・再起動の後の後始末でだけ OFF にする。
+    TrayOnly,
+    /// awase は Caps Lock に触れない。
+    Never,
+}
+
+impl CapsLockReset {
+    /// 回復キーでひらがなへそろえるときに Caps Lock を OFF にするか。
+    #[must_use]
+    pub const fn on_recovery_key(self) -> bool {
+        matches!(self, Self::RecoveryKeysAndTray | Self::RecoveryKeysOnly)
+    }
+
+    /// トレイの「状態をリセット」（再起動の後の後始末を含む）で Caps Lock を OFF にするか。
+    #[must_use]
+    pub const fn on_tray_reset(self) -> bool {
+        matches!(self, Self::RecoveryKeysAndTray | Self::TrayOnly)
+    }
+}
+
+/// 入力中（未確定の文字があるかもしれない）に、開く方向の回復キー（`keys.engine_on`・修飾付きの `keys.ime_on`）を
+/// 押したときに IME へ書き込むか（ADR-294 決定2・決定6）。閉じる方向（`keys.ime_off`）・トレイの「状態をリセット」には効かない。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum RecoveryWhileComposing {
+    /// 1 回目は書かず、続けて押した 2 回目で書く（ADR-294 決定6、v2.4.0〜の動作）。
+    #[default]
+    SecondPress,
+    /// 1 回目で書く。未確定の文字の確定・取り消しは IME に任せる。
+    FirstPress,
+    /// 入力中は何回押しても書かない（awase の内部の状態だけそろえる）。
+    Never,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Default)]
@@ -147,6 +204,12 @@ pub struct GeneralConfig {
     pub update_check: bool,
     /// 状態依存のIMEモードキーを検出したときに警告する（ADR-192）。
     pub warn_state_dependent_mode_keys: bool,
+    /// 起動時・設定の再読み込み時の警告のバルーン通知（`full`〈既定〉/ `count` / `off`）。
+    pub startup_warning_notify: StartupWarningNotify,
+    /// awase が Caps Lock を OFF にする場面（`recovery_keys_and_tray`〈既定〉/ `recovery_keys_only` / `tray_only` / `never`）。
+    pub caps_lock_reset: CapsLockReset,
+    /// 入力中に開く方向の回復キーを押したときの IME への書き込み（`second_press`〈既定〉/ `first_press` / `never`）。
+    pub recovery_while_composing: RecoveryWhileComposing,
     /// キーボードの物理レイアウトモデル（"jis" または "us"）。
     ///
     /// .yab のパース時の列数上限チェックと、プラットフォーム層の
@@ -410,6 +473,9 @@ impl Default for GeneralConfig {
             auto_start: "enabled".to_string(),
             update_check: true,
             warn_state_dependent_mode_keys: true,
+            startup_warning_notify: StartupWarningNotify::Full,
+            caps_lock_reset: CapsLockReset::RecoveryKeysAndTray,
+            recovery_while_composing: RecoveryWhileComposing::SecondPress,
             keyboard_model: KeyboardModel::Jis,
             space_thumb_ignore_composing_guard: true,
             space_thumb_shift_literal: true,
@@ -2224,6 +2290,63 @@ engine_off_solo_triple = "VK_NONCONVERT"
         assert_eq!(config.indicator_evidence.glyph, EvidenceLevel::Observe);
         let (_, w) = config.validate();
         assert!(w.is_empty(), "{w:?}");
+    }
+
+    #[test]
+    fn test_preference_choices_default_to_current_behavior_and_parse() {
+        let config = AppConfig::from_toml_str("").unwrap();
+        assert_eq!(
+            config.general.startup_warning_notify,
+            StartupWarningNotify::Full
+        );
+        assert_eq!(
+            config.general.caps_lock_reset,
+            CapsLockReset::RecoveryKeysAndTray
+        );
+        assert_eq!(
+            config.general.recovery_while_composing,
+            RecoveryWhileComposing::SecondPress
+        );
+        let config = AppConfig::from_toml_str(
+            "[general]\nstartup_warning_notify = \"count\"\ncaps_lock_reset = \"recovery_keys_only\"\n\
+             recovery_while_composing = \"first_press\"\n",
+        )
+        .unwrap();
+        assert_eq!(
+            config.general.startup_warning_notify,
+            StartupWarningNotify::Count
+        );
+        assert_eq!(
+            config.general.caps_lock_reset,
+            CapsLockReset::RecoveryKeysOnly
+        );
+        assert_eq!(
+            config.general.recovery_while_composing,
+            RecoveryWhileComposing::FirstPress
+        );
+        let config = AppConfig::from_toml_str(
+            "[general]\nstartup_warning_notify = \"off\"\ncaps_lock_reset = \"never\"\n\
+             recovery_while_composing = \"never\"\n",
+        )
+        .unwrap();
+        assert_eq!(
+            config.general.startup_warning_notify,
+            StartupWarningNotify::Off
+        );
+        assert_eq!(config.general.caps_lock_reset, CapsLockReset::Never);
+        assert_eq!(
+            config.general.recovery_while_composing,
+            RecoveryWhileComposing::Never
+        );
+    }
+
+    #[test]
+    fn test_caps_lock_reset_scenes() {
+        use CapsLockReset::{Never, RecoveryKeysAndTray, RecoveryKeysOnly, TrayOnly};
+        assert!(RecoveryKeysAndTray.on_recovery_key() && RecoveryKeysAndTray.on_tray_reset());
+        assert!(RecoveryKeysOnly.on_recovery_key() && !RecoveryKeysOnly.on_tray_reset());
+        assert!(!TrayOnly.on_recovery_key() && TrayOnly.on_tray_reset());
+        assert!(!Never.on_recovery_key() && !Never.on_tray_reset());
     }
 
     #[test]

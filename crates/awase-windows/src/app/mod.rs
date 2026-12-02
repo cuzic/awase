@@ -122,7 +122,9 @@ impl StartupDiagnostics {
         }
     }
 
-    fn report(&self) {
+    /// `notify`（`config.general.startup_warning_notify`）: `Full` は警告の内容、`Count` は件数だけをバルーンに出す。
+    /// `Off` なら警告はログとトレイメニューの「起動時の警告を見る」にだけ残し、バルーン通知は出さない。
+    fn report(&self, notify: awase::config::StartupWarningNotify) {
         if !self.notes.is_empty() {
             tracing::info!("{} startup note(s):", self.notes.len());
             for n in &self.notes {
@@ -148,8 +150,21 @@ impl StartupDiagnostics {
             tracing::info!("同じ警告を前回すでに通知したため、トレイ通知は省略します");
             return;
         }
-        // 件数だけでなく警告そのものを出す（issue #953）。全文はトレイメニューの「起動時の警告を見る」。
-        let text = crate::startup_warning_text::balloon_text(&self.warnings);
+        // 既定は件数だけでなく警告そのものを出す（issue #953）。全文はトレイメニューの「起動時の警告を見る」。
+        let text = match notify {
+            awase::config::StartupWarningNotify::Full => {
+                crate::startup_warning_text::balloon_text(&self.warnings)
+            }
+            awase::config::StartupWarningNotify::Count => {
+                crate::startup_warning_text::count_balloon_text(self.warnings.len())
+            }
+            awase::config::StartupWarningNotify::Off => {
+                tracing::info!(
+                    "startup_warning_notify = off → トレイ通知は出さない（トレイメニューから見られる）"
+                );
+                return;
+            }
+        };
         let _ = with_app(|app| {
             app.show_tray_balloon("awase", &text);
         });
@@ -992,7 +1007,7 @@ pub(crate) fn reload_config() {
         Err(e) => tracing::warn!("Failed to rescan layouts on config reload: {e}"),
     }
 
-    diag.report();
+    diag.report(config.general.startup_warning_notify);
     tracing::info!("Config reloaded successfully");
 }
 

@@ -1767,15 +1767,22 @@ impl Runtime {
     /// (`TrayCommand::ResetState`、`tray.rs`) と同じ変換モードのマスクを使う。
     /// `focus_gen`（`Output::ime_mode_focus_gen`）は呼び出し元が起案時点で読んで渡す
     /// （ADR-086 §7-3: `ime.rs` は Runtime/Output の内部状態に依存しないため）。
+    ///
+    /// `caps_lock_off` が偽なら Caps Lock には触れない（`config.general.caps_lock_reset`。好みで切れる）。
     pub(super) fn kp_reset_to_hiragana_romaji_capsoff(
         focus_gen: crate::state::focus_gen::FocusGen,
+        caps_lock_off: bool,
     ) {
         // Caps Lock はトグル表示灯の読み取り (GetKeyState) + 条件付き SendInput のみで、
         // クロスプロセス IMM 呼び出しを含まないためフックスレッドから直接呼んで安全
         // （`is_physical_key_down`/`GetAsyncKeyState` 等、他の同期呼び出しと同水準）。
         // SAFETY: is_caps_lock_on / toggle_caps_lock は Win32 API を呼ぶのみ。
         // メインスレッド（フックスレッド）から呼んでいる。
-        if unsafe { crate::ime::is_caps_lock_on() } {
+        if !caps_lock_off {
+            tracing::info!(
+                "[ime-on-combo] caps_lock_reset が回復キーを含まない → Caps Lock には触れない"
+            );
+        } else if unsafe { crate::ime::is_caps_lock_on() } {
             unsafe { crate::ime::toggle_caps_lock() };
             tracing::info!("[ime-on-combo] IME 既に ON → Caps Lock を OFF に");
         }

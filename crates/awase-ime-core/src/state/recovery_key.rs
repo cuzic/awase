@@ -108,6 +108,30 @@ pub const fn plan_recovery(
     evidence: &CompositionEvidence,
     consecutive: bool,
 ) -> RecoveryPlan {
+    plan_recovery_with(
+        trigger,
+        evidence,
+        consecutive,
+        awase::config::RecoveryWhileComposing::SecondPress,
+    )
+}
+
+/// [`plan_recovery`] に、入力中の開く方向の回復キーの扱い（`general.recovery_while_composing`、利用者の好み）を足したもの。
+///
+/// `while_composing` が効くのはエンジン ON のキー・修飾付きの `keys.ime_on`（開く方向）で、入力中かもしれないときだけ:
+/// - `SecondPress`（既定）: 決定6 のとおり、続けて押した 2 回目で書く。
+/// - `FirstPress`: 1 回目で書く（未確定の文字の確定・取り消しは IME に任せる）。
+/// - `Never`: 何回押しても書かない（内側の回復だけ）。
+///
+/// 入力中でないときは常に書く。ひらがなキー・閉じる方向・トレイの「状態をリセット」は設定に依らない。
+#[must_use]
+pub const fn plan_recovery_with(
+    trigger: RecoveryTrigger,
+    evidence: &CompositionEvidence,
+    consecutive: bool,
+    while_composing: awase::config::RecoveryWhileComposing,
+) -> RecoveryPlan {
+    use awase::config::RecoveryWhileComposing;
     let composing = evidence.may_be_composing();
     match trigger {
         RecoveryTrigger::TrayReset => RecoveryPlan {
@@ -127,7 +151,12 @@ pub const fn plan_recovery(
         },
         RecoveryTrigger::EngineOnKey | RecoveryTrigger::ImeOnCombo => RecoveryPlan {
             inner: true,
-            ime_write: consecutive || !composing,
+            ime_write: !composing
+                || match while_composing {
+                    RecoveryWhileComposing::SecondPress => consecutive,
+                    RecoveryWhileComposing::FirstPress => true,
+                    RecoveryWhileComposing::Never => false,
+                },
             cancel_composition: false,
         },
     }
@@ -487,6 +516,58 @@ mod tests {
                 plan_recovery(RecoveryTrigger::TrayReset, &composing, consecutive),
                 plan(true, true)
             );
+        }
+    }
+
+    /// `general.recovery_while_composing`: 入力中の開く方向の回復キーだけが変わり、入力中でないとき・閉じる方向・ひらがなキー・
+    /// トレイは設定に依らない。既定（`SecondPress`）は `plan_recovery` と同じ。
+    #[test]
+    fn while_composing_policy_changes_only_opening_keys_while_composing() {
+        use awase::config::RecoveryWhileComposing::{FirstPress, Never, SecondPress};
+        let composing = CompositionEvidence {
+            tracked_stage: Stage::Typing,
+            ..ev()
+        };
+        let triggers = [
+            RecoveryTrigger::EngineOnKey,
+            RecoveryTrigger::ImeOnCombo,
+            RecoveryTrigger::ImeOffCombo,
+            RecoveryTrigger::HiraganaKey,
+            RecoveryTrigger::TrayReset,
+        ];
+        for t in triggers {
+            for e in [ev(), composing] {
+                for consecutive in [false, true] {
+                    assert_eq!(
+                        plan_recovery_with(t, &e, consecutive, SecondPress),
+                        plan_recovery(t, &e, consecutive),
+                        "既定は従来と同じ: {t:?} consecutive={consecutive}"
+                    );
+                    let opening = matches!(
+                        t,
+                        RecoveryTrigger::EngineOnKey | RecoveryTrigger::ImeOnCombo
+                    );
+                    if !opening || !e.may_be_composing() {
+                        for p in [FirstPress, Never] {
+                            assert_eq!(
+                                plan_recovery_with(t, &e, consecutive, p),
+                                plan_recovery(t, &e, consecutive),
+                                "{t:?} {p:?} は設定に依らない"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        for t in [RecoveryTrigger::EngineOnKey, RecoveryTrigger::ImeOnCombo] {
+            for consecutive in [false, true] {
+                assert!(plan_recovery_with(t, &composing, consecutive, FirstPress).ime_write);
+                assert!(!plan_recovery_with(t, &composing, consecutive, Never).ime_write);
+                assert!(!plan_recovery_with(t, &composing, consecutive, Never).cancel_composition);
+                assert!(
+                    !plan_recovery_with(t, &composing, consecutive, FirstPress).cancel_composition
+                );
+            }
         }
     }
 
