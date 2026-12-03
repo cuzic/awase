@@ -16,7 +16,7 @@
 use super::Runtime;
 use crate::hook;
 use crate::state::recovery_key::{
-    plan_mode_write, plan_recovery, CompositionEvidence, ModeWriteFacts, RecoveryPlan,
+    plan_mode_write, plan_recovery_with, CompositionEvidence, ModeWriteFacts, RecoveryPlan,
     RecoveryTrigger,
 };
 
@@ -33,13 +33,22 @@ impl Runtime {
     }
 
     /// 回復の計画（証拠を集めて核を呼ぶだけ）。`consecutive` は回復キーを続けて押した 2 回目以降か（決定6）。
+    /// 入力中の開く方向の回復キーの扱いは利用者の設定（`general.recovery_while_composing`）。
     pub(super) fn recovery_plan(
         &self,
         trigger: RecoveryTrigger,
         consecutive: bool,
     ) -> (RecoveryPlan, CompositionEvidence) {
         let evidence = self.recovery_composition_evidence();
-        (plan_recovery(trigger, &evidence, consecutive), evidence)
+        (
+            plan_recovery_with(
+                trigger,
+                &evidence,
+                consecutive,
+                self.recovery_while_composing,
+            ),
+            evidence,
+        )
     }
 
     /// 回復キーが入力モードの belief をかなへ上書きしてよいか（決定4′。閉の GJI が英数を保持すると分かっているときは偽）。
@@ -113,7 +122,8 @@ impl Runtime {
 
     /// awase が持つ回復キーの、ひらがなへの書き込み（入力中でないときだけ呼ぶ）。開は Engine の `SetOpen` が別に送る。
     ///
-    /// - IMC の読み書き（NATIVE|FULLSHAPE|ROMAN、KATAKANA を落とす、Caps Lock OFF）: 既存の Ctrl+変換 のリセット
+    /// - IMC の読み書き（NATIVE|FULLSHAPE|ROMAN、KATAKANA を落とす、Caps Lock OFF〈`general.caps_lock_reset` が回復キーを含まなければ
+    ///   Caps Lock には触れない〉）: 既存の Ctrl+変換 のリセット
     ///   （`kp_reset_to_hiragana_romaji_capsoff`）をそのまま使う。以前は既定のコンボ（Ctrl+変換）の一致だけで呼んでいた。
     /// - IME 自身のひらがなキー（scan 付き VK_DBE_HIRAGANA）: 開いていた IME で、そのキーがかなへ SET すると分かるときだけ
     ///   （[`plan_mode_write`]。IMM が効かない窓〈TSF ネイティブ・Imm32Unavailable〉で効く経路）。
@@ -142,6 +152,7 @@ impl Runtime {
         if plan.imc {
             Self::kp_reset_to_hiragana_romaji_capsoff(
                 self.platform.output.ime_mode_focus_gen.get(),
+                self.caps_lock_reset.on_recovery_key(),
             );
         }
         if plan.hiragana_key {
@@ -175,11 +186,18 @@ impl Runtime {
     ) {
         // Caps Lock を解除する（2 つの入口〈トレイの「状態をリセット」・再起動の後の新しいプロセス〉で共有する。PR #968 の
         // レビュー: 以前は `handle_wm_command` の分岐の中にあり、再起動の経路では解除されなかった）。
+        // `general.caps_lock_reset` がトレイを含まない（`recovery_keys_only`・`never`）なら触れない（利用者の好み）。
         // SAFETY: Win32 の `GetKeyState`・`SendInput` を呼ぶだけ。メインスレッドから呼んでいる。
-        unsafe {
-            if crate::ime::is_caps_lock_on() {
-                crate::ime::toggle_caps_lock();
+        if self.caps_lock_reset.on_tray_reset() {
+            unsafe {
+                if crate::ime::is_caps_lock_on() {
+                    crate::ime::toggle_caps_lock();
+                }
             }
+        } else {
+            tracing::info!(
+                "[recovery-key] caps_lock_reset がトレイを含まない → Caps Lock には触れない"
+            );
         }
         let plan = self.recovery_tray_plan(ime_target.map_or(0, |h| h.0 as isize));
         self.recovery_from_tray(plan, ime_target);

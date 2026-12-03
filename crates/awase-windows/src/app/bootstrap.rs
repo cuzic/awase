@@ -810,6 +810,7 @@ pub(super) fn initialize_app(
     let _ = with_app(|app| {
         app.set_keyboard_model(config.general.keyboard_model);
         app.set_update_check_enabled(config.general.update_check);
+        app.set_recovery_preferences(&config.general);
         // `use_learned_keymap_table`(ADR-195 段階4 の opt-out)と ADR-209 の設定は、起動時にも反映する
         // （`apply_config_update`は再読込でしか通らず、起動時は既定の true のままだった）。
         app.set_use_learned_keymap_table(config.general.use_learned_keymap_table);
@@ -1313,7 +1314,7 @@ pub(super) fn run_all() -> Result<()> {
     let _engine_window_guard = crate::runtime::engine_window::create_engine_window()?;
     let (hook_guard, _toggle_hotkey_guard, _app_override_hotkey_guard) =
         install_hooks_and_hotkeys_validated(&config, &mut diag)?;
-    diag.report();
+    diag.report(config.general.startup_warning_notify);
 
     tracing::info!("Hook installed. Running message loop...");
     // SAFETY: GetCurrentThreadId always succeeds and has no preconditions.

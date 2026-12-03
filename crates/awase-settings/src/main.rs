@@ -2604,6 +2604,26 @@ impl SettingsApp {
                  送信しません（接続元IPアドレスはCloudflareの標準アクセスログに記録されます）。\n\
                  OFFにすると一切通信しません。"
             );
+        {
+            use awase::config::StartupWarningNotify;
+            choice_combo(
+                ui,
+                "startup_warning_notify",
+                "起動時の警告の通知（既定: 内容を通知）:",
+                "起動時や設定の再読み込み時に、設定ファイル・配列ファイルの問題などの警告があったときの知らせ方です。\n\
+                 内容を通知（既定）: トレイのバルーン通知に警告の内容（先頭の数件）を出します。\n\
+                 件数だけ通知: 「N件の警告があります」とだけ出します（v2.3.0 までの形）。\n\
+                 通知しない: 通知は出しません。\n\
+                 どれを選んでも、警告はトレイメニューの「起動時の警告を見る」とログで確認できます。\n\
+                 同じ警告が続くときは 2 回目からは通知しません（「通知しない」の間に出た警告は通知済みにしないので、戻した後の起動や再読み込みで通知します）。",
+                &mut self.config.general.startup_warning_notify,
+                &[
+                    (StartupWarningNotify::Full, "内容を通知"),
+                    (StartupWarningNotify::Count, "件数だけ通知"),
+                    (StartupWarningNotify::Off, "通知しない"),
+                ],
+            );
+        }
         let keyboard_model_hover = "物理キーボードの配列です。\n\
                  JIS: 無変換/変換キーが物理的に存在する日本語キーボード。\n\
                  US: ANSI 104キー配列。無変換/変換キーが無いため、\n\
@@ -2933,6 +2953,53 @@ impl SettingsApp {
             "IME を OFF にそろえるキーの組み合わせです（モードずれの補正用）。\n押すたびに IME を OFF の状態にそろえます。通常の IME 切替は IME 側のキー設定で行ってください。",
             &mut self.status,
         );
+        {
+            use awase::config::{CapsLockReset, RecoveryWhileComposing};
+            choice_combo(
+                ui,
+                "recovery_while_composing",
+                "入力中に ON にそろえるキーを押したとき（既定: 2 回目で書き込む）:",
+                "未確定の文字があるかもしれないときに、「IME を強制的に ON にそろえるキー」（既定 Ctrl+変換）や\n\
+                 上級者向け設定の「親指シフト入力にする」キー（既定 Ctrl+Shift+変換）を押したときの動作です。\n\
+                 どれを選んでも、awase の内部の状態（親指シフトの ON・半角英数トグルの解除など）は 1 回目でそろえます。\n\
+                 2 回目で書き込む（既定）: 1 回目は IME に書き込まず、続けてもう 1 回押すと IME を ON・ひらがなにします。\n\
+                 打ちかけの文字を誤って確定・消去しないための動作です。\n\
+                 1 回目で書き込む: 1 回で IME を ON・ひらがなにします。未確定の文字が確定されたり消えたりすることがあります。\n\
+                 書き込まない: 入力中は何回押しても IME には書き込みません。確定してから押し直してください。\n\
+                 「OFF にそろえるキー」とトレイの「状態をリセット」は、この設定によらず 1 回で書き込みます。",
+                &mut self.config.general.recovery_while_composing,
+                &[
+                    (RecoveryWhileComposing::SecondPress, "2 回目で書き込む"),
+                    (RecoveryWhileComposing::FirstPress, "1 回目で書き込む"),
+                    (RecoveryWhileComposing::Never, "書き込まない"),
+                ],
+            );
+            choice_combo(
+                ui,
+                "caps_lock_reset",
+                "Caps Lock を OFF にする場面（既定: そろえるキーと状態をリセット）:",
+                "awase が Caps Lock を自動で OFF にする場面です（Caps Lock が ON のままだと英字が大文字で入力されます）。\n\
+                 そろえるキーと状態をリセット（既定）: 「IME を強制的に ON にそろえるキー」（既定 Ctrl+変換）・\n\
+                 「親指シフト入力にする」キー（既定 Ctrl+Shift+変換）で IME をひらがなにそろえるときと、\n\
+                 トレイの「状態をリセット」「再起動」の後始末で OFF にします。\n\
+                 そろえるキーだけ: そろえるキーで IME をひらがなにそろえるときだけ OFF にします。\n\
+                 トレイの「状態をリセット」「再起動」では Caps Lock を変えません。\n\
+                 状態をリセットだけ: トレイの「状態をリセット」「再起動」のときだけ OFF にします。\n\
+                 触れない: awase は Caps Lock を自動では変えません。Caps Lock を自分で管理したい場合に選びます。\n\
+                 入力中で IME への書き込みを見送ったときは、どれを選んでも Caps Lock は変えません。\n\
+                 トレイメニューの「Caps Lock」項目は、この設定によらず使えます。",
+                &mut self.config.general.caps_lock_reset,
+                &[
+                    (
+                        CapsLockReset::RecoveryKeysAndTray,
+                        "そろえるキーと状態をリセット",
+                    ),
+                    (CapsLockReset::RecoveryKeysOnly, "そろえるキーだけ"),
+                    (CapsLockReset::TrayOnly, "状態をリセットだけ"),
+                    (CapsLockReset::Never, "触れない"),
+                ],
+            );
+        }
         combo_key_list_ui(
             ui,
             "IME ON/OFF トグル",
@@ -3659,6 +3726,18 @@ impl SettingsApp {
     /// 適用されないため）は撤去し、ADR-195の学習ウィザードだけをタブの最上段に置く。
     fn tab_calibration(&mut self, ui: &mut egui::Ui) {
         ui.heading("IMEキー学習");
+        ui.checkbox(
+            &mut self.config.general.use_learned_keymap_table,
+            "学習結果を使う（既定: ON）",
+        )
+        .on_hover_text(
+            "「このキーを押すと IME がどうなるか」の予測に、ここで学習した結果を使うかどうかです。\n\
+             ON（既定）: 学習結果があり検証を通っていれば、それを内蔵の表より優先して使います。\n\
+             学習結果がまだ無いときは、ON でも内蔵の表を使います。\n\
+             OFF: 学習結果があっても使わず、常に内蔵の表（IME の設定ファイル・レジストリからの判断を含む）を使います。\n\
+             学習結果が実際の IME の動きと合わないと感じたときの切り分けに使えます。学習結果のファイルは消しません。",
+        );
+        ui.add_space(8.0);
         self.keymap_learn_wizard_ui(ui);
     }
 
@@ -4321,7 +4400,7 @@ impl SettingsApp {
              して使う場合など）のみ OFF にしてください。",
         );
         ui.add_space(4.0);
-        half_width_alnum_toggle_checkbox(ui, &mut self.config.general.half_width_alnum_toggle);
+        half_width_alnum_toggle_combo(ui, &mut self.config.general.half_width_alnum_toggle);
         ui.add_space(4.0);
         keystroke_sequence_checkbox(ui, &mut self.config.general.keystroke_sequence);
         ui.add_space(8.0);
@@ -5178,22 +5257,56 @@ fn enum_toggle_checkbox<T: Copy + PartialEq>(
     }
 }
 
-fn half_width_alnum_toggle_checkbox(
+fn half_width_alnum_toggle_combo(
     ui: &mut egui::Ui,
     policy: &mut awase::config::HalfWidthAlnumTogglePolicy,
 ) {
-    enum_toggle_checkbox(
+    use awase::config::HalfWidthAlnumTogglePolicy;
+    choice_combo(
         ui,
+        "half_width_alnum_toggle",
+        "左Shift単独タップで半角英数（既定: 両方の IME で使う）:",
+        "左Shiftキーを他のキーを介さずに単独でタップすると、IME を ON にしたまま半角英数入力に\n\
+         切り替わる機能です（もう一度タップ、または右Shiftタップで解除）。\n\
+         両方の IME で使う（既定）: Microsoft IME と Google 日本語入力（Mozc を含む）の両方で使います。\n\
+         Microsoft IME だけ: Microsoft IME のときだけ使います（v2.1.0 までの既定）。\n\
+         Google 日本語入力では左Shiftの単独タップは何もしません。\n\
+         使わない: この機能全体を止めます。左Shiftの単独タップは何もしません。",
         policy,
-        awase::config::HalfWidthAlnumTogglePolicy::All,
-        awase::config::HalfWidthAlnumTogglePolicy::Off,
-        "左Shift単独タップで半角英数トグルを有効にする",
-        "ONにすると: 左Shiftキーを他のキーを介さずに単独でタップすると、\n\
-         IMEをONにしたまま半角英数入力に切り替わります（もう一度タップ、\n\
-         または右Shiftタップで解除）。MS-IME・Google 日本語入力の\n\
-         両方で有効になります（実機ソーク中の機能、BUG-25 参照）。\n\
-         OFFにすると: この機能全体を無効化します。",
+        &[
+            (HalfWidthAlnumTogglePolicy::All, "両方の IME で使う"),
+            (HalfWidthAlnumTogglePolicy::MsImeOnly, "Microsoft IME だけ"),
+            (HalfWidthAlnumTogglePolicy::Off, "使わない"),
+        ],
     );
+}
+
+/// 少数の選択肢から 1 つを選ぶプルダウン（3〜4 択の設定用）。`label` には既定値を書き、`hover` には選択肢ごとの動作を書く。
+/// `choices` に無い値（config.toml に手で書いた値など）は、選び直すまでそのまま残す。
+fn choice_combo<T: Copy + PartialEq>(
+    ui: &mut egui::Ui,
+    id: &str,
+    label: &str,
+    hover: &str,
+    value: &mut T,
+    choices: &[(T, &str)],
+) {
+    ui.horizontal(|ui| {
+        ui.label(label).on_hover_text(hover);
+        let selected = choices
+            .iter()
+            .find(|(v, _)| v == value)
+            .map_or("（その他）", |(_, name)| *name);
+        egui::ComboBox::from_id_salt(id)
+            .selected_text(selected)
+            .show_ui(ui, |ui| {
+                for (v, name) in choices {
+                    ui.selectable_value(value, *v, *name).on_hover_text(hover);
+                }
+            })
+            .response
+            .on_hover_text(hover);
+    });
 }
 
 /// 打鍵列機能（`.yab` の `CtrlChord`/`InlineSequence`/`MacroRef`、ADR-115）の

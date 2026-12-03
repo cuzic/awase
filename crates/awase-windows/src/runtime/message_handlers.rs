@@ -1145,17 +1145,19 @@ pub(crate) unsafe fn handle_wm_app_tray(hwnd: HWND, lparam: LPARAM) {
         hwnd,
         lparam.0
     );
-    let (layout_names, current_layout_name, kana_lock_warned, update_check_enabled): (
-        Vec<String>,
-        String,
-        bool,
-        bool,
-    ) = with_app_ref(|app| {
+    let (
+        layout_names,
+        current_layout_name,
+        kana_lock_warned,
+        update_check_enabled,
+        reset_turns_caps_off,
+    ): (Vec<String>, String, bool, bool, bool) = with_app_ref(|app| {
         (
             app.layouts.iter().map(|e| e.name.clone()).collect(),
             app.platform.tray.current_layout_name().to_string(),
             app.platform.tray.kana_lock_warned(),
             app.update_check_enabled,
+            app.caps_lock_reset().on_tray_reset(),
         )
     })
     .unwrap_or_default();
@@ -1167,6 +1169,7 @@ pub(crate) unsafe fn handle_wm_app_tray(hwnd: HWND, lparam: LPARAM) {
         crate::is_elevated(),
         kana_lock_warned,
         update_check_enabled,
+        reset_turns_caps_off,
     );
 }
 

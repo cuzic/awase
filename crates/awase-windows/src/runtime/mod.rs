@@ -408,6 +408,10 @@ pub struct Runtime {
     keyboard_model: awase::scanmap::KeyboardModel,
     /// トレイ右クリック時の更新確認を有効にするか。
     pub(crate) update_check_enabled: bool,
+    /// awase が Caps Lock を OFF にする場面（`config.general.caps_lock_reset`、既定は回復キーとトレイの両方）。
+    caps_lock_reset: awase::config::CapsLockReset,
+    /// 入力中の開く方向の回復キーの書き込み（`config.general.recovery_while_composing`、既定は続けて 2 回目で書く）。
+    recovery_while_composing: awase::config::RecoveryWhileComposing,
     /// OS かな入力ロック検知の通知ヒステリシス。
     kana_lock_hysteresis: KanaLockHysteresis,
     /// hook watchdog が「フック詰まり」を検知した時点でサンプリングした
@@ -1494,6 +1498,8 @@ impl Runtime {
             msime_key_assignment_warned: None,
             keyboard_model: awase::scanmap::KeyboardModel::default(),
             update_check_enabled: true,
+            caps_lock_reset: awase::config::CapsLockReset::RecoveryKeysAndTray,
+            recovery_while_composing: awase::config::RecoveryWhileComposing::SecondPress,
             kana_lock_hysteresis: KanaLockHysteresis::new(),
             watchdog_kana_edge: None,
             drift_giveup_notified_this_focus: false,
@@ -1534,6 +1540,20 @@ impl Runtime {
 
     pub(crate) const fn set_update_check_enabled(&mut self, enabled: bool) {
         self.update_check_enabled = enabled;
+    }
+
+    /// 回復キー・トレイの「状態をリセット」の好み（`caps_lock_reset`・`recovery_while_composing`）を反映する。
+    pub(crate) const fn set_recovery_preferences(
+        &mut self,
+        general: &awase::config::GeneralConfig,
+    ) {
+        self.caps_lock_reset = general.caps_lock_reset;
+        self.recovery_while_composing = general.recovery_while_composing;
+    }
+
+    /// awase が Caps Lock を OFF にする場面（トレイの「状態をリセット」の項目名がこれに合わせる）。
+    pub(crate) const fn caps_lock_reset(&self) -> awase::config::CapsLockReset {
+        self.caps_lock_reset
     }
 
     pub(crate) const fn set_warn_state_dependent_mode_keys(&mut self, enabled: bool) {
@@ -2143,6 +2163,7 @@ impl Runtime {
         self.set_belief_v2(config.general.belief_v2);
         self.set_keyboard_model(config.general.keyboard_model);
         self.set_update_check_enabled(config.general.update_check);
+        self.set_recovery_preferences(&config.general);
         self.set_warn_state_dependent_mode_keys(config.general.warn_state_dependent_mode_keys);
         self.set_hook_self_heal_enabled(config.diagnostics.hook_self_heal);
         self.set_half_width_alnum_toggle_policy(config.general.half_width_alnum_toggle);

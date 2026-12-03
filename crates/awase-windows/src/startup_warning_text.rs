@@ -120,6 +120,45 @@ pub(crate) fn balloon_text(warnings: &[String]) -> String {
     text
 }
 
+/// 件数だけのバルーン通知の本文（`general.startup_warning_notify = "count"`、v2.3.0 までの形に一覧の見方を足したもの）。
+/// `count == 0` なら空文字列（呼び出し元は通知を出さない）。
+#[must_use]
+pub(crate) fn count_balloon_text(count: usize) -> String {
+    if count == 0 {
+        return String::new();
+    }
+    format!("{count}件の警告があります\n一覧: トレイのメニュー「{MENU_ITEM_NAME}」")
+}
+
+/// 起動時の警告のバルーン通知を出すかの判断（`app::StartupDiagnostics::report` の核）。
+///
+/// `last_notified` は直近にバルーンで **実際に出した** 警告の一覧。同じ警告が続くときは 2 回目から出さない
+/// （ADR-201 決定2）。`Off` は何も出さないので `last_notified` を更新しない — 更新すると、`Off` の間に出た警告を
+/// 「通知済み」とみなし、`Full`/`Count` に戻した後の同じ警告が一度も通知されないままになる（PR #970 レビュー）。
+/// 警告が無くなったら `last_notified` を空にし、同じ警告が再び出たときに通知する。
+/// 戻り値は出すバルーンの本文（出さないなら `None`）。
+#[must_use]
+pub(crate) fn balloon_to_show(
+    last_notified: &mut Vec<String>,
+    warnings: &[String],
+    notify: awase::config::StartupWarningNotify,
+) -> Option<String> {
+    use awase::config::StartupWarningNotify;
+    if warnings.is_empty() {
+        last_notified.clear();
+        return None;
+    }
+    if notify == StartupWarningNotify::Off || last_notified.as_slice() == warnings {
+        return None;
+    }
+    last_notified.clear();
+    last_notified.extend_from_slice(warnings);
+    Some(match notify {
+        StartupWarningNotify::Count => count_balloon_text(warnings.len()),
+        StartupWarningNotify::Full | StartupWarningNotify::Off => balloon_text(warnings),
+    })
+}
+
 /// 一覧ダイアログの本文。警告が無ければその旨を返す。[`DIALOG_MAX_ITEMS`] 件を超える分は
 /// 「ほか M 件」とし awase.log を案内する（MessageBox が画面より縦に伸びないように）。
 #[must_use]
@@ -154,6 +193,15 @@ mod tests {
 
     fn s(v: &str) -> String {
         v.to_owned()
+    }
+
+    #[test]
+    fn count_balloon_shows_only_the_count_and_where_to_look() {
+        assert_eq!(count_balloon_text(0), "");
+        let text = count_balloon_text(3);
+        assert!(text.starts_with("3件の警告があります"));
+        assert!(text.contains(MENU_ITEM_NAME));
+        assert!(utf16_len(&text) <= BALLOON_TEXT_MAX_UTF16);
     }
 
     #[test]
@@ -270,5 +318,31 @@ mod tests {
     #[test]
     fn menu_label_has_count() {
         assert_eq!(menu_label(1), "⚠ 起動時の警告を見る（1件）");
+    }
+
+    #[test]
+    fn balloon_to_show_skips_repeats_and_off_does_not_mark_as_notified() {
+        use awase::config::StartupWarningNotify::{Count, Full, Off};
+        let w = vec!["警告A".to_string()];
+        let mut last = Vec::new();
+        // 既定（Full）: 1 回目は出す、同じ警告の 2 回目は出さない（従来どおり）。
+        assert_eq!(balloon_to_show(&mut last, &w, Full), Some(balloon_text(&w)));
+        assert_eq!(balloon_to_show(&mut last, &w, Full), None);
+        // 警告が無くなれば記録を消し、同じ警告が再び出たら通知する。
+        assert_eq!(balloon_to_show(&mut last, &[], Full), None);
+        assert!(last.is_empty());
+        assert_eq!(
+            balloon_to_show(&mut last, &w, Count),
+            Some(count_balloon_text(1))
+        );
+
+        // Off の間に出た警告は通知済みにしない: Full に戻したら同じ警告でも出す。
+        let mut last = Vec::new();
+        assert_eq!(balloon_to_show(&mut last, &w, Off), None);
+        assert!(last.is_empty());
+        assert_eq!(balloon_to_show(&mut last, &w, Full), Some(balloon_text(&w)));
+        // 通知済みの警告は Off にしても記録が残り、Full に戻しても繰り返さない。
+        assert_eq!(balloon_to_show(&mut last, &w, Off), None);
+        assert_eq!(balloon_to_show(&mut last, &w, Full), None);
     }
 }
