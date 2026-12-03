@@ -177,18 +177,25 @@ pub fn probe_custom_keymap_without_prediction() -> bool {
 }
 
 /// 呼び出し元スレッドの TIP（GJI / Microsoft IME 本体 / それ以外）から、awase.exe の読込が使うのと同じ
-/// 「今のキーマップの指紋」を求める(ブロックしうる: COM・`config1.db`・レジストリ読み込み)。
+/// 「今のキーマップの指紋」を、学習結果の持ち主の鍵(ADR-296)と一緒に求める(ブロックしうる: COM・`config1.db`・レジストリ読み込み)。
 /// 呼び出し元スレッドでSTAを初期化する。TIP を同定できなかったときは`None`（呼び出し側は
 /// 指紋の照合を省く）。設定画面が学習表の採否を awase.exe と同じ`validate_and_convert`で
 /// 判定するための入力で、フォーカス先アプリの IME ではなく**設定画面自身のスレッド**の TIP で
 /// 決まる近似（ADR196-T4、俯瞰レビュー A-2 条件4・6）。
 #[must_use]
-pub fn probe_current_fingerprint() -> Option<awase_keymap_learn::staleness::FingerprintProbe> {
+pub fn probe_current_ime() -> Option<(
+    Option<awase_keymap_learn::store::ImeKey>,
+    awase_keymap_learn::staleness::FingerprintProbe,
+)> {
     use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
 
     let initialized = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok() };
-    let tip = awase_windows::tsf::query_tip_identity_on_current_sta();
-    let probe = tip.map(awase_windows::key_effect_io::current_fingerprint_probe);
+    let probe = awase_windows::tsf::query_active_ime_on_current_sta().map(|(tip, key)| {
+        (
+            key,
+            awase_windows::key_effect_io::current_fingerprint_probe(tip),
+        )
+    });
     if initialized {
         unsafe { CoUninitialize() };
     }

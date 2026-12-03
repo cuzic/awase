@@ -73,6 +73,9 @@ pub enum NeedsConfirmationReason {
     /// Microsoft IME本体は独立ウォークでの採点実績が無く、95%基準の妥当性が
     /// 未検証（決定1a）。
     UnverifiedMsImeNative,
+    /// キー設定を読めない IME(ATOK 等、指紋方式なし)で測った(ADR-296)。設定を変えても自動では
+    /// 気づけないので、自動では採用しない。
+    KeymapNotReadable,
 }
 
 /// 表全体の採否判定（決定1a・1b-8・1e）。
@@ -262,8 +265,8 @@ impl std::fmt::Display for AdoptRejected {
 /// 学習側の書き込み前ゲート: 指紋を計算できなかった([`FingerprintProbe::Unavailable`])のに
 /// `Accepted`/`NeedsConfirmation`のまま表を書くと、指紋`None`の表が採用対象になって
 /// 陳腐化検出で永久に保護されない。そこで`Rejected(FingerprintUnavailable)`に落とす。
-/// 既に`Rejected`なら理由を上書きしない。`NotSupported`(指紋方式の無いIME)・`Computed`は
-/// そのまま返す。
+/// 既に`Rejected`なら理由を上書きしない。`NotSupported`(指紋方式の無いIME)の`Accepted`は
+/// `NeedsConfirmation(KeymapNotReadable)`に下げる(ADR-296)。`Computed`はそのまま返す。
 #[must_use]
 pub const fn gate_on_fingerprint(
     judgement: TableJudgement,
@@ -273,6 +276,9 @@ pub const fn gate_on_fingerprint(
         (TableJudgement::Rejected(_), _) => judgement,
         (_, FingerprintProbe::Unavailable) => {
             TableJudgement::Rejected(RejectedReason::FingerprintUnavailable)
+        }
+        (TableJudgement::Accepted, FingerprintProbe::NotSupported) => {
+            TableJudgement::NeedsConfirmation(NeedsConfirmationReason::KeymapNotReadable)
         }
         _ => judgement,
     }
@@ -596,15 +602,23 @@ mod tests {
     fn gate_keeps_existing_rejection_reason_and_passes_other_probes() {
         let low = TableJudgement::Rejected(RejectedReason::LowAccuracy);
         assert_eq!(gate_on_fingerprint(low, FingerprintProbe::Unavailable), low);
-        for probe in [
-            FingerprintProbe::NotSupported,
-            FingerprintProbe::Computed(crate::persist::Fingerprint(1, 2)),
-        ] {
-            assert_eq!(
-                gate_on_fingerprint(TableJudgement::Accepted, probe),
-                TableJudgement::Accepted
-            );
-        }
+        let computed = FingerprintProbe::Computed(crate::persist::Fingerprint(1, 2));
+        assert_eq!(
+            gate_on_fingerprint(TableJudgement::Accepted, computed),
+            TableJudgement::Accepted
+        );
+    }
+
+    /// 指紋方式の無い IME(ATOK 等)の結果は、自己検証に通っても自動では採用しない(ADR-296)。
+    #[test]
+    fn gate_never_auto_accepts_an_ime_whose_keymap_cannot_be_read() {
+        let gate = |j| gate_on_fingerprint(j, FingerprintProbe::NotSupported);
+        assert_eq!(
+            gate(TableJudgement::Accepted),
+            TableJudgement::NeedsConfirmation(NeedsConfirmationReason::KeymapNotReadable)
+        );
+        let low = TableJudgement::Rejected(RejectedReason::LowAccuracy);
+        assert_eq!(gate(low), low);
     }
 
     #[test]

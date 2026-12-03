@@ -35,6 +35,7 @@ pub mod rng;
 pub mod sample_models;
 pub mod sim;
 pub mod staleness;
+pub mod store;
 pub mod strategy;
 pub mod table;
 pub mod verify;

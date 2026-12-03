@@ -9,13 +9,12 @@ mod app {
     use awase_keymap_learn::exec::{Executor, ImeDriver, ReadPolicy, Stats};
     use awase_keymap_learn::graph::Prior;
     use awase_keymap_learn::judgement::{
-        adopt_needs_confirmation, combine, gate_on_fingerprint, judge_self_verification,
-        AdoptRejected, ReconciliationSummary, ScoredVerification, TableJudgement,
-        ACCURACY_THRESHOLD, DEGENERATION_THRESHOLD, MIN_PREDICTED_STEPS,
-        SYSTEMATIC_MISMATCH_THRESHOLD,
+        combine, gate_on_fingerprint, judge_self_verification, AdoptRejected,
+        ReconciliationSummary, ScoredVerification, TableJudgement, ACCURACY_THRESHOLD,
+        DEGENERATION_THRESHOLD, MIN_PREDICTED_STEPS, SYSTEMATIC_MISMATCH_THRESHOLD,
     };
     use awase_keymap_learn::model::KeyId;
-    use awase_keymap_learn::persist::{from_json, LoadError, PersistedCell, PersistedTable};
+    use awase_keymap_learn::persist::{LoadError, PersistedCell, PersistedTable};
     use awase_keymap_learn::remeasure::{
         reconcile_with_bundled, MismatchedTarget, RemeasureParams,
     };
@@ -26,6 +25,7 @@ mod app {
     use awase_keymap_learn::rng::Rng;
     use awase_keymap_learn::sample_models::{atok_like, atok_like_with_modes};
     use awase_keymap_learn::staleness::{self, FingerprintProbe};
+    use awase_keymap_learn::store::{AdoptError, ImeKey, TableStore};
     use awase_keymap_learn::strategy::{revisit_nondeterministic, run, Req, Strategy};
     use awase_keymap_learn::table::Table;
     use awase_keymap_learn::verify::{
@@ -37,9 +37,10 @@ mod app {
     use awase_keymap_learn_win::reconvert_cells::blank_idle_reconvert_predictions;
     use awase_keymap_learn_win::settle_tuning::SettleTuning;
     use awase_keymap_learn_win::RealImeDriver;
-    use awase_windows::key_effect_io::current_fingerprint_probe;
+    use awase_windows::key_effect_io::{current_fingerprint_probe, read_table_store};
     use awase_windows::state::ime_kind::TipIdentity;
     use awase_windows::state::key_effect_predictor::TableKey;
+    use awase_windows::state::key_effect_runtime::RejectReason;
     use std::cell::{Cell, RefCell};
     use std::rc::Rc;
 
@@ -305,8 +306,12 @@ mod app {
     /// C-4/C-9対応: `judgement`が`Accepted`なら本体(`keymap-learn-table.json`)へ、
     /// それ以外は[`last_attempt_file_path`]へ書く。
     ///
+    /// 本体は`ime`の表だけを置き換え、ほかの IME の学習結果は残す。退避ファイルは直近の1回分だけを、
+    /// どの IME のものかを付けて持つ(ADR-296)。
+    ///
     /// 戻り値は(書き込もうとしたセル数, 書き込み結果)。
     fn persist_judged_table(
+        ime: ImeKey,
         cells: Vec<PersistedCell>,
         verification: ScoredVerification,
         judgement: TableJudgement,
@@ -330,16 +335,37 @@ mod app {
         let write_result = path_resolver()
             .ok_or_else(|| "config.tomlが見つからないため書き込み先を決められない".to_string())
             .and_then(|path| {
-                persisted
-                    .to_json()
-                    .map_err(|e| format!("表のシリアライズに失敗: {e}"))
-                    .map(|json| (path, json))
-            })
-            .and_then(|(path, json)| {
-                awase::fs_atomic::write_atomic(&path, json.as_bytes())
+                let mut store = if judgement == TableJudgement::Accepted {
+                    load_store_for_update(&path)
+                        .map_err(|e| format!("{}を読めない: {e}", path.display()))?
+                } else {
+                    TableStore::default()
+                };
+                store
+                    .set(ime, &persisted)
+                    .map_err(|e| format!("表のシリアライズに失敗: {e}"))?;
+                write_store(&path, &store)
                     .map_err(|e| format!("{}への書き込みに失敗: {e:#}", path.display()))
             });
         (cell_count, write_result)
+    }
+
+    /// 書き換える前の学習結果(全 IME 分)を読む。無い・空・壊れている(中身を使えない)なら空から始める。
+    /// 読み取りに失敗した・新しい版の awase が書いたファイルなら、ほかの IME の結果を消さないよう`Err`。
+    fn load_store_for_update(path: &std::path::Path) -> Result<TableStore, RejectReason> {
+        match read_table_store(path) {
+            Ok(store) => Ok(store),
+            Err(RejectReason::NotFound) => Ok(TableStore::default()),
+            Err(reason @ (RejectReason::Parse | RejectReason::TooLarge)) => {
+                eprintln!("{}を読めないため作り直します: {reason}", path.display());
+                Ok(TableStore::default())
+            }
+            Err(reason) => Err(reason),
+        }
+    }
+
+    fn write_store(path: &std::path::Path, store: &TableStore) -> anyhow::Result<()> {
+        awase::fs_atomic::write_atomic(path, store.to_json()?.as_bytes())
     }
 
     /// 判定書き換えモードの失敗理由。`code()`は標準出力の`reason=`欄へ載せる
@@ -351,10 +377,11 @@ mod app {
     #[derive(Debug)]
     enum AdoptFailure {
         NoConfig,
-        ReadFailed(std::path::PathBuf, std::io::Error),
-        ParseFailed(LoadError),
+        ReadFailed(std::path::PathBuf, RejectReason),
+        ParseFailed(std::path::PathBuf),
+        Table(LoadError),
+        Serialize(serde_json::Error),
         Rejected(AdoptRejected),
-        SerializeFailed(serde_json::Error),
         WriteFailed(std::path::PathBuf, anyhow::Error),
     }
 
@@ -363,12 +390,22 @@ mod app {
             match self {
                 Self::NoConfig => "no_config",
                 Self::ReadFailed(..) => "read_failed",
-                Self::ParseFailed(..) => "parse_failed",
+                Self::ParseFailed(..) | Self::Table(..) => "parse_failed",
+                Self::Serialize(..) => "serialize_failed",
                 Self::Rejected(AdoptRejected::NoJudgement) => "no_judgement",
                 Self::Rejected(AdoptRejected::Rejected) => "rejected",
                 Self::Rejected(AdoptRejected::NoFingerprint) => "no_fingerprint",
-                Self::SerializeFailed(..) => "serialize_failed",
                 Self::WriteFailed(..) => "write_failed",
+            }
+        }
+    }
+
+    impl From<AdoptError> for AdoptFailure {
+        fn from(e: AdoptError) -> Self {
+            match e {
+                AdoptError::Load(e) => Self::Table(e),
+                AdoptError::Rejected(e) => Self::Rejected(e),
+                AdoptError::Serialize(e) => Self::Serialize(e),
             }
         }
     }
@@ -378,9 +415,10 @@ mod app {
             match self {
                 Self::NoConfig => write!(f, "config.tomlが見つかりません"),
                 Self::ReadFailed(path, e) => write!(f, "{}への読み込みに失敗: {e}", path.display()),
-                Self::ParseFailed(e) => write!(f, "{e}"),
+                Self::ParseFailed(path) => write!(f, "{}のパースに失敗", path.display()),
+                Self::Table(e) => write!(f, "{e}"),
+                Self::Serialize(e) => write!(f, "表のシリアライズに失敗: {e}"),
                 Self::Rejected(reason) => write!(f, "{reason}"),
-                Self::SerializeFailed(e) => write!(f, "表のシリアライズに失敗: {e}"),
                 Self::WriteFailed(path, e) => {
                     write!(f, "{}への書き込みに失敗: {e:#}", path.display())
                 }
@@ -388,37 +426,40 @@ mod app {
         }
     }
 
-    /// 決定1b-8の中核: 保留中の表を採用済みへ書き換えて`keymap-learn-table.json`へ置く。
+    /// 決定1b-8の中核: 保留中の表を採用済みにして、`keymap-learn-table.json`のその IME の表として置く
+    /// (ほかの IME の表は残す、ADR-296)。
     /// 要確認/不採用の表は`keymap-learn-last-attempt.json`(`pending`)へ退避される(C-9)ので、
     /// それがあればそれを読み、採用後に`table_path`へアトミックに昇格させて`pending`を消す
     /// (実機windows-latestで、退避先とは別の`table_path`だけを読んで常に`read_failed`になる
     /// 不具合が見つかった)。`pending`が無ければ従来どおり`table_path`を読んで書き換える
-    /// (採用済みへの再実行は冪等成功)。純粋な採否ロジック(`adopt_needs_confirmation`)は
-    /// `awase-keymap-learn::judgement`が持つ——本関数はファイルI/Oの糊付けのみ。
+    /// (採用済みへの再実行は冪等成功)。採否と取り込みの規則は
+    /// `awase_keymap_learn::store::TableStore::adopt`が持つ——本関数はファイルI/Oの糊付けのみ。
     /// パスを引数化しているのはテスト容易性のため(exe相対探索はテストで差し替えられない)。
     fn adopt_pending_judgement_at(
         pending: &std::path::Path,
         table_path: &std::path::Path,
     ) -> Result<(), AdoptFailure> {
-        let source = if pending.exists() {
-            pending
-        } else {
-            table_path
+        let read = |path: &std::path::Path| match read_table_store(path) {
+            Ok(store) => Ok(Some(store)),
+            Err(RejectReason::NotFound) => Ok(None),
+            Err(RejectReason::Parse) => Err(AdoptFailure::ParseFailed(path.to_path_buf())),
+            Err(reason) => Err(AdoptFailure::ReadFailed(path.to_path_buf(), reason)),
         };
-        let json = std::fs::read_to_string(source)
-            .map_err(|e| AdoptFailure::ReadFailed(source.to_path_buf(), e))?;
-        let mut table = from_json(&json).map_err(AdoptFailure::ParseFailed)?;
-        table.judgement = Some(
-            adopt_needs_confirmation(table.judgement, table.fingerprint.is_some())
-                .map_err(AdoptFailure::Rejected)?,
-        );
-        let rewritten = table.to_json().map_err(AdoptFailure::SerializeFailed)?;
-        awase::fs_atomic::write_atomic(table_path, rewritten.as_bytes())
+        let Some(pending_store) = read(pending)? else {
+            let mut store = read(table_path)?.ok_or_else(|| {
+                AdoptFailure::ReadFailed(table_path.to_path_buf(), RejectReason::NotFound)
+            })?;
+            store.adopt_in_place()?;
+            return write_store(table_path, &store)
+                .map_err(|e| AdoptFailure::WriteFailed(table_path.to_path_buf(), e));
+        };
+        let mut store = load_store_for_update(table_path)
+            .map_err(|e| AdoptFailure::ReadFailed(table_path.to_path_buf(), e))?;
+        store.adopt(&pending_store)?;
+        write_store(table_path, &store)
             .map_err(|e| AdoptFailure::WriteFailed(table_path.to_path_buf(), e))?;
-        if source == pending {
-            // 昇格済み。残しても次回は同じ内容を昇格するだけ(冪等)なので、消せなくても成功。
-            let _ = std::fs::remove_file(pending);
-        }
+        // 昇格済み。残しても次回は同じ内容を昇格するだけ(冪等)なので、消せなくても成功。
+        let _ = std::fs::remove_file(pending);
         Ok(())
     }
 
@@ -475,18 +516,22 @@ mod app {
         process_start: SystemTime,
     ) -> Result<(RevalidationOutcome, ScoreReport), &'static str> {
         let path = table_file_path().ok_or("no_config")?;
-        let json = std::fs::read_to_string(&path).map_err(|_| "read_failed")?;
-        let persisted = from_json(&json).map_err(|_| "parse_failed")?;
+        let mut learned = read_table_store(&path).map_err(|_| "read_failed")?;
+        let mut driver = build_driver(Strategy::S6);
+        driver.set_clear_idle_edit(!std::env::args().any(|a| a == "--no-clear-idle-edit"));
+        let tip = driver.tip_identity();
+        let ime = driver.ime_key();
+        // 今の IME の表だけを再検証する(ADR-296)。
+        let persisted = learned
+            .table_for(ime)
+            .map_err(|_| "parse_failed")?
+            .ok_or("not_learned")?;
         // 失効済み(Rejected)の表は、再検証に合格しても復活させない(再学習が必要)。
         if matches!(persisted.judgement, Some(TableJudgement::Rejected(_))) {
             return Err("already_rejected");
         }
-        let mut driver = build_driver(Strategy::S6);
-        driver.set_clear_idle_edit(!std::env::args().any(|a| a == "--no-clear-idle-edit"));
-        let tip = driver.tip_identity();
         // 表が測った構成と今の構成が違えば、再検証に合格しても復活させない(GJIの表を
         // Microsoft IME本体の下で、あるいはキーマップ変更後に「再検証合格」させない)。
-        // 指紋を持たない旧形式の表は`check`がFreshにする(従来どおり)。
         let fingerprint_at_start = current_fingerprint_probe(tip);
         if staleness::check(&persisted, fingerprint_at_start).is_stale() {
             return Err("keymap_changed");
@@ -506,7 +551,7 @@ mod app {
             return Err("interference");
         }
         if let Some(reason) =
-            end_of_session_abort_reason(&executor.driver, tip, config1_db_at_start.as_deref())
+            end_of_session_abort_reason(&executor.driver, config1_db_at_start.as_deref())
         {
             return Err(reason);
         }
@@ -520,8 +565,10 @@ mod app {
             probe_env_version(tip, process_start),
             ScoredVerification { score, seed },
         );
-        let json = rewritten.to_json().map_err(|_| "serialize_failed")?;
-        awase::fs_atomic::write_atomic(&path, json.as_bytes()).map_err(|_| "write_failed")?;
+        learned
+            .set(ime, &rewritten)
+            .map_err(|_| "serialize_failed")?;
+        write_store(&path, &learned).map_err(|_| "write_failed")?;
         Ok((outcome, score))
     }
 
@@ -559,16 +606,15 @@ mod app {
     /// (フック断絶・学習中のIME切り替え・GJI設定変更)。`None`なら継続してよい。
     fn end_of_session_abort_reason(
         driver: &RealImeDriver,
-        tip_at_start: TipIdentity,
         config1_db_at_start: Option<&[u8]>,
     ) -> Option<&'static str> {
         if !driver.hook_alive() {
             return Some("hook_lost");
         }
-        if driver.query_tip_identity() != Some(tip_at_start) {
+        if !driver.ime_unchanged() {
             return Some("ime_unidentified_or_switched");
         }
-        let config1_db_at_end = (tip_at_start == TipIdentity::Gji)
+        let config1_db_at_end = (driver.tip_identity() == TipIdentity::Gji)
             .then(awase_windows::gji_charset_autodetect::read_config1_db)
             .flatten();
         (config1_db_at_start != config1_db_at_end.as_deref()).then_some("gji_config_changed")
@@ -1053,11 +1099,8 @@ mod app {
 
         // C-1/A-6/B-3: フック断絶・学習中のIME切り替え・GJI設定変更のいずれかなら
         // 何を測ったか確定できないため、表を書かずに失敗として終了する。
-        let abort_reason = end_of_session_abort_reason(
-            &executor.driver,
-            tip_at_start,
-            config1_db_at_start.as_deref(),
-        );
+        let abort_reason =
+            end_of_session_abort_reason(&executor.driver, config1_db_at_start.as_deref());
         exit_if_skipped(
             abort_reason,
             &executor,
@@ -1080,6 +1123,7 @@ mod app {
             fingerprint,
         );
         let (cell_count, write_result) = persist_judged_table(
+            executor.driver.ime_key(),
             cells,
             ScoredVerification {
                 score,
@@ -1361,6 +1405,22 @@ mod app {
             table
         }
 
+        fn read_gji(path: &std::path::Path) -> PersistedTable {
+            read_table_store(path)
+                .unwrap()
+                .table_for(ImeKey::Gji)
+                .unwrap()
+                .unwrap()
+        }
+
+        fn read_msime(path: &std::path::Path) -> PersistedTable {
+            read_table_store(path)
+                .unwrap()
+                .table_for(ImeKey::MsIme)
+                .unwrap()
+                .unwrap()
+        }
+
         /// 06以前の学習プロセスが書いた退避ファイル(指紋None・要確認)は、採用操作だけで
         /// 本体へ昇格しない。ファイルも書き換えない。
         #[test]
@@ -1395,7 +1455,7 @@ mod app {
 
             adopt_pending_judgement_at(&none, &path).unwrap();
 
-            let reloaded = from_json(&std::fs::read_to_string(&path).unwrap()).unwrap();
+            let reloaded = read_msime(&path);
             assert_eq!(reloaded.fingerprint, table.fingerprint);
             let _ = std::fs::remove_file(&path);
         }
@@ -1416,7 +1476,7 @@ mod app {
             let result = adopt_pending_judgement_at(&none, &path);
 
             assert!(result.is_ok(), "expected success, got {result:?}");
-            let reloaded = from_json(&std::fs::read_to_string(&path).unwrap()).unwrap();
+            let reloaded = read_gji(&path);
             assert_eq!(reloaded.judgement, Some(TableJudgement::Accepted));
             let _ = std::fs::remove_file(&path);
         }
@@ -1436,12 +1496,39 @@ mod app {
 
             let first = adopt_pending_judgement_at(&pending, &table_path);
             assert!(first.is_ok(), "expected success, got {first:?}");
-            let promoted = from_json(&std::fs::read_to_string(&table_path).unwrap()).unwrap();
+            let promoted = read_msime(&table_path);
             assert_eq!(promoted.judgement, Some(TableJudgement::Accepted));
             assert!(!pending.exists(), "昇格後はpendingを消す");
 
             let second = adopt_pending_judgement_at(&pending, &table_path);
             assert!(second.is_ok(), "再実行は冪等に成功する: {second:?}");
+            let _ = std::fs::remove_file(&table_path);
+        }
+
+        /// ADR-296: Microsoft IME の結果を採用しても、GJI の学習結果は消えない。
+        #[test]
+        fn adopt_pending_judgement_at_keeps_other_imes_tables() {
+            let pending = temp_table_path("other_ime_pending");
+            let table_path = temp_table_path("other_ime_table");
+            let gji = sample_table(Some(TableJudgement::Accepted));
+            write_store(&table_path, &TableStore::single(ImeKey::Gji, &gji).unwrap()).unwrap();
+            let mut msime = sample_table(Some(TableJudgement::NeedsConfirmation(
+                NeedsConfirmationReason::UnverifiedMsImeNative,
+            )));
+            msime.fingerprint = Some(awase_keymap_learn::persist::Fingerprint(3, 4));
+            write_store(
+                &pending,
+                &TableStore::single(ImeKey::MsIme, &msime).unwrap(),
+            )
+            .unwrap();
+
+            adopt_pending_judgement_at(&pending, &table_path).unwrap();
+
+            assert_eq!(read_gji(&table_path), gji);
+            assert_eq!(
+                read_msime(&table_path).judgement,
+                Some(TableJudgement::Accepted)
+            );
             let _ = std::fs::remove_file(&table_path);
         }
 
@@ -1458,7 +1545,7 @@ mod app {
             let result = adopt_pending_judgement_at(&pending, &table_path);
 
             assert_eq!(result.unwrap_err().code(), "rejected");
-            let reloaded = from_json(&std::fs::read_to_string(&table_path).unwrap()).unwrap();
+            let reloaded = read_gji(&table_path);
             assert_eq!(reloaded, good, "以前の良い表は失われない");
             assert!(pending.exists(), "不採用のpendingは残す");
             let _ = std::fs::remove_file(&table_path);
@@ -1481,7 +1568,7 @@ mod app {
                 Err(failure) => assert_eq!(failure.code(), "rejected"),
                 Ok(()) => panic!("expected rejection for a low-accuracy table"),
             }
-            let reloaded = from_json(&std::fs::read_to_string(&path).unwrap()).unwrap();
+            let reloaded = read_msime(&path);
             assert_eq!(reloaded, table, "拒否時はファイルを一切書き換えない");
             let _ = std::fs::remove_file(&path);
         }
@@ -1510,10 +1597,7 @@ mod app {
             let path = std::path::PathBuf::from("dummy");
             let samples = [
                 AdoptFailure::NoConfig,
-                AdoptFailure::ReadFailed(
-                    path.clone(),
-                    std::io::Error::new(std::io::ErrorKind::NotFound, "not found"),
-                ),
+                AdoptFailure::ReadFailed(path.clone(), RejectReason::NotFound),
                 AdoptFailure::Rejected(AdoptRejected::NoJudgement),
                 AdoptFailure::Rejected(AdoptRejected::Rejected),
                 AdoptFailure::Rejected(AdoptRejected::NoFingerprint),

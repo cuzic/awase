@@ -594,20 +594,32 @@ struct SettingsApp {
 /// `keymap-learn-table.json`(config.tomlの隣。config.tomlの解決は`awase.exe`と同じ
 /// [`find_config_path`]、コマンドライン引数を優先)を読み、状態表示用の
 /// [`keymap_learn_status::TableState`]を作る。ファイルが無い・壊れている・4MB超過の場合は
-/// 表なし(内蔵表)として扱う(読み手`key_effect_io::read_persisted_table`と同じ棄却)。
+/// 表なし(内蔵表)として扱う(読み手`key_effect_io`と同じ棄却)。`ime`(設定画面自身の IME)の
+/// 学習結果だけを見る(ADR-296)。IME を調べられないときだけ、最初の表を表示する。
 fn load_keymap_table_state(
     current_env: awase_keymap_learn::revalidation::EnvVersionProbe,
     custom_keymap_without_prediction: bool,
     use_learned_keymap_table: bool,
     current_fingerprint: Option<awase_keymap_learn::staleness::FingerprintProbe>,
+    ime: Option<awase_keymap_learn::store::ImeKey>,
 ) -> keymap_learn_status::TableState {
     let config_path = find_config_path();
     let path = config_path
         .parent()
         .map(|dir| dir.join("keymap-learn-table.json"));
+    let mut unidentified_ime = false;
     let (table, file_date) = path
         .and_then(|path| {
-            let table = awase_windows::key_effect_io::read_persisted_table(&path).ok()?;
+            use awase_windows::key_effect_io::{read_first_table, read_table_for};
+            use awase_windows::state::key_effect_runtime::RejectReason;
+            let read = match (ime, current_fingerprint) {
+                (Some(ime), _) => read_table_for(&path, ime),
+                (None, None) => read_first_table(&path),
+                // IME は調べたが、どれか決まらない。ほかの IME の結果を見せない。
+                (None, Some(_)) => Err(RejectReason::NotFound),
+            };
+            unidentified_ime = read == Err(RejectReason::UnidentifiedIme);
+            let table = read.ok()?;
             let date = std::fs::metadata(&path)
                 .and_then(|m| m.modified())
                 .ok()
@@ -626,6 +638,7 @@ fn load_keymap_table_state(
         .and_then(|t| keymap_learn_status::runtime_rejection_of(t, current_fingerprint));
     keymap_learn_status::TableState::from_inputs(&keymap_learn_status::StatusInputs {
         table: table.as_ref(),
+        unidentified_ime,
         current_env,
         file_date: file_date.flatten(),
         custom_keymap_without_prediction,
@@ -1207,11 +1220,14 @@ impl SettingsApp {
                 let ctx = ctx.clone();
                 let start = self.keymap_env_probe.process_start;
                 std::thread::spawn(move || {
+                    let (ime, fingerprint) = awase_keymap_learn_win::probe_current_ime()
+                        .map_or((None, None), |(ime, fp)| (ime, Some(fp)));
                     let _ = tx.send(keymap_learn_status::EnvSnapshot {
                         version: awase_keymap_learn_win::probe_gji_env_version(start),
                         custom_keymap_without_prediction:
                             awase_keymap_learn_win::probe_custom_keymap_without_prediction(),
-                        fingerprint: awase_keymap_learn_win::probe_current_fingerprint(),
+                        fingerprint,
+                        ime,
                     });
                     ctx.request_repaint();
                 });
@@ -1234,6 +1250,7 @@ impl SettingsApp {
                 self.keymap_env_probe.custom_keymap_without_prediction(),
                 self.config.general.use_learned_keymap_table,
                 self.keymap_env_probe.fingerprint(),
+                self.keymap_env_probe.ime(),
             ));
         }
     }

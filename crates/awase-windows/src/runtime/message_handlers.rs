@@ -1437,6 +1437,7 @@ fn build_bug_report_keymap_learn_summary(
     crate::key_effect_io::bug_report_keymap_learn_summary(
         crate::key_effect_io::table_file_path().as_deref(),
         crate::key_effect_io::last_attempt_file_path().as_deref(),
+        app.key_effect_runtime_table.last_owner(),
         app.use_learned_keymap_table,
         // `use_learned_keymap_table`がfalseの間は`get`が呼ばれずcellsが古いまま残るため併せて見る。
         app.use_learned_keymap_table && app.key_effect_runtime_table.is_active(),

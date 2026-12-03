@@ -48,7 +48,7 @@ pub struct PersistedCell {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Fingerprint(pub u64, pub u64);
 
-/// 表全体を1ファイルに持つ永続化フォーマット。
+/// 1つの IME の学習表の永続化フォーマット。ファイルは IME ごとに並べて持つ([`crate::store`]、ADR-296)。
 ///
 /// `verification`/`judgement`は[ADR-196](../../../docs/adr/196-keymap-learn-truth-priority.md)
 /// 決定1e「判定は学習セッションの末尾で学習プロセスが行い、不採用の場合も理由付きで
@@ -148,6 +148,9 @@ pub enum LoadError {
         "keymap-learn-table に(status, key)の重複エントリがある: status={status:?}, key={key:?}"
     )]
     DuplicateCell { status: Status, key: KeyId },
+    /// IME ごとの形式より前の表で、キーマップの指紋も無い([`crate::store::TableStore::table_for`])。
+    #[error("どのIMEで学習した表か分からない(IMEごとの保存より前の、指紋の無い表)")]
+    UnidentifiedIme,
 }
 
 /// JSONから読み込み、スキーマ版が現行と一致するか・`(status, key)`の重複が無いかを検証する。
@@ -155,7 +158,12 @@ pub enum LoadError {
 /// 段階4の実行時読込がこの`Err`を「同梱の既定表へフォールバック」の判断材料に使う想定
 /// (フォールバック自体は段階4のスコープ、本関数は読み込み+検証のみを行う)。
 pub fn from_json(s: &str) -> Result<PersistedTable, LoadError> {
-    let table: PersistedTable = serde_json::from_str(s).map_err(LoadError::Parse)?;
+    from_value(serde_json::from_str(s).map_err(LoadError::Parse)?)
+}
+
+/// [`from_json`]の、パース済みの値から始める版([`crate::store`]が表を1つずつ検証するのに使う)。
+pub fn from_value(value: serde_json::Value) -> Result<PersistedTable, LoadError> {
+    let table: PersistedTable = serde_json::from_value(value).map_err(LoadError::Parse)?;
     if table.schema_version != CURRENT_SCHEMA_VERSION {
         return Err(LoadError::SchemaVersionMismatch {
             found: table.schema_version,

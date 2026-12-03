@@ -17,8 +17,9 @@ use awase_keymap_learn::external_write::{
 };
 use awase_keymap_learn::model::{Disposition, Outcome, Status};
 use awase_keymap_learn::sim::PressReport;
+use awase_keymap_learn::store::ImeKey;
 use awase_windows::state::ime_kind::TipIdentity;
-use awase_windows::tsf::query_tip_identity_on_current_sta;
+use awase_windows::tsf::query_active_ime_on_current_sta;
 
 use crate::hook_monitor::{HookMonitor, SELF_MARKER};
 use crate::ime_notify::{drain_queued_into, queue_notify, ImeNotifyMonitor, WM_IME_NOTIFY};
@@ -246,8 +247,10 @@ pub struct RealImeDriver {
     /// awase-settings等の別スレッド/別プロセスでは同定できない(学習窓を持つこの
     /// スレッドで同定するのが唯一正しい、opus-adversarial-consult 2026-09-23
     /// A-1/A-2)。学習中にユーザーがIMEを切り替える可能性への対処として、呼び出し側は
-    /// 終了時に[`Self::query_tip_identity`]で再同定し、この値と比較すること。
+    /// 終了時に[`Self::ime_unchanged`]で再同定して確かめること。
     tip_identity: TipIdentity,
+    /// 学習対象の IME の鍵(保存先、ADR-296)。`tip_identity`と同時に同定する。
+    ime_key: ImeKey,
     /// 段階別の所要時間の内訳(観測専用、挙動は変えない)。
     timers: PhaseTimers,
     /// `settle()`/`clear_edit()`の待ち時間(既定は従来の固定40ms、診断フラグで上書き)。
@@ -317,9 +320,10 @@ impl RealImeDriver {
             session_monitor: Cell::new(SessionMonitor::new(SESSION_INVALIDATION_LIMIT)),
             interference: Cell::new(InterferenceTracker::new()),
             session_failed: Cell::new(false),
-            // 後段で`query_tip_identity_on_current_sta()`の結果に上書きする
+            // 後段で`query_active_ime_on_current_sta()`の結果に上書きする
             // プレースホルダ(この値のまま使われることはない)。
             tip_identity: TipIdentity::Other,
+            ime_key: ImeKey::Hkl(0),
             timers: PhaseTimers::default(),
             tuning: SettleTuning::default(),
             _com: com,
@@ -371,12 +375,15 @@ impl RealImeDriver {
         // A-6: 学習対象のTIPを開始時点で同定する。取得できなければ、20分学習した後で
         // 「何を測ったか分からない」と判明するより、開始直後に失敗させる方が安い
         // (opus-adversarial-consult 2026-09-23 C-5)。
-        driver.tip_identity = query_tip_identity_on_current_sta().ok_or_else(|| {
-            windows::core::Error::new(
-                windows::core::HRESULT(0x8000_4006u32.cast_signed()),
-                "学習対象のIME(TIP)を同定できなかった",
-            )
-        })?;
+        // どの IME か決まらない(鍵が`None`)ときも同じく失敗させる: 測っても保存先が決まらない(ADR-296)。
+        (driver.tip_identity, driver.ime_key) = query_active_ime_on_current_sta()
+            .and_then(|(identity, key)| Some((identity, key?)))
+            .ok_or_else(|| {
+                windows::core::Error::new(
+                    windows::core::HRESULT(0x8000_4006u32.cast_signed()),
+                    "学習対象のIME(TIP)を同定できなかった",
+                )
+            })?;
 
         Ok(driver)
     }
@@ -387,11 +394,17 @@ impl RealImeDriver {
         self.tip_identity
     }
 
-    /// A-6: 現在の学習対象TIPを再同定する。開始時の[`Self::tip_identity`]との比較は
-    /// 呼び出し側(`run_main`)が行う(セッション中のIME切り替え検出)。
+    /// 開始時点(`new()`)で同定した、学習結果の持ち主の IME。
     #[must_use]
-    pub fn query_tip_identity(&self) -> Option<TipIdentity> {
-        query_tip_identity_on_current_sta()
+    pub const fn ime_key(&self) -> ImeKey {
+        self.ime_key
+    }
+
+    /// A-6: 現在の学習対象 IME が開始時と同じか(セッション中の IME 切り替え検出)。`TipIdentity`は
+    /// ATOK→Japanist のような切り替えを区別しないので鍵で比べる(ADR-296)。同定できなければ`false`。
+    #[must_use]
+    pub fn ime_unchanged(&self) -> bool {
+        query_active_ime_on_current_sta() == Some((self.tip_identity, Some(self.ime_key)))
     }
 
     /// ADR196-T2「1e前半」(C-1): フック経路の生存確認(決定1b項目4)。学習プロセス
