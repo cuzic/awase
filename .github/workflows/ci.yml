@@ -429,6 +429,13 @@ jobs:
       - name: Run lib unit tests (Windows)
         run: cargo nextest run --lib -p awase-windows -p awase-ime-core -p awase-windows-base -p awase-key-effect -p awase-hook-core -p awase-windows-plans -p awase-scancode -p awase-bug-report --no-fail-fast
 
+      # 学習プロセス awase-keymap-learn-win のテスト(lib・bin・tests/architecture_guard)。
+      # 本体の大半が #[cfg(windows)] で、これまで CI はビルドしかしておらず、採用・再検証・
+      # IME ごとの保存(ADR-296)の単体テストがどこでも走っていなかった。実機の IME や
+      # フックには触らない純粋なテストだけなのでブロック化する。
+      - name: Run awase-keymap-learn-win tests (Windows)
+        run: cargo nextest run -p awase-keymap-learn-win --no-fail-fast
+
       # ime_key_sequence_golden は #![cfg(windows)] のため Linux の test ジョブでは
       # 0 tests になり、実質どこでも走っていなかった。ここ（実 Windows）で初めて
       # 戦略選択のゴールデンを assert する。architecture_guard/golden_scenarios/
