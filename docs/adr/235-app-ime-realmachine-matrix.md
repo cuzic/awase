@@ -62,7 +62,7 @@ print(len(g['configs']))"
 - 擬似 IME の閉ループ(`closed_loop_scenarios.rs`)は実機ではないので、本 ADR の対象外。
 - IME は 3 通り: GJI の ATOK プリセット(keymap 1)、GJI の MS-IME プリセット(keymap 2)、MS-IME 本体。本物の ATOK は CI に無い。
 - 同時進行中の PR #537(`ci/e2e-java-office`、未マージ)が、`tools/e2e/input_forms/forms.toml` で入力先を 24 種足している
-  (Java・Office・WinForms/WPF/WebView2/WinUI 3・Qt〈line.exe 名〉・wxWidgets・Electron・Notepad++・Flutter)。構成名は `tsx-ext-*`(observe、`until='2026-12-01'`)。
+  (Java・Office・WinForms/WPF/WebView2/WinUI 3・Qt〈line.exe 名〉・wxWidgets・Electron・Notepad++・Flutter)。構成名は `tsx-ext-*`(observe、`until='2026-12-01'`。2026-12-03 に run 47074557477 で全 PASS を確かめ expect=pass へ昇格)。
   run 37425162897 は e2e ジョブ 136 本(plan・build・summary を含めると 139 本)で 132 PASS / 3 FAIL / 1 INVALID、約 45 分。判定は typing なので、下記のとおり awase.log を読まない。
 
 ### 2. 判定器は「awase がどの経路を通ったか」をほとんど見ない

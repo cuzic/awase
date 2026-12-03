@@ -16,7 +16,7 @@
 #   click        true=窓の中央をクリックして入力欄へフォーカスを入れる(WinUI 3 など)。
 #   profile_seed office=一時プロファイルに初回ダイアログ抑止の設定を書く。
 #   intervals    打鍵間隔(ms)。省略時は [30, 10]。
-#   raw_control  true=awase なしの対照(tsx-raw-ext-*)も回す。
+#   expect       期待(既定 "pass")。観測から始める入力先は "observe" と until = "YYYY-MM-DD"(期限までに pass/fail/削除を決める)。
 #   imes         回す IME。省略時は ["gji", "msime"]。
 #
 # 足す手順(例 wxWidgets): tools/e2e/ に最小アプリ(Edit 1つ、タイトル固定)を置く → prepare でビルド → read="uia" か dump で読む。
@@ -267,9 +267,8 @@ window = { title = "flutter_form_input" }
 read = "uia"
 intervals = [20]
 runs = 8
-# run 37424423737: MS-IME は awase ありで FAIL(4/12 試行)、awase なしの対照は PASS。回数を増やして頻度を見る。
-# MS-IME で ready の「か」1 文字が「かかか」と重複した(run 37423541905)。awase なしの対照(tsx-raw-ext-*)で切り分ける。
-raw_control = true
+# run 37424423737: MS-IME は awase ありで FAIL(4/12 試行)、awase なしの対照は PASS → BUG-189(修正 241677d9)。回数は 8 のまま。
+# awase なしの対照(tsx-raw-ext-*)は BUG-189 の切り分けの 1 回限りの構成だったので撤去した(結果は docs/known-bugs/BUG-189.md)。
 
 # Windows Terminal(TsfNative 相当の経路: 窓クラス Windows.UI.Input.InputSite.WindowClass)。
 # 中で term_form.ps1 を動かし、受け取った文字を {dump} へ書き出させて読む(端末の画面は UIA で読みにくいため)。

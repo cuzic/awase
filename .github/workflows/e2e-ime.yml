@@ -873,7 +873,7 @@ jobs:
                   chrome=f'--bug176=20 --b176-mode={mode} --browser={br} --settle=800')
               for br in ('edge', 'chrome') for mode in ('clean', 'restore')],
           ]
-          # --- 宣言表の入力先(tsx-ext-*): tools/e2e/input_forms/forms.toml の各項目 × IME × 打鍵間隔。観測のみ、only='tsx-ext-*' で回す。---
+          # --- 宣言表の入力先(tsx-ext-*): tools/e2e/input_forms/forms.toml の各項目 × IME × 打鍵間隔。only='tsx-ext-*' で回す。---
           # 入力先を足すときは forms.toml に 1 項目書く(このスクリプトは触らない)。setup/prepare は e2e ジョブの「入力先のセットアップ」が使う。
           import tomllib
           with open('tools/e2e/input_forms/forms.toml', 'rb') as _f:
@@ -884,15 +884,11 @@ jobs:
                 _c = tsx(f'ext-{_name}-{_ime}-{_iv}ms', 'ext', _ime, _iv,
                          extra=f'--ext={_name} --ext-manifest=@REPO@/tools/e2e/input_forms/forms.toml --ext-repo=@REPO@',
                          kinds='single,thumb,mixed', trials=4, len=25, runs=_spec.get('runs', 2), wait=900)
-                _c.update(setup=_spec.get('setup', 'none'), prepare=' ; '.join(_spec.get('prepare', [])), until='2026-12-01')
+                # 期待は既定で pass(2026-12-03、run 47074557477 で 54 構成すべて PASS・FAIL 0 を確かめて observe から昇格)。
+                # 新しい入力先を観測から始めるなら forms.toml に expect = "observe" と until = "YYYY-MM-DD" を書く。
+                _c.update(setup=_spec.get('setup', 'none'), prepare=' ; '.join(_spec.get('prepare', [])),
+                          expect=_spec.get('expect', 'pass'), until=_spec.get('until', ''))
                 configs.append(_c)
-                if _spec.get('raw_control'):
-                  # 対照: awase なしで同じ文字列を生のローマ字として打つ(入力先+IME 単体で崩れるかの切り分け)。名前は tsx-raw-ext-*。
-                  _r = tsx(f'ext-{_name}-{_ime}-{_iv}ms', 'ext', _ime, _iv, raw=True,
-                           extra=f'--ext={_name} --ext-manifest=@REPO@/tools/e2e/input_forms/forms.toml --ext-repo=@REPO@',
-                           kinds='single', trials=4, len=25, runs=_spec.get('runs', 2), wait=900)
-                  _r.update(setup=_spec.get('setup', 'none'), prepare=' ; '.join(_spec.get('prepare', [])), until='2026-12-01')
-                  configs.append(_r)
           only = [x.strip() for x in os.environ.get('ONLY', '').split(',') if x.strip()]
           if only:
             configs = [c for c in configs if any(fnmatch.fnmatchcase(c['name'], o) for o in only)]
