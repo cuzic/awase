@@ -85,9 +85,13 @@ struct StartupDiagnostics {
     notes: Vec<String>,
 }
 
-/// 直近に出したトレイ通知の警告の一覧。`reload_config` のたびに同じバルーンを
-/// 繰り返さないために使う（前回と同じ内容なら出さない。ADR-201 決定2）。
+/// 直近の `report` の警告の一覧（トレイメニューの「起動時の警告を見る」が使う。通知の設定によらず更新する）。
 static LAST_BALLOON_WARNINGS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+/// 直近にバルーンで実際に出した警告の一覧。`reload_config` のたびに同じバルーンを
+/// 繰り返さないために使う（前回と同じ内容なら出さない。ADR-201 決定2）。判断は
+/// `startup_warning_text::balloon_to_show`（`Off` の間は更新しない）。
+static LAST_NOTIFIED_WARNINGS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 
 impl StartupDiagnostics {
     const fn new() -> Self {
@@ -131,39 +135,31 @@ impl StartupDiagnostics {
                 tracing::info!("  - {n}");
             }
         }
-        let unchanged = {
-            let mut last = LAST_BALLOON_WARNINGS
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let same = *last == self.warnings;
-            last.clone_from(&self.warnings);
-            same
-        };
-        if self.warnings.is_empty() {
-            return;
-        }
-        tracing::info!("{} startup warning(s):", self.warnings.len());
-        for w in &self.warnings {
-            tracing::info!("  - {w}");
-        }
-        if unchanged {
-            tracing::info!("同じ警告を前回すでに通知したため、トレイ通知は省略します");
-            return;
+        LAST_BALLOON_WARNINGS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone_from(&self.warnings);
+        if !self.warnings.is_empty() {
+            tracing::info!("{} startup warning(s):", self.warnings.len());
+            for w in &self.warnings {
+                tracing::info!("  - {w}");
+            }
         }
         // 既定は件数だけでなく警告そのものを出す（issue #953）。全文はトレイメニューの「起動時の警告を見る」。
-        let text = match notify {
-            awase::config::StartupWarningNotify::Full => {
-                crate::startup_warning_text::balloon_text(&self.warnings)
-            }
-            awase::config::StartupWarningNotify::Count => {
-                crate::startup_warning_text::count_balloon_text(self.warnings.len())
-            }
-            awase::config::StartupWarningNotify::Off => {
+        let text = crate::startup_warning_text::balloon_to_show(
+            &mut LAST_NOTIFIED_WARNINGS
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+            &self.warnings,
+            notify,
+        );
+        let Some(text) = text else {
+            if !self.warnings.is_empty() {
                 tracing::info!(
-                    "startup_warning_notify = off → トレイ通知は出さない（トレイメニューから見られる）"
+                    "トレイ通知は出さない（startup_warning_notify = {notify:?}、または同じ警告を前回すでに通知した。トレイメニューから見られる）"
                 );
-                return;
             }
+            return;
         };
         let _ = with_app(|app| {
             app.show_tray_balloon("awase", &text);

@@ -2615,7 +2615,7 @@ impl SettingsApp {
                  件数だけ通知: 「N件の警告があります」とだけ出します（v2.3.0 までの形）。\n\
                  通知しない: 通知は出しません。\n\
                  どれを選んでも、警告はトレイメニューの「起動時の警告を見る」とログで確認できます。\n\
-                 同じ警告が続くときは、どれを選んでも 2 回目からは通知しません。",
+                 同じ警告が続くときは 2 回目からは通知しません（「通知しない」の間に出た警告は通知済みにしないので、戻した後の起動や再読み込みで通知します）。",
                 &mut self.config.general.startup_warning_notify,
                 &[
                     (StartupWarningNotify::Full, "内容を通知"),
@@ -4400,7 +4400,7 @@ impl SettingsApp {
              して使う場合など）のみ OFF にしてください。",
         );
         ui.add_space(4.0);
-        half_width_alnum_toggle_checkbox(ui, &mut self.config.general.half_width_alnum_toggle);
+        half_width_alnum_toggle_combo(ui, &mut self.config.general.half_width_alnum_toggle);
         ui.add_space(4.0);
         keystroke_sequence_checkbox(ui, &mut self.config.general.keystroke_sequence);
         ui.add_space(8.0);
@@ -5257,7 +5257,7 @@ fn enum_toggle_checkbox<T: Copy + PartialEq>(
     }
 }
 
-fn half_width_alnum_toggle_checkbox(
+fn half_width_alnum_toggle_combo(
     ui: &mut egui::Ui,
     policy: &mut awase::config::HalfWidthAlnumTogglePolicy,
 ) {

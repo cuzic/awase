@@ -1551,6 +1551,11 @@ impl Runtime {
         self.recovery_while_composing = general.recovery_while_composing;
     }
 
+    /// awase が Caps Lock を OFF にする場面（トレイの「状態をリセット」の項目名がこれに合わせる）。
+    pub(crate) const fn caps_lock_reset(&self) -> awase::config::CapsLockReset {
+        self.caps_lock_reset
+    }
+
     pub(crate) const fn set_warn_state_dependent_mode_keys(&mut self, enabled: bool) {
         self.warn_state_dependent_mode_keys = enabled;
     }

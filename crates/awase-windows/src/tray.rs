@@ -560,6 +560,16 @@ fn set_tooltip(
     nid.szTip[..len].copy_from_slice(&tip_wide[..len]);
 }
 
+/// トレイの「状態をリセット」の項目名。`config.general.caps_lock_reset` がトレイの状態をリセットで
+/// Caps Lock を OFF にしない設定（`recovery_keys_only`・`never`）なら「Caps OFF」を名前に出さない。
+const fn reset_state_label(turns_caps_off: bool) -> &'static str {
+    if turns_caps_off {
+        "状態をリセット (親指シフト入力/Caps OFF/ひらがな)"
+    } else {
+        "状態をリセット (親指シフト入力/ひらがな)"
+    }
+}
+
 /// トレイアイコンイベントを処理する
 ///
 /// `WM_APP` メッセージを受け取った時にメッセージループから呼ばれる。
@@ -572,6 +582,7 @@ pub fn handle_tray_message(
     elevated: bool,
     kana_lock_warned: bool,
     update_check_enabled: bool,
+    reset_turns_caps_off: bool,
 ) {
     #[expect(clippy::cast_sign_loss)]
     let event = (lparam.0 & 0xFFFF) as u32;
@@ -671,7 +682,7 @@ pub fn handle_tray_message(
         append_menu_item(
             hmenu,
             IDM_RESET_STATE,
-            "状態をリセット (親指シフト入力/Caps OFF/ひらがな)",
+            reset_state_label(reset_turns_caps_off),
         );
 
         // 実験: cold warmup（F2送信/probe待機/捨て駒スキップ、per-VK confirm）は

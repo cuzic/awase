@@ -6061,6 +6061,7 @@ fn declares_pub_field_detects_qualified_visibility() {
 /// 設定リロード時（`Runtime::apply_config_update`）の**両方**から setter 経由で呼ばれていることを固定する。
 /// 以前は再読込でしか反映されず、起動時は既定の true のままだった（opt-out が効かない。ADR-209 の CI の対照が PASS してしまい発覚）。
 /// ADR-282 V2-2 の `general.belief_v2`（`set_belief_v2`）も同じ形で固定する。
+/// `general.caps_lock_reset`・`recovery_while_composing`（`set_recovery_preferences`、PR #970）も同じ。
 #[test]
 fn general_keymap_prediction_flags_are_wired_at_bootstrap_and_reload() {
     let bootstrap = read_crate_file("src/app/bootstrap.rs");
@@ -6071,6 +6072,7 @@ fn general_keymap_prediction_flags_are_wired_at_bootstrap_and_reload() {
         "set_use_learned_keymap_table(",
         "set_predict_henkan_open_in_unreadable_windows(",
         "set_belief_v2(",
+        "set_recovery_preferences(",
     ] {
         assert_eq!(
             count_real_calls(&bootstrap_production, setter),
@@ -10296,6 +10298,69 @@ fn adr294_tray_restart_hands_off_reset_to_the_new_process() {
     assert!(
         !handler.contains("GetForegroundWindow"),
         "起動の時点の前面で宛先を代えない"
+    );
+}
+
+/// PR #970: `general.caps_lock_reset` は awase が Caps Lock を OFF にする 2 か所（回復キーの `recovery_mode_write` →
+/// `kp_reset_to_hiragana_romaji_capsoff`、トレイの「状態をリセット」と再起動後の `reset_all_for_recovery`）をそれぞれ
+/// `on_recovery_key()`・`on_tray_reset()` で止める。どちらかの条件を外す・取り違えると、利用者が選んだ「触れない」などが
+/// 効かなくなる。トレイの項目名（「Caps OFF」を出すか）も `on_tray_reset()` に合わせる。
+#[test]
+fn caps_lock_reset_preference_gates_both_caps_off_sites() {
+    let squash = |s: &str| s.split_whitespace().collect::<String>();
+    let rk_src = read_crate_file("src/runtime/recovery_key.rs");
+    let rk = production_code_only(&rk_src);
+    let entry = squash(&non_comment_lines(extract_fn_body(
+        rk,
+        "fn reset_all_for_recovery(",
+    )));
+    assert!(
+        entry.contains(
+            "ifself.caps_lock_reset.on_tray_reset(){unsafe{ifcrate::ime::is_caps_lock_on(){crate::ime::toggle_caps_lock();}}}"
+        ),
+        "トレイの状態をリセットの Caps Lock 解除は on_tray_reset() の中"
+    );
+    let mode_write = squash(&non_comment_lines(extract_fn_body(
+        rk,
+        "fn recovery_mode_write(",
+    )));
+    assert!(
+        mode_write.contains("self.caps_lock_reset.on_recovery_key(),"),
+        "回復キーのひらがなの書き込みは on_recovery_key() を渡す"
+    );
+    assert!(!mode_write.contains("on_tray_reset"));
+    assert_eq!(
+        count_real_calls(
+            &non_comment_lines(production_code_only(&read_crate_file(
+                "src/runtime/key_pipeline.rs"
+            ))),
+            "kp_reset_to_hiragana_romaji_capsoff("
+        ) + count_real_calls(
+            &non_comment_lines(rk),
+            "kp_reset_to_hiragana_romaji_capsoff("
+        ),
+        1,
+        "kp_reset_to_hiragana_romaji_capsoff の呼び出しは recovery_mode_write の 1 か所だけ"
+    );
+    let kp_src = read_crate_file("src/runtime/key_pipeline.rs");
+    let capsoff = squash(&non_comment_lines(extract_fn_body(
+        production_code_only(&kp_src),
+        "fn kp_reset_to_hiragana_romaji_capsoff(",
+    )));
+    let gate = capsoff
+        .find("if!caps_lock_off{")
+        .expect("caps_lock_off の分岐");
+    let toggle = capsoff
+        .find("crate::ime::toggle_caps_lock()")
+        .expect("Caps Lock の解除");
+    assert!(gate < toggle, "Caps Lock の解除は caps_lock_off の分岐の後");
+    assert_eq!(capsoff.matches("toggle_caps_lock").count(), 1);
+
+    let mh_src = read_crate_file("src/runtime/message_handlers.rs");
+    let mh = squash(&non_comment_lines(production_code_only(&mh_src)));
+    assert!(
+        mh.contains("app.caps_lock_reset().on_tray_reset(),"),
+        "トレイの項目名は on_tray_reset() に合わせる"
     );
 }
 

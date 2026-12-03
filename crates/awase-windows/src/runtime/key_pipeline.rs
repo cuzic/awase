@@ -1713,6 +1713,13 @@ impl Runtime {
                     "[recovery-key] trigger={} 続けて 2 回目 → 入力中とみなされていても IME へ書く (決定6) evidence={evidence:?}",
                     trigger.label()
                 );
+            } else if evidence.may_be_composing() {
+                // 開く方向・1 回目・入力中: 既定（2 回目で書く）ならここへ来ない。来るのは recovery_while_composing = first_press のときだけ。
+                tracing::info!(
+                    "[recovery-key] trigger={} 入力中かもしれないが 1 回目で IME へ書く (recovery_while_composing={:?}) evidence={evidence:?}",
+                    trigger.label(),
+                    self.recovery_while_composing
+                );
             }
         }
         (trigger, plan)
