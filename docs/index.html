@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>awase（合わせ）— 親指シフト（NICOLA）キーボードエミュレータ</title>
-<meta name="description" content="Rust 製の高速・安定な親指シフト（NICOLA）キーボードエミュレータ。Chrome・Zoom・LINE など難しいアプリも完全対応。Windows で動作。">
+<meta name="description" content="Rust 製の高速・安定な親指シフト（NICOLA）キーボードエミュレータ。Chrome・Zoom・LINE でも、最初の 1 文字や速い打鍵に仕組みで対処します。Windows で動作。">
 <style>
 *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
 :root{
@@ -399,6 +399,38 @@ footer p{margin-bottom:0.3rem}
   section{padding:3rem 0}
   .section-title{font-size:1.3rem}
 }
+
+/* Figures */
+.hero{padding:3.5rem 1.5rem 3rem}
+.hero-catchcopy{font-size:2rem;line-height:1.4;color:var(--text);font-weight:800;margin-top:1rem}
+.pains{display:grid;grid-template-columns:repeat(3,1fr);gap:1rem;margin-top:2.5rem;text-align:left}
+.pain{display:block;background:var(--bg);border:1px solid var(--border);border-radius:12px;padding:1.1rem 1.2rem;color:var(--text)}
+.pain:hover{border-color:var(--accent);text-decoration:none}
+.pain b{display:block;font-size:1rem}
+.pain .ex{display:block;font-size:1.25rem;font-weight:700;margin:.4rem 0}
+.pain .ng{color:var(--bad)}
+.pain small{color:var(--accent);font-weight:600;font-size:.85rem}
+.story{display:grid;grid-template-columns:1fr 1.15fr;gap:2.5rem;align-items:center}
+.story h2{font-size:1.5rem;line-height:1.45;margin-bottom:.8rem}
+.story p{color:var(--text-secondary);font-size:.98rem;margin-bottom:.8rem}
+figure{margin:0}
+figure svg{display:block;width:100%;max-width:520px;height:auto;margin:0 auto}
+figcaption{font-size:.85rem;color:var(--text-secondary);margin-top:.7rem;max-width:520px;margin-inline:auto}
+:root{--bad:#B91C1C;--good:#15803D;--soft:#DBEAFE;--line:#64748B}
+@media(prefers-color-scheme:dark){:root{--bad:#FCA5A5;--good:#86EFAC;--soft:#1E3A5F;--line:#94A3B8;--accent:#60A5FA}
+ .btn-primary,.badge:not(.outline),.compat-tag{color:#0F172A}}
+svg text{font-family:system-ui,-apple-system,"Noto Sans JP",sans-serif;font-size:15px;fill:var(--text)}
+svg .m{text-anchor:middle} svg .s{font-size:13px;fill:var(--text-secondary)} svg .b{font-weight:700}
+svg .big{font-size:22px;font-weight:800} svg .tb{fill:var(--bad)} svg .tg{fill:var(--good)} svg .ta{fill:var(--accent)}
+svg .box{fill:var(--bg);stroke:var(--line);stroke-width:1.5} svg .hot{fill:var(--soft);stroke:var(--accent);stroke-width:2}
+svg .bad{fill:none;stroke:var(--bad);stroke-width:2;stroke-dasharray:5 4} svg .good{fill:none;stroke:var(--good);stroke-width:2.5}
+svg .ln{fill:none;stroke:var(--line);stroke-width:2} svg .ah{fill:var(--line)} svg .g{stroke:var(--line);stroke-width:1;stroke-dasharray:3 4}
+.support{width:100%;border-collapse:collapse;font-size:.93rem}
+.support th,.support td{text-align:left;padding:.75rem .8rem;border-bottom:1px solid var(--border);vertical-align:top}
+.facts{margin:1rem 0 0 1.2rem;font-size:.93rem;color:var(--text-secondary)}
+.support td{color:var(--text-secondary)}
+nav>div{flex-wrap:wrap;row-gap:.3rem!important} nav a,nav span{white-space:nowrap}
+@media(max-width:760px){.story,.pains{grid-template-columns:1fr}.story{gap:1.5rem}.hero-catchcopy{font-size:1.45rem}}
 </style>
 </head>
 <body>
@@ -409,6 +441,7 @@ footer p{margin-bottom:0.3rem}
     <span style="font-weight:700;font-size:1rem;color:var(--text)">awase（合わせ）</span>
     <a style="font-size:0.92rem;color:var(--accent);font-weight:600" href="index.html">トップ</a>
     <a style="font-size:0.92rem;color:var(--text-secondary)" href="usage.html">使い方</a>
+    <a style="font-size:0.92rem;color:var(--text-secondary)" href="layouts.html">配列</a>
     <a style="font-size:0.92rem;color:var(--text-secondary)" href="internals.html">内部動作</a>
     <a style="font-size:0.92rem;color:var(--text-secondary)" href="changelog.html">更新履歴</a>
     <a style="font-size:0.92rem;color:var(--text-secondary)" href="https://github.com/cuzic/awase">GitHub</a>
@@ -425,171 +458,92 @@ footer p{margin-bottom:0.3rem}
 <!-- Hero -->
 <header class="hero">
   <div class="container">
-    <h1 class="hero-title">awase（合わせ）</h1>
-    <p class="hero-subtitle">親指シフト（NICOLA）キーボードエミュレータ</p>
-    <p class="hero-catchcopy">親指シフトを、もっと快適に。</p>
-    <p class="hero-desc">Rust 製の高速・安定な親指シフトエミュレータ。Chrome・Zoom・LINE など、従来のツールが苦手としてきたアプリでも完全に動作します。</p>
-    <div class="hero-badges">
-      <span class="badge">Windows 対応</span>
-      <span class="badge outline">Chrome / Edge 完全対応</span>
-      <span class="badge outline">Zoom 対応</span>
-      <span class="badge outline">Google 日本語入力 最適化</span>
-      <span class="badge outline">MS-IME 対応</span>
+    <h1 class="hero-title" style="font-size:1.3rem">awase（合わせ）<span style="font-weight:500;color:var(--text-secondary)"> — Windows 用 親指シフト（NICOLA）エミュレータ</span></h1>
+    <p class="hero-catchcopy">いつもの親指シフトを、<br>Chrome でもターミナルでも。</p>
+    <p class="hero-desc">今お使いの親指シフトソフトで、こんなことはありませんか。awase はその原因に、仕組みで対処します。</p>
+    <div class="cta-group" style="margin-top:1.6rem">
+      <a class="btn btn-primary" href="#install">MSI をダウンロード</a>
+      <a class="btn btn-secondary" href="usage.html">使い方を見る</a>
     </div>
-    <div class="cta-group">
-      <a class="btn btn-primary" href="#install">ダウンロード (MSI)</a>
-      <a class="btn btn-secondary" href="#install">ダウンロード (ZIP)</a>
-      <a class="btn btn-secondary" href="https://github.com/cuzic/awase">GitHub</a>
+    <div class="pains">
+      <a class="pain" href="#first-char"><b>最初の 1 文字が化ける</b><span class="ex">こ → <span class="ng">ko</span></span><small>確かめてから送る ↓</small></a>
+      <a class="pain" href="#chord"><b>速く打つとシフトがずれる</b><span class="ex">ながら → <span class="ng">なかよ</span></span><small>前後の文字で判定する ↓</small></a>
+      <a class="pain" href="#ime"><b>IME の ON/OFF が逆になる</b><span class="ex">ON → <span class="ng">OFF</span></span><small>トグルに頼らない ↓</small></a>
     </div>
   </div>
 </header>
-
-<!-- Features -->
-<section>
-  <div class="container">
-    <h2 class="section-title">特徴</h2>
-    <p class="section-lead">他の親指シフトツールにはない機能を、徹底的に作り込んでいます。</p>
-    <div class="features-grid">
-      <div class="feature-card">
-        <h3>安定動作</h3>
-        <ul>
-          <li>独自のリレーモードで、キーボードフックが OS に強制解除されにくい設計</li>
-          <li>万が一解除されても、自動復旧機能で即座に再登録</li>
-          <li>スリープ復帰やスクリーンロック解除時も自動回復</li>
-          <li>ALT+TAB ウィンドウ切替時も IME 状態を正確に維持</li>
-          <li>DLL インジェクション不使用 — ウイルス対策ソフトに誤検知されない</li>
-        </ul>
-      </div>
-      <div class="feature-card">
-        <h3>高速・正確</h3>
-        <ul>
-          <li>Rust 製で処理速度 1–5ms。入力遅延を感じさせない</li>
-          <li>n-gram 統計モデルで「文脈に合う方」を予測し、同時打鍵を賢く判定</li>
-          <li>2 種類の確定モードからタイピングスタイルに合わせて選択</li>
-          <li>AutoHotKey など他のフックソフトウェアとも共存可能</li>
-        </ul>
-      </div>
-      <div class="feature-card">
-        <h3>カスタマイズ自由</h3>
-        <ul>
-          <li>.yab 形式で配列定義を自由に編集</li>
-          <li>JIS / US キーボード両対応</li>
-          <li>親指キーの割り当て、同時打鍵の閾値など細かく調整可能</li>
-          <li>GUI 設定画面で直感的に設定変更</li>
-        </ul>
-      </div>
-      <div class="feature-card">
-        <h3>オープンソース</h3>
-        <ul>
-          <li>MIT / Apache 2.0 デュアルライセンス</li>
-          <li>GitHub でソースコード公開</li>
-          <li>MSI インストーラーで簡単セットアップ</li>
-        </ul>
-      </div>
-    </div>
+<section id="first-char">
+  <div class="container story">
+    <div><h2>最初の 1 キーを確かめてから、残りを送る</h2><p>IME を ON にした直後などは、IME の準備が終わる前にローマ字が届き、英字のまま出ることがあります。</p><p>awase は最初のローマ字を 1 キーずつ送り、IME に届いたかを確かめます。英字のまま出たと判断したら、消して打ち直します。</p></div>
+    <figure><svg viewBox="0 0 440 410" role="img" aria-labelledby="f1t f1d"><title id="f1t">最初の1文字の送り方の比較</title><desc id="f1d">k と o をまとめて送ると、アプリの準備中に届いて ko と出ることがある。awase は k だけ送って確認し、届いていれば o を送り、化けていれば消して打ち直す。</desc><defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="ah" d="M0,0L10,5L0,10z"/></marker></defs>
+<text class="b" x="10" y="22">まとめて送ると</text>
+<rect class="box" x="10" y="36" width="110" height="44" rx="8"/><text class="m b" x="65" y="64">k o</text>
+<path class="ln" d="M120,58H158" marker-end="url(#ah)"/>
+<rect class="bad" x="160" y="36" width="130" height="44" rx="8"/><text class="m" x="225" y="64">IME は準備中</text>
+<path class="ln" d="M290,58H328" marker-end="url(#ah)"/><text class="m big tb" x="380" y="66">ko</text>
+<path class="g" d="M10,104H430"/>
+<text class="b ta" x="10" y="134">awase は 1 キーずつ確かめる</text>
+<rect class="box" x="10" y="150" width="160" height="44" rx="8"/><text class="m" x="90" y="178"><tspan class="b">k</tspan> だけ送る</text>
+<path class="ln" d="M170,172H228" marker-end="url(#ah)"/>
+<rect class="hot" x="230" y="150" width="200" height="44" rx="8"/><text class="m b" x="330" y="178">IME に届いた？</text>
+<path class="ln" d="M280,194V220H90V246" marker-end="url(#ah)"/><text class="s" x="100" y="238">届いた</text>
+<path class="ln" d="M330,194V246" marker-end="url(#ah)"/><text class="s" x="340" y="226">化けた</text>
+<rect class="box" x="10" y="250" width="160" height="44" rx="8"/><text class="m" x="90" y="278"><tspan class="b">o</tspan> を送る</text>
+<rect class="box" x="230" y="250" width="200" height="44" rx="8"/><text class="m" x="330" y="278">消して打ち直す</text>
+<path class="ln" d="M90,294V340H168" marker-end="url(#ah)"/><path class="ln" d="M330,294V340H272" marker-end="url(#ah)"/>
+<rect class="good" x="172" y="314" width="96" height="54" rx="10"/><text class="m big tg" x="220" y="349">こ</text>
+<text class="m s" x="220" y="396">確かめる間に打ったキーは、順番を保って待たせる</text></svg><figcaption>Google 日本語入力での基本の流れです。打ち直しは状況により Backspace ではなく Esc で取り消します。MS-IME では、変換モードの準備を最大 0.4 秒待ってから送ります。</figcaption></figure>
   </div>
 </section>
-
-<!-- Compatibility -->
-<section>
-  <div class="container">
-    <h2 class="section-title">アプリ対応状況</h2>
-    <p class="section-lead">従来の親指シフトツールが苦手としてきたアプリに、徹底対応しています。</p>
-    <div class="compat-grid">
-      <div class="compat-card">
-        <span class="compat-tag hard">従来ツールで苦手</span>
-        <h3>Chrome / Edge</h3>
-        <p>TSF composition のタイミング問題を独自の Google 日本語入力 I/O 監視で解決。候補ウィンドウ表示中も安定して動作します。</p>
-      </div>
-      <div class="compat-card">
-        <span class="compat-tag hard">従来ツールで苦手</span>
-        <h3>Zoom</h3>
-        <p>TSF アプリケーションとして動作する Zoom に完全対応。ビデオ会議中のチャット入力も快適です。</p>
-      </div>
-      <div class="compat-card">
-        <span class="compat-tag hard">従来ツールで苦手</span>
-        <h3>TSF アプリ全般</h3>
-        <p>Windows Terminal などの TSF ネイティブアプリでも、cold-start 問題を解決して正確に動作します。</p>
-      </div>
-      <div class="compat-card">
-        <span class="compat-tag" style="background:#16a34a">完全対応</span>
-        <h3>Google 日本語入力</h3>
-        <p>Google 日本語入力の内部動作に合わせた専用の制御方式で、IME ON/OFF を確実かつ副作用なく切り替えます。Mozc（公式版・mozc-readable）も Google 日本語入力と同じ系統として扱います（キー設定の自動読み取りは Google 日本語入力のみ）。</p>
-      </div>
-      <div class="compat-card">
-        <span class="compat-tag" style="background:#16a34a">完全対応</span>
-        <h3>LINE / Qt アプリ</h3>
-        <p>LINE が内部で行う IME 状態遷移を推測し、意図通りの IME ON/OFF 切り替えを実現します。ALT+TAB でのアプリ切替時の誤動作も解消。Qt ベースのアプリ全般に対応しています。</p>
-      </div>
-      <div class="compat-card">
-        <span class="compat-tag" style="background:#16a34a">完全対応</span>
-        <h3>Microsoft IME</h3>
-        <p>Windows 標準の Microsoft IME に対応しています。</p>
-      </div>
-    </div>
+<section id="chord">
+  <div class="container story">
+    <div><h2>時間差で迷ったら、日本語らしさで決める</h2><p>「文字 → 親指 → 文字」と続けて打つと、親指がどちらの文字と組むのか、時間だけでは決めきれないことがあります。</p><p>awase は 2 つの時間差がはっきり違えば時間で、近ければ前後の文字の並び（n-gram）で決めます。既定の境目は 30ms です。</p><p>同時打鍵の時間も、マージンも、設定で変えられます。</p></div>
+    <figure><svg viewBox="0 0 440 400" role="img" aria-labelledby="f2t f2d"><title id="f2t">3打鍵のとき親指がどちらの文字と組むか</title><desc id="f2d">Wキー、右親指、Yキーを50ミリ秒おきに押した例。時間差が同じなので、直前の「な」に続く自然さで比べ、「ながら」を選ぶ。</desc>
+<text class="b" x="10" y="22">「な」のあとに、50ms おきに 3 打</text>
+<path class="g" d="M150,40V178M220,40V178M290,40V178"/>
+<text x="10" y="65">W（か/が）</text><rect class="box" x="150" y="47" width="120" height="26" rx="6"/>
+<text x="10" y="107" class="b ta">右親指</text><rect class="hot" x="220" y="89" width="130" height="26" rx="6"/>
+<text x="10" y="149">Y（ら/よ）</text><rect class="box" x="290" y="131" width="110" height="26" rx="6"/>
+<path class="ln" d="M152,178H218M222,178H288"/><text class="m s" x="185" y="198">d1 50ms</text><text class="m s" x="255" y="198">d2 50ms</text>
+<text class="m b" x="220" y="236">時間では決められない → 自然さで比べる</text>
+<rect class="good" x="10" y="254" width="200" height="104" rx="10"/><rect class="bad" x="230" y="254" width="200" height="104" rx="10"/>
+<text class="m s" x="110" y="278">W と組む</text><text class="m s" x="330" y="278">Y と組む</text>
+<text class="m big tg" x="110" y="310">なが<tspan>ら</tspan></text><text class="m big" x="330" y="310">なかよ</text>
+<text class="m s" x="110" y="340">スコア −4.6 ○ 採用</text><text class="m s" x="330" y="340">スコア −8.7</text>
+<text class="m s" x="220" y="388">スコアは 0 に近いほど、よく現れる並び</text></svg><figcaption>NICOLA 配列の例です。スコアは同梱の n-gram データの値で、「な」だけを直前の文字とした場合です。統計による判定なので、外れることもあります。</figcaption></figure>
   </div>
 </section>
-
-<!-- Why awase works -->
-<section>
-  <div class="container">
-    <h2 class="section-title">なぜ awase は動くのか</h2>
-    <p class="section-lead">従来ツールとの根本的な違いは「内部状態を外部から推測する」アーキテクチャにあります。</p>
-    <div class="install-block">
-
-      <h3>IMM32 アプリケーション — 問題なし（どのツールでも動く）</h3>
-      <p style="color:var(--text-secondary);font-size:0.95rem;line-height:1.9;margin-bottom:1.5rem">
-        サクラエディタ・秀丸エディタなど IMM32 API を使うアプリは、IME との連携が単純で、キーを送り込むだけで正しく動作します。多くの親指シフトソフトがここでは問題なく動いていました。
-      </p>
-
-      <h3>TSF アプリ（Zoom・LINE など）— 内部状態が見えない</h3>
-      <p style="color:var(--text-secondary);font-size:0.95rem;line-height:1.9;margin-bottom:1.5rem">
-        Zoom・LINE・Windows Terminal などの TSF（Text Services Framework）アプリは、IME との通信が高度な内部プロトコルで行われており、外部プログラムから「今 IME が文字を受け付けられる状態かどうか」を直接問い合わせる手段がありません。<br><br>
-        awase は Google 日本語入力の I/O アクティビティをバックグラウンドで監視し、その静止タイミングから「TSF composition context が準備完了したか」を推測します。DLL インジェクションなどの侵襲的手法を使わずに、外部観測だけで内部状態を推定するアプローチです。
-      </p>
-
-      <h3>Chrome / Microsoft Edge — プロセスをまたぐ制御</h3>
-      <p style="color:var(--text-secondary);font-size:0.95rem;line-height:1.9;margin-bottom:1.5rem">
-        Chrome や Edge は複数のプロセスが協調動作するため、通常の IMM32 クロスプロセス API が使えません。従来の親指シフトツールが IME ON/OFF 切り替えで誤動作しやすいのはこのためです。<br><br>
-        awase は Chrome/Edge 向けに専用の制御戦略を持ちます。IME の実際の状態を shadow モデルとして内部で追跡し、OS に送信したキーと観測された結果の差分から「本当に IME が切り替わったか」を継続的に検証します。
-      </p>
-
-      <h3>Windows ストアアプリ（UWP）— 入力経路が異なる</h3>
-      <p style="color:var(--text-secondary);font-size:0.95rem;line-height:1.9">
-        UWP アプリはフォーカスの仕組みが Win32 と異なり、入力経路も独自です。awase はフォーカス変化のたびにアプリの種別を自動検出し、UWP・TSF・Win32 それぞれに最適な入力戦略を切り替えます。
-      </p>
-
-      <p style="margin-top:1.8rem;font-size:0.95rem;color:var(--text-secondary)">
-        キーボードフック・同時打鍵判定・n-gram モデル・IME 制御戦略の詳しい仕組みは
-        <a href="internals.html">内部動作の解説</a> で説明しています。
-      </p>
-    </div>
+<section id="ime">
+  <div class="container story">
+    <div><h2>「切り替え」ではなく「ON」を送る</h2><p>トグルは、今の状態を読み違えると逆に切り替わります。アプリによっては、外から IME の状態を読めません。</p><p>awase が IME を操作するときは、基本的に「ON」「OFF」を直接指定します。ふだんは IME の状態を観測して追随し、先回りの切り替えはしません（ずれの補正だけは例外的に残しています）。</p></div>
+    <figure><svg viewBox="0 0 440 300" role="img" aria-labelledby="f3t f3d"><title id="f3t">トグルと絶対指定の違い</title><desc id="f3d">IMEをONにしたいとき、トグルは今がOFFならON、今がONならOFFになる。ONを指定するキーはどちらからでもONになる。</desc>
+<text class="b" x="10" y="22">IME を ON にしたいとき</text>
+<text class="m b" x="195" y="58">トグルを送る</text><text class="m b ta" x="350" y="58">「ON」を送る</text>
+<rect x="278" y="70" width="152" height="186" rx="10" class="hot"/>
+<text x="10" y="112" class="s">実際の IME が</text><text x="10" y="134" class="b">OFF</text>
+<text class="m big tg" x="195" y="128">ON ○</text><text class="m big tg" x="354" y="128">ON ○</text>
+<path class="g" d="M10,163H430"/>
+<text x="10" y="200" class="s">実際の IME が</text><text x="10" y="222" class="b">ON</text>
+<rect class="bad" x="125" y="184" width="140" height="50" rx="8"/>
+<text class="m big tb" x="195" y="217">OFF ×</text><text class="m big tg" x="354" y="217">ON ○</text>
+<text class="m s" x="220" y="284">状態を読み違えていても、結果は変わらない</text></svg><figcaption>IME 側の都合で効かない組み合わせもあります。下の「使う前に知っておきたいこと」をご覧ください。</figcaption></figure>
   </div>
 </section>
-
-<!-- n-gram -->
-<section>
+<section id="apps">
   <div class="container">
-    <h2 class="section-title">n-gram による賢い同時打鍵判定</h2>
-    <p class="section-lead">タイミングだけでなく「日本語として自然かどうか」を統計モデルで判断します。</p>
-    <div class="install-block">
-      <p style="color:var(--text-secondary);font-size:0.98rem;line-height:1.9">
-        高速タイピング時、「よかった」の <strong>か</strong> は右親指と組み合わせて <strong>が</strong> になるのか、<strong>か</strong> のままなのか——タイミングだけで判断すると誤変換が起きやすくなります。<br><br>
-        awase は日本語 n-gram コーパスから学習した統計モデルを内蔵し、前後の文脈から「どちらが自然な日本語か」を判定します。速く打っても誤変換が少なく、長文入力でも快適です。
-      </p>
-
-      <h3>2 種類の確定モード</h3>
-      <div class="modes-grid">
-        <div class="mode-row">
-          <span class="mode-name">ngram_predictive</span>
-          <span class="mode-desc">n-gram 統計モデルで文脈予測。速度と精度のバランスを取る</span>
-        </div>
-        <div class="mode-row">
-          <span class="mode-name">wait</span>
-          <span class="mode-desc">タイマーまで待機してから確定。最も正確で、ゆったり打つ方に向く（既定・推奨）</span>
-        </div>
-      </div>
-    </div>
+    <h2 class="section-title">お使いのアプリでは</h2>
+    <p class="section-lead">対応 IME は Google 日本語入力・Mozc・Microsoft IME です。</p>
+    <div style="overflow-x:auto"><table class="support">
+      <thead><tr><th>アプリ</th><th>awase の対応</th><th>使う前に知っておきたいこと</th></tr></thead>
+      <tbody>
+        <tr><th>Chrome / Edge</th><td>最初の 1 文字を確かめて送る</td><td>MS-IME では、入力中の文字が残ったまま OFF にすると半角英数になります。Google 日本語入力をおすすめします</td></tr>
+        <tr><th>Windows Terminal / WezTerm</th><td>窓を切り替えた直後の打鍵も、新しい窓の IME 状態で処理する</td><td>Windows Terminal と Google 日本語入力の組み合わせでは、まれに「@」が入力されることがあります。そのほかは<a href="https://github.com/cuzic/awase/blob/main/docs/migration-v1-to-v2.md">移行ガイドの既知の制限</a>をご確認ください</td></tr>
+        <tr><th>Zoom のチャット</th><td>キーを 1 つずつ間を空けて送る</td><td>—</td></tr>
+        <tr><th>LINE / Qt アプリ</th><td>窓を切り替えた後の最初の 1 文字も確かめて送る</td><td>—</td></tr>
+        <tr><th>秀丸・サクラエディタなど</th><td>標準の方法で IME を操作する</td><td>—</td></tr>
+      </tbody></table></div>
+    <p class="install-note" style="margin-top:1.2rem"><strong>乗り換えるとき:</strong> やまぶきR・Japanist など、ほかの親指シフトソフトは終了またはアンインストールしてからお使いください。同時に使うと入力が不安定になります。配列は<a href="layouts.html">同梱の 6 種類</a>から選べ、.yab 形式で編集もできます。</p>
+    <ul class="facts"><li>DLL インジェクションは使いません</li><li>キーボードフックの異常を見張り、確かめられたときは登録し直します</li><li>オープンソース（MIT / Apache 2.0）です</li></ul>
   </div>
 </section>
 
@@ -611,8 +565,8 @@ footer p{margin-bottom:0.3rem}
           <span class="mode-desc">確定キーごと・フォーカス変更時・Ctrl を離したとき・エンジン ON/OFF 時の IME キー自動送信を撤去。IME の状態は観測して追随します</span>
         </div>
         <div class="mode-row">
-          <span class="mode-name">IME キーが必ず合う</span>
-          <span class="mode-desc">Ctrl+変換/無変換・かな・半角/全角などを押すと、内部状態によらず、絶対指定は 1 回、トグルは 2 回以内で実際の IME が一致します</span>
+          <span class="mode-name">IME キーで合わせ直せる</span>
+          <span class="mode-desc">Ctrl+変換/無変換・かな・半角/全角などを押すと、内部状態によらず、絶対指定は 1 回、トグルは 2 回以内で実際の IME に合う設計です（<a href="#apps">例外</a>があります）</span>
         </div>
         <div class="mode-row">
           <span class="mode-name">キーの役割を IME 設定から逆算</span>
@@ -738,28 +692,20 @@ footer p{margin-bottom:0.3rem}
     <h2 class="section-title">よくある質問</h2>
     <div class="faq-list">
       <div class="faq-item">
-        <p class="faq-q">Chrome や Edge でちゃんと動きますか？</p>
-        <p class="faq-a">はい。Chrome / Edge は TSF composition のタイミングが難しく、従来ツールでは文字化けや遅延が発生しがちでした。awase は Google 日本語入力 の I/O を監視して composition の準備完了を検知する独自方式で、これを解決しています。</p>
-      </div>
-      <div class="faq-item">
-        <p class="faq-q">Zoom のチャットでも使えますか？</p>
-        <p class="faq-a">はい。Zoom は TSF アプリケーションとして動作しますが、awase は TSF ネイティブアプリへの入力を最適化しており、問題なく使用できます。</p>
-      </div>
-      <div class="faq-item">
         <p class="faq-q">ウイルス対策ソフトに誤検知されませんか？</p>
         <p class="faq-a">awase は DLL インジェクションを一切使用しないため、セキュリティソフトに誤検知されにくい設計です。キーボードフックと SendInput による標準的な Windows API のみを使用しています。</p>
       </div>
       <div class="faq-item">
         <p class="faq-q">IME は何に対応していますか？</p>
-        <p class="faq-a">Microsoft IME と Google 日本語入力に対応しています。Mozc（公式版と <a href="#mozc-readable">mozc-readable</a>）は Google 日本語入力と同じ系統として扱います。ただし、IME のキー設定の自動読み取りは Google 日本語入力だけが対象です。従来ツールの多くは「トグルキー」で IME を切り替えるため、現在の状態を正確に把握していないと意図と逆の状態になってしまうという根本的な問題がありました。Google 日本語入力はとくに現在の IME 状態を外部から正しく取得できないため、この問題が起きやすい IME でした。awase は「IME を ON にする」「IME を OFF にする」という冪等（何度実行しても結果が変わらない）な操作で制御するため、状態がずれていても常に意図した結果になります。</p>
+        <p class="faq-a">Microsoft IME と Google 日本語入力に対応しています。Mozc（公式版と <a href="#mozc-readable">mozc-readable</a>）は Google 日本語入力と同じ系統として扱います。ただし、IME のキー設定の自動読み取りは Google 日本語入力だけが対象です。IME の操作方法は<a href="#ime">上の図</a>をご覧ください。</p>
       </div>
       <div class="faq-item">
         <p class="faq-q">他のキーリマッパー（AutoHotKey 等）と併用できますか？</p>
-        <p class="faq-a">はい。リレーモードでは全キーが再注入されるため、他のフックベースのソフトウェアにもキーが届きます。</p>
+        <p class="faq-a">多くの場合は併用できます。awase は受け取ったキーを送り直すので、ほかのフックを使うソフトにも届きます。ただし、プログラムが送ったキーを無視する設定のソフトでは動作しないことがあります。</p>
       </div>
       <div class="faq-item">
         <p class="faq-q">スリープ復帰後に動かなくなりませんか？</p>
-        <p class="faq-a">スリープ復帰・スクリーンロック解除時に自動でフックを再登録します。また定期的なヘルスチェックで異常を検知し、自動復旧します。Windows Update 後も動作に影響しにくい設計にしており、OS の文字出力方式の内部変更に依存しない実装を採用しています。</p>
+        <p class="faq-a">スリープ復帰やロック解除の約 3 秒後に、IME などの状態を調べ直します。キーボードフックも定期的に見張り、異常を確かめたときは登録し直します。</p>
       </div>
       <div class="faq-item">
         <p class="faq-q">パスワード入力画面で誤動作しませんか？</p>
@@ -768,30 +714,6 @@ footer p{margin-bottom:0.3rem}
       <div class="faq-item">
         <p class="faq-q">NICOLA 以外の配列は使えますか？</p>
         <p class="faq-a">.yab 形式の配列定義ファイルを作成すれば、任意の配列を定義できます。</p>
-      </div>
-      <div class="faq-item">
-        <p class="faq-q">Chrome で入力すると最初の1文字だけ英字で出てくることがありました</p>
-        <p class="faq-a">TSF cold-start 問題です。Chrome は IME の composition context を初期化するのに数百ミリ秒かかることがあり、その完了前にローマ字が届くと「こ → ko」「か → kあ」のように文字が化けます。awase は Google 日本語入力の I/O アクティビティを監視して composition の準備完了を検知し、タイミングを自動的に合わせて送信します。</p>
-      </div>
-      <div class="faq-item">
-        <p class="faq-q">速く打つとシフトが隣のキーに響いて濁点になることがありました</p>
-        <p class="faq-a">やまぶきR・紅皿など従来ツールで広く報告されていた問題です。親指シフトキーを離すタイミングが次のキー入力に重なると、意図しない同時打鍵と判定されて濁音や別の文字が出てしまいます。「ゆっくり打てば誤動作しない」という状況が生まれていました。awase は n-gram 統計モデルを使って「日本語として自然かどうか」を判断するため、タイミングが多少ずれても正しく判定できます。確定モードも 2 種類から選べるため、自分のタイピング速度に合わせた調整も可能です。</p>
-      </div>
-      <div class="faq-item">
-        <p class="faq-q">高速タイピングで文字の順番がおかしくなることがありました</p>
-        <p class="faq-a">TSF 出力処理の完了を待っている間にキーが溜まり、処理再開後に誤った順序で出力されるバグです。例えば「というのは」と打ったつもりが「とはいうの」になるケースが知られていました。awase はタイマーイベントのインスタンスを厳密に識別することでこの問題を解決し、どんな速度で打っても正しい順序で出力します。</p>
-      </div>
-      <div class="faq-item">
-        <p class="faq-q">Windows Terminal などターミナルで1文字目だけ英字になることがありました</p>
-        <p class="faq-a">TSF ネイティブアプリでは、変換確定キー（Enter・スペース）を押した直後に composition context がリセットされます。awase はこのリセットを検知して warmup 処理を行い、次の文字入力までに確実に TSF を ready 状態にします。長時間入力がなかった後の最初の1文字も正しく入力できます。</p>
-      </div>
-      <div class="faq-item">
-        <p class="faq-q">IME の ON/OFF 切り替えが2回目以降効かなくなることがありました</p>
-        <p class="faq-a">awase が内部で持つ「IME の状態」と実際の OS の状態がずれてしまい、「もう切り替え済み」と誤判定してしまうケースです。awase はフォーカス変化・アプリ切り替えのたびに IME の実態を再観測し、shadow モデルと照合することでずれを継続的に修正します。</p>
-      </div>
-      <div class="faq-item">
-        <p class="faq-q">ALT+TAB で別アプリに切り替えると LINE でエンジンが OFF になることがありました</p>
-        <p class="faq-a">ALT+TAB のタスクスイッチャーが表示されている間、OS は一時的にスイッチャーのウィンドウにフォーカスを移します。この瞬間に IME 状態を読み取ると誤って「IME OFF」と判定され、エンジンが停止してしまうことがありました。awase はフォーカス変更のたびに内部カウンタ（エポック）を更新し、切替アニメーション中に発生した古い観測を自動的に無効化します。これにより ALT+TAB 後も正しく IME 状態が維持されます。</p>
       </div>
     </div>
   </div>

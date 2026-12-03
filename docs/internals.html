@@ -198,48 +198,6 @@ h3.sub{
 }
 .cmp-table td{color:var(--text-secondary)}
 
-/* Strategy cards */
-.strategy-stack{display:flex;flex-direction:column;gap:0.6rem;margin:1.2rem 0}
-.strategy-card{
-  display:flex;
-  align-items:flex-start;
-  gap:1rem;
-  border:1px solid var(--border);
-  border-radius:8px;
-  padding:1rem 1.2rem;
-  background:var(--bg);
-}
-.strategy-num{
-  flex-shrink:0;
-  width:2rem;
-  height:2rem;
-  border-radius:50%;
-  background:var(--accent);
-  color:#fff;
-  font-weight:800;
-  font-size:0.9rem;
-  display:flex;
-  align-items:center;
-  justify-content:center;
-}
-.strategy-body h4{
-  font-size:0.97rem;
-  font-weight:700;
-  color:var(--text);
-  margin-bottom:0.25rem;
-}
-.strategy-body p{
-  font-size:0.88rem;
-  color:var(--text-secondary);
-  line-height:1.6;
-}
-.strategy-body .for{
-  font-size:0.8rem;
-  color:var(--accent);
-  font-weight:600;
-  margin-top:0.3rem;
-}
-
 /* Footer */
 footer{
   text-align:center;
@@ -259,6 +217,20 @@ footer p{margin-bottom:0.3rem}
   h2.sec{font-size:1.25rem}
   .diagram{font-size:0.75rem}
 }
+
+/* Figures */
+figure{margin:1.6rem 0}
+figure svg{display:block;width:100%;max-width:520px;height:auto;margin:0 auto}
+figcaption{font-size:.85rem;color:var(--text-secondary);margin-top:.7rem;max-width:520px;margin-inline:auto}
+:root{--bad:#B91C1C;--good:#15803D;--soft:#DBEAFE;--line:#64748B}
+@media(prefers-color-scheme:dark){:root{--bad:#FCA5A5;--good:#86EFAC;--soft:#1E3A5F;--line:#94A3B8;--accent:#60A5FA}}
+svg text{font-family:system-ui,-apple-system,"Noto Sans JP",sans-serif;font-size:15px;fill:var(--text)}
+svg .m{text-anchor:middle} svg .s{font-size:13px;fill:var(--text-secondary)} svg .b{font-weight:700}
+svg .big{font-size:22px;font-weight:800} svg .tb{fill:var(--bad)} svg .tg{fill:var(--good)} svg .ta{fill:var(--accent)}
+svg .box{fill:var(--bg);stroke:var(--line);stroke-width:1.5} svg .hot{fill:var(--soft);stroke:var(--accent);stroke-width:2}
+svg .bad{fill:none;stroke:var(--bad);stroke-width:2;stroke-dasharray:5 4} svg .good{fill:none;stroke:var(--good);stroke-width:2.5}
+svg .ln{fill:none;stroke:var(--line);stroke-width:2} svg .ah{fill:var(--line)} svg .g{stroke:var(--line);stroke-width:1;stroke-dasharray:3 4}
+nav>div{flex-wrap:wrap;row-gap:.3rem!important} nav a,nav span{white-space:nowrap}
 </style>
 </head>
 <body>
@@ -269,6 +241,7 @@ footer p{margin-bottom:0.3rem}
     <span class="brand">awase（合わせ）</span>
     <a href="index.html">トップ</a>
     <a href="usage.html">使い方</a>
+    <a href="layouts.html">配列</a>
     <a href="internals.html" class="active">内部動作</a>
     <a href="changelog.html">更新履歴</a>
     <a href="https://github.com/cuzic/awase">GitHub</a>
@@ -290,895 +263,306 @@ footer p{margin-bottom:0.3rem}
   <div class="toc">
     <h2>目次</h2>
     <ol>
-      <li><a href="#hook">キーを横取りする仕組み — キーボードフック</a></li>
-      <li><a href="#relay">すべてのキーを再注入する — リレーモード</a></li>
-      <li><a href="#fsm">「同時押し」をどう判定するか — 状態機械とタイマー</a></li>
-      <li><a href="#ngram">日本語の統計で誤判定を防ぐ — n-gram モデル</a></li>
-      <li><a href="#shadow">見えない IME 状態を追いかける — shadow モデル</a></li>
-      <li><a href="#strategy">アプリごとに制御方式が違う理由</a></li>
-      <li><a href="#line">LINE / Qt アプリがとくに厳しい理由</a></li>
-      <li><a href="#msime">Google 日本語入力と MS-IME で制御方式が変わる理由</a></li>
-      <li><a href="#injection">キーの届け方を自動で選ぶ — InjectionMode</a></li>
-      <li><a href="#chrome">Chrome / Edge がとくに難しい理由</a></li>
-      <li><a href="#coldstart">最初の1文字が化ける — TSF cold-start 問題</a></li>
-      <li><a href="#wezterm">長時間アイドル後に文字が消える — WezTerm long-idle 問題</a></li>
-      <li><a href="#kana">ひらがな以外でも正しく動く — カタカナ・JIS かな対応</a></li>
-      <li><a href="#sleep">スリープ・ロック解除後に自動回復する仕組み</a></li>
+      <li><a href="#hook">キーを受け取る仕組み — キーボードフック</a></li>
+      <li><a href="#relay">受け取ったキーの行き先 — 送り直しと順序</a></li>
+      <li><a href="#fsm">「同時押し」をどう判定するか — 保留とタイマー</a></li>
+      <li><a href="#ngram">日本語の統計で迷いを解く — n-gram モデル</a></li>
+      <li><a href="#shadow">IME の状態を追いかける — 観測と予測</a></li>
+      <li><a href="#strategy">アプリごとに IME の操作方法が違う理由</a></li>
+      <li><a href="#msime">Google 日本語入力と MS-IME — キーの役割を読み取る</a></li>
+      <li><a href="#injection">文字の届け方 — ローマ字キーで送る</a></li>
+      <li><a href="#chrome">Chrome・Edge・ターミナルが難しい理由</a></li>
+      <li><a href="#coldstart">最初の 1 文字を確かめる</a></li>
+      <li><a href="#wezterm">窓を切り替えた直後の打鍵を待たせる</a></li>
+      <li><a href="#kana">カタカナ・英数・JIS かなのとき</a></li>
+      <li><a href="#recovery">ずれたときに戻す — 回復キー</a></li>
+      <li><a href="#sleep">スリープ・ロック解除後とフックの自己修復</a></li>
     </ol>
   </div>
 
-  <!-- Section 1 -->
   <span class="sec-num" id="hook">01</span>
-  <h2 class="sec">キーを横取りする仕組み — キーボードフック</h2>
-  <p class="sec-lead">awase はキーボードドライバとアプリケーションの「間」に割り込んでいます。</p>
+  <h2 class="sec">キーを受け取る仕組み — キーボードフック</h2>
+  <p class="sec-lead">awase は、アプリより先にキー入力を受け取ります。</p>
 
-  <p class="body">
-    Windows にはキーボードの入力を全アプリの手前で受け取れる仕組みがあります。
-    <strong>ローレベルキーボードフック（WH_KEYBOARD_LL）</strong>と呼ばれるもので、
-    物理キーが押されるたびに awase が最初に通知を受け取れます。
-  </p>
+  <p class="body">Windows には、キー入力がアプリに届く前に受け取れる<strong>ローレベルキーボードフック（WH_KEYBOARD_LL）</strong>という仕組みがあります。awase はこれを使い、受け取ったキーを順番待ちの列に入れて、判定は別のスレッドで行います。</p>
 
-  <div class="diagram">
-物理キーボード
-    │  キー押下
-    ▼
-【 awase のフック 】  ← ここで全キーを最初に受け取る
-    │
-    ├─ 親指シフトに関係するキー → awase が処理を引き受ける
-    │
-    └─ 関係ないキー → そのまま通過させる
-    │
-    ▼
-Windows / アプリケーション</div>
+  <figure><svg viewBox="0 0 440 372" role="img" aria-labelledby="i1t i1d"><title id="i1t">キーが awase を通る道筋</title><desc id="i1d">物理キーはフックが受け取り、列に入り、判定へ進む。かなになるキーはローマ字として、それ以外のキーは元のキーとして送られ、アプリに届く。送ったキーには目印があり、フックを素通りする。</desc><defs><marker id="iah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="ah" d="M0,0L10,5L0,10z"/></marker></defs>
+  <rect class="box" x="120" y="6" width="200" height="40" rx="8"/><text class="m" x="220" y="31">物理キーを押す</text>
+  <path class="ln" d="M220,46V70" marker-end="url(#iah)"/>
+  <rect class="hot" x="60" y="74" width="320" height="130" rx="10"/><text class="b ta" x="76" y="98">awase</text>
+  <rect class="box" x="76" y="112" width="130" height="76" rx="8"/><text class="m b" x="141" y="144">フック</text><text class="m s" x="141" y="168">受け取って並べる</text>
+  <path class="ln" d="M206,150H232" marker-end="url(#iah)"/>
+  <rect class="box" x="236" y="112" width="130" height="76" rx="8"/><text class="m b" x="301" y="144">判定</text><text class="m s" x="301" y="168">別スレッドで行う</text>
+  <path class="ln" d="M130,204V242" marker-end="url(#iah)"/><path class="ln" d="M310,204V242" marker-end="url(#iah)"/>
+  <text class="s" x="140" y="228">かなになるキー</text><text class="s" x="320" y="228">それ以外</text>
+  <rect class="box" x="30" y="246" width="180" height="44" rx="8"/><text class="m" x="120" y="274">ローマ字を送る</text>
+  <rect class="box" x="230" y="246" width="180" height="44" rx="8"/><text class="m" x="320" y="274">元のキーを送り直す</text>
+  <path class="ln" d="M120,290V322" marker-end="url(#iah)"/><path class="ln" d="M320,290V322" marker-end="url(#iah)"/>
+  <rect class="good" x="30" y="326" width="380" height="40" rx="8"/><text class="m b" x="220" y="351">IME・アプリ</text></svg><figcaption>awase が送ったキーには目印を付け、フックはそれを素通しします。自分で送ったキーをまた処理することはありません。</figcaption></figure>
 
-  <p class="body">
-    ただし「横取り」には制限があります。処理に手間取ると Windows がフックを強制解除してしまうのです。
-    awase はすべての判断をできるだけ素早く終わらせ、重い処理は別スレッドに渡すことで
-    この制限に対応しています。また解除された場合も自動で再登録します。
-  </p>
+  <p class="body">フックの処理が遅いと、Windows はそのフックを外してしまいます。そのためフックの中では受け取りと簡単な分類だけを行います。応答しないアプリに問い合わせる処理は、別のスレッドで行い、300ms で打ち切ります。</p>
 
-  <div class="callout">
-    <strong>DLL インジェクションとの違い：</strong>
-    他の親指シフトツールの一部は、アプリのプロセスに直接コードを埋め込む「DLL インジェクション」を使います。
-    より深いところに入り込めますが、ウイルス対策ソフトに誤検知されやすくなります。
-    awase はこの方法を使わず、Windows の標準 API だけで動作します。
-  </div>
+  <div class="callout"><strong>DLL インジェクションは使いません：</strong>アプリのプロセスにコードを埋め込む方法は使わず、フックや SendInput などの Windows の API を外から使います。</div>
 
-  <!-- Section 2 -->
   <span class="sec-num" id="relay" style="margin-top:3rem;display:block">02</span>
-  <h2 class="sec">すべてのキーを再注入する — リレーモード</h2>
-  <p class="sec-lead">awase は一度すべてのキーを飲み込み、処理後に送り直します。</p>
+  <h2 class="sec">受け取ったキーの行き先 — 送り直しと順序</h2>
+  <p class="sec-lead">awase は物理キーをいったん預かり、必要なら元のキーを送り直します。</p>
 
-  <p class="body">
-    通常のキーボードフックには2つの動作モードがあります。
-  </p>
+  <p class="body">親指シフトに関係しないキーも、フックで預かってから送り直します。文字の出力を待っている間に、後から打った Enter や矢印キーが先にアプリへ届くと、順番が入れ替わるからです。awase の出力が終わる前や直後（50ms 以内）に来たキーは、順番を保って待たせます。</p>
 
-  <table class="cmp-table">
-    <tr>
-      <th></th>
-      <th>フィルターモード</th>
-      <th>リレーモード（awase のデフォルト）</th>
-    </tr>
-    <tr>
-      <td>動作</td>
-      <td>関係するキーだけ横取り、他は素通し</td>
-      <td>すべてのキーをいったん飲み込み、処理後に送り直す</td>
-    </tr>
-    <tr>
-      <td>他フックとの共存</td>
-      <td>順番によっては競合</td>
-      <td>再注入なので他のフックにもキーが届く</td>
-    </tr>
-    <tr>
-      <td>安定性</td>
-      <td>タイミングに依存しやすい</td>
-      <td>FIFO キューで順番が保証される</td>
-    </tr>
-  </table>
+  <figure><svg viewBox="0 0 440 341" role="img" aria-labelledby="sd-relay-t sd-relay-d"><title id="sd-relay-t">出力中に Enter を打ったとき</title><desc id="sd-relay-d">awase は K と A を送り終えるまで Enter を預かり、そのあとで送り直す。</desc><defs><marker id="sd-relay-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--line)"/></marker></defs><path d="M87,65 L87,321" stroke-dasharray="6,6" style="fill:none;stroke:var(--line);stroke-width:2"/><path d="M220,65 L220,321" stroke-dasharray="6,6" style="fill:none;stroke:var(--line);stroke-width:2"/><path d="M353,65 L353,321" stroke-dasharray="6,6" style="fill:none;stroke:var(--line);stroke-width:2"/><rect x="28" y="20" width="116" height="44" rx="8" style="fill:var(--bg);stroke:var(--line);stroke-width:1.5"/><text x="87" y="47" text-anchor="middle" style="fill:var(--text);font-size:15px;font-weight:700">あなた</text><rect x="160" y="20" width="116" height="44" rx="8" style="fill:var(--soft);stroke:var(--accent);stroke-width:1.5"/><text x="220" y="47" text-anchor="middle" style="fill:var(--text);font-size:15px;font-weight:700">awase</text><rect x="296" y="20" width="116" height="44" rx="8" style="fill:var(--bg);stroke:var(--line);stroke-width:1.5"/><text x="353" y="47" text-anchor="middle" style="fill:var(--text);font-size:15px;font-weight:700">アプリ</text><path d="M87,102 L220,102" marker-end="url(#sd-relay-a)" style="fill:none;stroke:var(--line);stroke-width:2"/><text x="153" y="86" text-anchor="middle" style="fill:var(--text);font-size:14px">1. 「か」を打つ</text><path d="M220,152 L353,152" marker-end="url(#sd-relay-a)" style="fill:none;stroke:var(--line);stroke-width:2"/><text x="287" y="137" text-anchor="middle" style="fill:var(--text);font-size:14px">2. K と A を送る</text><path d="M87,203 L220,203" marker-end="url(#sd-relay-a)" style="fill:none;stroke:var(--line);stroke-width:2"/><text x="153" y="187" text-anchor="middle" style="fill:var(--text);font-size:14px">3. Enter を打つ</text><rect x="160" y="224" width="252" height="36" rx="8" style="fill:var(--bg-alt);stroke:var(--line);stroke-width:1.5"/><text x="172" y="246" style="fill:var(--text);font-size:14px">出力が落ち着くまで Enter を預かる</text><path d="M220,303 L353,303" marker-end="url(#sd-relay-a)" style="fill:none;stroke:var(--accent);stroke-width:2"/><text x="287" y="287" text-anchor="middle" style="fill:var(--accent);font-size:14px">4. Enter を送り直す</text></svg><figcaption>後から打ったキーが先に届かないよう、awase が順番を守ります。</figcaption></figure>
 
-  <p class="body">
-    リレーモードでは、awase はキーを受け取ったら必ず自分で送り直す必要があります。
-    このとき「自分が送ったキーを自分でまた受け取る」という無限ループが起きないよう、
-    再注入したキーには目印（マーカー）を付けてフックで素通りさせています。
-  </p>
+  <p class="body">例外もあります。awase を無効にしたアプリが前面にあるときは、キーを預からずそのまま通します。</p>
 
-  <!-- Section 3 -->
+  <div class="callout"><strong>ほかのキーボードソフトとの関係：</strong>送り直したキーは Windows からは「プログラムが送ったキー」に見えます。そうしたキーを無視するソフトでは、期待どおりに動かないことがあります。ほかの親指シフトソフトとの同時使用は避けてください。</div>
+
   <span class="sec-num" id="fsm" style="margin-top:3rem;display:block">03</span>
-  <h2 class="sec">「同時押し」をどう判定するか — 状態機械とタイマー</h2>
-  <p class="sec-lead">親指シフトの核心は「2つのキーが同時に押された」と判断する部分です。</p>
+  <h2 class="sec">「同時押し」をどう判定するか — 保留とタイマー</h2>
+  <p class="sec-lead">キーは必ずどちらかが先に届きます。awase は最初のキーを少しだけ保留して、相手を待ちます。</p>
 
-  <p class="body">
-    NICOLA 親指シフトでは、文字キーと親指キーが100ms以内に重なったとき「同時打鍵」と判定します。
-    しかしコンピュータには「同時」という概念がなく、必ずどちらかが先に来ます。
-    しかも高速タイピングでは、前の親指キーを離す前に次の文字キーが来ることもあります。
-  </p>
+  <p class="body">待つ時間（同時打鍵の閾値）は既定で 100ms、設定で変えられます。n-gram データがあると、文脈に応じて既定で最大 20ms ほど前後します。</p>
 
-  <div class="diagram">
-例: 「が（文字キー: A + 右親指キー）」を入力するとき
+  <table class="cmp-table">
+  <tr><th>届いた順</th><th>awase の扱い</th></tr>
+  <tr><td>文字だけ</td><td>時間が過ぎたら単独の文字として出す</td></tr>
+  <tr><td>文字 → 親指</td><td>時間内なら同時打鍵の候補。次の文字が来るかもしれないので、もう少し待つ</td></tr>
+  <tr><td>親指 → 文字</td><td>時間内なら同時打鍵</td></tr>
+  <tr><td>文字 → 親指 → 文字</td><td>親指がどちらの文字と組むかを決める（2 つ目の図）</td></tr>
+  </table>
 
-ケース1（文字が先）:
-  A↓ ─── A↑
-          右親指↓ ─ 右親指↑
-  ↑ここ 100ms 以内なら「が」
+  <figure><svg viewBox="0 0 440 464" role="img" aria-labelledby="sd-fsm-t sd-fsm-d"><title id="sd-fsm-t">同時打鍵の判定の状態</title><desc id="sd-fsm-d">待機から、文字を保留、親指を保留、文字と親指を保留へ移り、確定すると待機に戻る。</desc><path d="M224,56 L224,128" style="fill:none;stroke:var(--line);stroke-width:2"/><path d="M224,136 L220,124 L228,124 z" style="fill:var(--line)"/><path d="M268,56 L268,76 L348,76 L348,128" style="fill:none;stroke:var(--line);stroke-width:2"/><path d="M348,136 L344,124 L352,124 z" style="fill:var(--line)"/><path d="M152,192 L152,272" style="fill:none;stroke:var(--line);stroke-width:2"/><path d="M152,284 L148,272 L160,272 z" style="fill:var(--line)"/><path d="M240,192 L240,264" style="fill:none;stroke:var(--line);stroke-width:2"/><path d="M240,272 L236,260 L244,260 z" style="fill:var(--line)"/><path d="M320,192 L320,264" style="fill:none;stroke:var(--line);stroke-width:2"/><path d="M320,272 L316,260 L324,260 z" style="fill:var(--line)"/><path d="M356,192 L356,248 L400,248 L400,356 L272,356 L272,400" style="fill:none;stroke:var(--line);stroke-width:2"/><path d="M272,408 L268,396 L280,396 z" style="fill:var(--line)"/><path d="M108,320 L108,348 L260,348 L260,400" style="fill:none;stroke:var(--line);stroke-width:2"/><path d="M260,408 L256,396 L264,396 z" style="fill:var(--line)"/><rect x="212" y="20" width="96" height="36" rx="18" style="fill:var(--bg);stroke:var(--line);stroke-width:1.5"/><rect x="148" y="136" width="96" height="56" rx="8" style="fill:var(--bg);stroke:var(--line);stroke-width:1.5"/><rect x="300" y="136" width="96" height="56" rx="8" style="fill:var(--bg);stroke:var(--line);stroke-width:1.5"/><rect x="40" y="284" width="140" height="36" rx="8" style="fill:var(--soft);stroke:var(--accent);stroke-width:1.5"/><rect x="208" y="272" width="152" height="56" rx="28" style="fill:var(--bg);stroke:var(--line);stroke-width:1.5"/><rect x="192" y="408" width="136" height="36" rx="18" style="fill:var(--soft);stroke:var(--accent);stroke-width:1.5"/><text x="260" y="42" text-anchor="middle" style="fill:var(--text);font-size:14px;font-weight:700">待機</text><text x="197" y="158" text-anchor="middle" style="fill:var(--text);font-size:14px;font-weight:700">文字を保留</text><text x="197" y="178" text-anchor="middle" style="fill:var(--text-secondary);font-size:14px">親指を待つ</text><text x="347" y="158" text-anchor="middle" style="fill:var(--text);font-size:14px;font-weight:700">親指を保留</text><text x="347" y="178" text-anchor="middle" style="fill:var(--text-secondary);font-size:14px">文字を待つ</text><text x="109" y="304" text-anchor="middle" style="fill:var(--accent);font-size:14px;font-weight:700">文字＋親指を保留</text><text x="284" y="294" text-anchor="middle" style="fill:var(--text);font-size:14px;font-weight:700">単独で確定</text><text x="284" y="314" text-anchor="middle" style="fill:var(--text-secondary);font-size:14px">時間切れのとき</text><text x="260" y="430" text-anchor="middle" style="fill:var(--accent);font-size:14px;font-weight:700">同時打鍵で確定</text><rect x="232" y="80" width="40" height="22" style="fill:var(--bg)"/><text x="251" y="96" text-anchor="middle" style="fill:var(--text);font-size:14px">文字</text><rect x="352" y="88" width="40" height="22" style="fill:var(--bg)"/><text x="373" y="104" text-anchor="middle" style="fill:var(--text);font-size:14px">親指</text><rect x="160" y="220" width="40" height="22" style="fill:var(--bg)"/><text x="180" y="236" text-anchor="middle" style="fill:var(--text);font-size:14px">親指</text><rect x="280" y="364" width="40" height="22" style="fill:var(--bg)"/><text x="300" y="380" text-anchor="middle" style="fill:var(--text);font-size:14px">文字</text><rect x="172" y="360" width="84" height="22" style="fill:var(--bg)"/><text x="213" y="376" text-anchor="middle" style="fill:var(--text);font-size:14px">組を決める</text></svg><figcaption>既定の <code>wait</code> のおおまかな流れです。待っている間にキーを離したときも確定します。文字と親指の重なりがごく短いときは、同時打鍵にせず別々に打ったとみなします。</figcaption></figure>
 
-ケース2（親指が先）:
-  右親指↓ ─── 右親指↑
-     A↓ ─── A↑
-     ↑ここ 100ms 以内なら「が」
+  <figure><svg viewBox="0 0 440 330" role="img" aria-labelledby="i2t i2d"><title id="i2t">3 打鍵で親指の相手を決める手順</title><desc id="i2d">文字1から親指までの時間d1と、親指から文字2までの時間d2を比べる。差が30ミリ秒を超えれば近いほうの文字と組み、30ミリ秒以内ならn-gramで自然なほうを選ぶ。</desc>
+  <rect class="box" x="10" y="10" width="110" height="40" rx="8"/><text class="m" x="65" y="35">文字 1</text>
+  <rect class="hot" x="165" y="10" width="110" height="40" rx="8"/><text class="m b" x="220" y="35">親指</text>
+  <rect class="box" x="320" y="10" width="110" height="40" rx="8"/><text class="m" x="375" y="35">文字 2</text>
+  <path class="ln" d="M65,62H218M222,62H375"/><text class="m s" x="142" y="82">d1</text><text class="m s" x="298" y="82">d2</text>
+  <path class="ln" d="M220,88V108" marker-end="url(#iah)"/>
+  <rect class="hot" x="70" y="112" width="300" height="46" rx="8"/><text class="m b" x="220" y="141">d1 と d2 の差は 30ms を超える？</text>
+  <path class="ln" d="M120,158V206" marker-end="url(#iah)"/><path class="ln" d="M320,158V206" marker-end="url(#iah)"/>
+  <text class="s" x="130" y="187">超える</text><text class="s" x="330" y="187">超えない</text>
+  <rect class="box" x="10" y="210" width="200" height="66" rx="8"/><text class="m b" x="110" y="238">時間で決める</text><text class="m s" x="110" y="260">近いほうの文字と組む</text>
+  <rect class="box" x="230" y="210" width="200" height="66" rx="8"/><text class="m b" x="330" y="238">並びで決める</text><text class="m s" x="330" y="260">自然な日本語のほうを選ぶ</text>
+  <text class="m s" x="220" y="310">30ms は、閾値 100ms の 30%（どちらも既定値）</text></svg><figcaption>n-gram の点数が同じときは、時間が近いほうと組みます。</figcaption></figure>
 
-ケース3（3打鍵問題）:
-  か↓ ─────────── か↑
-      右親指↓ ──────────── 右親指↑
-              ら↓ ─ ら↑
-  ↑どちらと組む？ →「が＋ら」か「か＋ら」か</div>
+  <div class="callout"><strong>確定モード：</strong>既定の <code>wait</code> は、判定が決まるまで待ってから出力します。<code>ngram_predictive</code> は、単独の文字らしいときに先に出力し、違っていたら差し替えます。上の 3 打鍵の判定は、どちらのモードでも行います。</div>
 
-  <p class="body">
-    これを解決するのが <strong>状態機械（FSM: Finite State Machine）</strong> と
-    <strong>タイマー</strong> の組み合わせです。
-    awase はキーが来るたびに「現在の状態」と「キーの種類」から次の状態へ遷移し、
-    どこかのタイミングで「これは同時打鍵だ」または「これは単独打鍵だ」と確定させます。
-  </p>
-
-  <div class="diagram">
-状態機械のイメージ（简略版）:
-
-  待機中
-    │ 文字キー↓
-    ▼
-  文字キー保留中 ─── タイムアウト（100ms）→ 単独文字として出力
-    │ 親指キー↓（100ms以内）
-    ▼
-  両方押し中 ─── 親指キー↑ → シフト文字として出力
-    │ 文字キー↑
-    ▼
-  親指キーのみ押し中 → 次の文字キーを待つ</div>
-
-  <p class="body">
-    ケース3の「3打鍵問題」では、状態機械が d1（文字1→親指）と d2（親指→文字2）の時間差を比べます。
-    d1 &lt; d2 なら文字1と親指が近いので「文字1+親指を同時打鍵」、
-    d1 ≥ d2 なら文字2と親指が近いので「文字2+親指を同時打鍵」と判断します。
-    しかし d1 と d2 が拮抗しているとき、タイミングだけでは決めきれません。
-  </p>
-
-  <div class="callout">
-    <strong>確定モードとは：</strong>
-    「いつ出力を確定するか」の戦略です。タイムアウトまで待つ（<code>wait</code>）、
-    n-gram 統計で投機出力と待機を動的に切り替える（<code>ngram_predictive</code>）の2種類から選べます。
-  </div>
-
-  <!-- Section 4 -->
   <span class="sec-num" id="ngram" style="margin-top:3rem;display:block">04</span>
-  <h2 class="sec">日本語の統計で誤判定を防ぐ — n-gram モデル</h2>
-  <p class="sec-lead">3打鍵問題でタイミングが拮抗しているとき、「日本語として自然か」で決着をつけます。</p>
+  <h2 class="sec">日本語の統計で迷いを解く — n-gram モデル</h2>
+  <p class="sec-lead">時間だけで決められないとき、直前のかなに続く並びとして自然なほうを選びます。</p>
 
-  <p class="body">
-    高速タイピングでは、文字キー・親指キー・次の文字キーが3つ同時に重なる「3打鍵問題」が起きます。
-    d1 と d2 がほぼ同じで、タイミングだけでは「前の文字と親指が組む（シフト文字）」か
-    「後の文字と親指が組む（シフト文字）」か判断できないケースです。
-  </p>
+  <p class="body">NICOLA 配列で「な」のあとに W・右親指・Y を 50ms おきに押した例です。d1 と d2 が同じなので、時間では決まりません。</p>
 
-  <p class="body">
-    awase の <code>ngram_predictive</code> モードはこの曖昧さを日本語統計で解消します。
-    タイミングが拮抗しているとき、2通りの解釈それぞれの「ひらがなの連なり」を
-    n-gram コーパスに照らして、<strong>より自然な日本語になるほうを選びます</strong>。
-  </p>
+  <table class="cmp-table">
+  <tr><th>読み方</th><th>比べる並び</th><th>スコア</th></tr>
+  <tr><td>親指が W と組む</td><td>「な」→「が」</td><td><strong>−4.6（採用）</strong></td></tr>
+  <tr><td>親指が Y と組む</td><td>「なか」→「よ」</td><td>−8.7</td></tr>
+  </table>
 
-  <div class="callout green">
-    <strong>例：</strong> 3キーが重なったとき、n-gram は「直前のかな→候補かな」という
-    バイグラムの出現確率を2通りの解釈について比べます。<br><br>
-    解釈A（か+右親指 = が）のスコア：直前の文字「ら」→「が」=「<strong>らが</strong>」の出現確率<br>
-    解釈B（か を単独出力）のスコア：直前の文字「よ」→「か」=「<strong>よか</strong>」の出現確率<br><br>
-    日本語コーパスでは「よかった」「よかれ」など「よか」を含む語が豊富なのに対し、
-    「らがった」のような「らが」の連続は少ない。
-    そのため「よか」のスコアが勝ち、「よかった」を選びます。<br><br>
-    逆に文脈が変わって「らが」のスコアが高くなれば「らがった」を選びます。
-    タイミングの数値だけで判断せず、直前の文字を文脈として使うことで精度が上がっています。
-  </div>
+  <figure><svg viewBox="0 0 440 256" role="img" aria-labelledby="sd-ngram-t sd-ngram-d"><title id="sd-ngram-t">「な」の次の 3 打鍵の読み方</title><desc id="sd-ngram-d">W と親指を組むと「ながら」でスコアは −4.6、親指と Y を組むと「なかよ」で −8.7。前者を採用する。</desc><path d="M220,56 L220,80 L144,80 L144,100" style="fill:none;stroke:var(--line);stroke-width:2"/><path d="M144,136 L144,160 L144,160 L144,180" style="fill:none;stroke:var(--line);stroke-width:2"/><path d="M220,56 L220,80 L300,80 L300,100" style="fill:none;stroke:var(--line);stroke-width:2"/><path d="M300,136 L300,160 L300,160 L300,180" style="fill:none;stroke:var(--line);stroke-width:2"/><rect x="144" y="20" width="152" height="36" rx="8" style="fill:var(--bg);stroke:var(--line);stroke-width:1.5"/><rect x="80" y="100" width="132" height="36" rx="8" style="fill:var(--bg);stroke:var(--line);stroke-width:1.5"/><rect x="88" y="180" width="112" height="56" rx="8" style="fill:var(--soft);stroke:var(--accent);stroke-width:1.5"/><rect x="236" y="100" width="124" height="36" rx="8" style="fill:var(--bg);stroke:var(--line);stroke-width:1.5"/><rect x="256" y="180" width="88" height="56" rx="8" style="fill:var(--bg-alt);stroke:var(--line);stroke-width:1.5"/><text x="220" y="42" text-anchor="middle" style="fill:var(--text);font-size:14px;font-weight:700">な ＋ W・右親指・Y</text><text x="145" y="122" text-anchor="middle" style="fill:var(--text);font-size:14px;font-weight:700">親指は W と組む</text><text x="145" y="202" text-anchor="middle" style="fill:var(--accent);font-size:14px;font-weight:700">ながら</text><text x="145" y="222" text-anchor="middle" style="fill:var(--text);font-size:14px">−4.6（採用）</text><text x="298" y="122" text-anchor="middle" style="fill:var(--text);font-size:14px;font-weight:700">親指は Y と組む</text><text x="298" y="202" text-anchor="middle" style="fill:var(--text-secondary);font-size:14px;font-weight:700">なかよ</text><text x="298" y="222" text-anchor="middle" style="fill:var(--text-secondary);font-size:14px">−8.7</text></svg><figcaption>同じ 3 つのキーでも、親指をどちらと組むかで文字が変わります。</figcaption></figure>
 
-  <p class="body">
-    このコーパスは大量の日本語テキストから学習した統計データです。
-    「ひらがな2文字の組み合わせがどれだけ頻繁に現れるか」を数値化したもので、
-    awase に同梱されています。
-  </p>
+  <p class="body">スコアは 0 に近いほど、よく現れる並びです。結果は「ながら」になります。3 文字の並びのデータを先に見て、無ければ 2 文字の並びを使います。</p>
 
-  <!-- Section 5 -->
+  <p class="body">データは日本語版 Wikipedia の文章から作り、awase に同梱しています。統計による判定なので、固有名詞などでは外れることもあります。</p>
+
   <span class="sec-num" id="shadow" style="margin-top:3rem;display:block">05</span>
-  <h2 class="sec">見えない IME 状態を追いかける — shadow モデル</h2>
-  <p class="sec-lead">「今 IME は ON なのか OFF なのか」を awase はどうやって知るのか。</p>
+  <h2 class="sec">IME の状態を追いかける — 観測と予測</h2>
+  <p class="sec-lead">IME の状態の正解は IME が持っています。awase はそれに合わせます。</p>
 
-  <p class="body">
-    親指シフト入力を有効にするには「IME が ON の状態」が必要です。
-    しかし Windows の IME 状態は、外部のプログラムから確実に取得できない場合があります。
-    特に Google 日本語入力では、内部状態を正確に読み取る公開 API がありません。
-  </p>
+  <p class="body">親指シフトは、IME が ON でかなを打てるときだけ働かせる必要があります。ところが、アプリによっては IME の状態を外から読めません。awase は次の順に手がかりを使い、状態を推定します。</p>
 
-  <h3 class="sub">3つの「状態」を区別して管理する</h3>
+  <figure><svg viewBox="0 0 440 344" role="img" aria-labelledby="i3t i3d"><title id="i3t">IME の状態を決める手がかり</title><desc id="i3d">利用者のIMEキー操作はすぐ反映する。その後に読み始めたIMEの観測があれば直す。どちらも無い窓ではONとして扱う。</desc>
+  <rect class="hot" x="10" y="10" width="420" height="70" rx="10"/><text class="b" x="26" y="38">1. 利用者の IME キー操作</text><text class="s" x="26" y="62">キーの効果が分かっていれば、押した時点で反映する</text>
+  <path class="ln" d="M220,80V108" marker-end="url(#iah)"/>
+  <rect class="box" x="10" y="112" width="420" height="70" rx="10"/><text class="b" x="26" y="140">2. IME から読んだ状態（観測）</text><text class="s" x="26" y="164">操作が落ち着いた後に読み始めた値で確認・訂正する</text>
+  <path class="ln" d="M220,182V210" marker-end="url(#iah)"/>
+  <rect class="box" x="10" y="214" width="420" height="50" rx="10"/><text class="b" x="26" y="245">3. どちらも無ければ「ON・かな」とみなす</text>
+  <path class="ln" d="M220,264V288" marker-end="url(#iah)"/>
+  <rect class="good" x="60" y="292" width="320" height="44" rx="10"/><text class="m b" x="220" y="320">親指シフトを働かせるか決める</text></svg><figcaption>観測は既定で 0.5 秒ごとに行い、窓の切り替えのときにも行います。3 の例外は中継する窓（<a href="#strategy">6 節</a>）で、OFF とみなします。</figcaption></figure>
 
-  <p class="body">
-    awase はひとつの IME 状態ではなく、<strong>3つの異なる「状態」</strong>を管理しています。
-  </p>
+  <h3 class="sub">窓ごとに覚える</h3>
+  <p class="body">推定した状態は、アプリの窓（正確にはプロセスとスレッドの組）ごとに覚えます。別の窓へ移っても消さず、戻ったときに使います。</p>
 
-  <div class="diagram">
-┌─────────────────────────────────────────────────┐
-│ desired（ユーザーの意図）                         │
-│   Ctrl+変換 → ON にしたい                        │
-│   Ctrl+無変換 → OFF にしたい                     │
-└─────────────────────────┬───────────────────────┘
-                          │ 指示
-                          ▼
-┌─────────────────────────────────────────────────┐
-│ applied（最後に適用した結果）                     │
-│   「ON にするコマンドを送って、確認が取れた」     │
-└─────────────────────────┬───────────────────────┘
-                          │ 観測で照合
-                          ▼
-┌─────────────────────────────────────────────────┐
-│ observed（実際に OS/IME から観測した状態）        │
-│   定期ポーリングや観察から得た実態                │
-└─────────────────────────────────────────────────┘</div>
+  <figure><svg viewBox="0 0 440 226" role="img" aria-labelledby="i4t i4d"><title id="i4t">窓を行き来したときの IME 状態の記憶</title><desc id="i4d">エディタではON、ターミナルではOFFと別々に覚える。エディタに戻ると、覚えていたONを使う。</desc>
+  <rect class="hot" x="10" y="34" width="120" height="90" rx="10"/><text class="m b" x="70" y="66">エディタ</text><text class="m big tg" x="70" y="102">ON</text>
+  <rect class="box" x="160" y="34" width="120" height="90" rx="10"/><text class="m b" x="220" y="66">ターミナル</text><text class="m big" x="220" y="102">OFF</text>
+  <rect class="hot" x="310" y="34" width="120" height="90" rx="10"/><text class="m b" x="370" y="66">エディタ</text><text class="m big tg" x="370" y="102">ON</text>
+  <path class="ln" d="M130,79H156" marker-end="url(#iah)"/><path class="ln" d="M280,79H306" marker-end="url(#iah)"/>
+  <text class="m s" x="143" y="22">切り替え</text><text class="m s" x="293" y="22">戻る</text>
+  <path class="ln" d="M70,124V164H370V130" marker-end="url(#iah)"/><text class="m" x="220" y="188">覚えていた ON を使う</text>
+  <text class="m s" x="220" y="214">その後の観測で違っていれば直す</text></svg><figcaption>覚えておくのは awase の中の推定です。窓を移っただけで IME の ON / OFF を書き換えることはしません。</figcaption></figure>
 
-  <p class="body">
-    「意図」と「実態」がずれることがあります。たとえばアプリ切り替え時に
-    アプリ側が独自に IME を OFF にすることがあります。
-    awase はこのずれを定期的な観測（ポーリング）で検出し、
-    ずれていれば自動的に修正します。
-  </p>
+  <h3 class="sub">古い観測は捨てる</h3>
+  <p class="body">読み取りには時間がかかります。窓 A を読み始め、結果が出る前に窓 B へ移ると、A の値を B の状態と取り違えかねません。awase は読み始めた時の窓を結果に付けておき、終わった時に窓が変わっていれば捨てます。</p>
 
-  <h3 class="sub">冪等な制御とは</h3>
+  <figure><svg viewBox="0 0 440 441" role="img" aria-labelledby="sd-stale-t sd-stale-d"><title id="sd-stale-t">古い観測を捨てる流れ</title><desc id="sd-stale-d">窓 A を読み始めたあと窓 B に移ると、届いた A の結果は捨て、B を読み直す。</desc><defs><marker id="sd-stale-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--line)"/></marker></defs><path d="M87,65 L87,421" stroke-dasharray="6,6" style="fill:none;stroke:var(--line);stroke-width:2"/><path d="M220,65 L220,421" stroke-dasharray="6,6" style="fill:none;stroke:var(--line);stroke-width:2"/><path d="M353,65 L353,421" stroke-dasharray="6,6" style="fill:none;stroke:var(--line);stroke-width:2"/><rect x="28" y="20" width="116" height="44" rx="8" style="fill:var(--bg);stroke:var(--line);stroke-width:1.5"/><text x="87" y="47" text-anchor="middle" style="fill:var(--text);font-size:15px;font-weight:700">あなた</text><rect x="160" y="20" width="116" height="44" rx="8" style="fill:var(--soft);stroke:var(--accent);stroke-width:1.5"/><text x="220" y="47" text-anchor="middle" style="fill:var(--text);font-size:15px;font-weight:700">awase</text><rect x="296" y="20" width="116" height="44" rx="8" style="fill:var(--bg);stroke:var(--line);stroke-width:1.5"/><text x="353" y="47" text-anchor="middle" style="fill:var(--text);font-size:15px;font-weight:700">読み取り</text><path d="M220,102 L353,102" marker-end="url(#sd-stale-a)" style="fill:none;stroke:var(--line);stroke-width:2"/><text x="287" y="86" text-anchor="middle" style="fill:var(--text);font-size:14px">1. 窓 A を読む</text><path d="M87,152 L220,152" marker-end="url(#sd-stale-a)" style="fill:none;stroke:var(--line);stroke-width:2"/><text x="153" y="137" text-anchor="middle" style="fill:var(--text);font-size:14px">2. 窓 B へ移る</text><path d="M353,203 L220,203" stroke-dasharray="6,4" marker-end="url(#sd-stale-a)" style="fill:none;stroke:var(--line);stroke-width:2"/><text x="287" y="187" text-anchor="middle" style="fill:var(--text);font-size:14px">3. A は ON</text><rect x="160" y="224" width="252" height="36" rx="8" stroke-dasharray="6,4" style="fill:var(--bg);stroke:var(--bad);stroke-width:1.5"/><text x="172" y="246" style="fill:var(--text);font-size:14px">今の窓は B なので捨てる</text><path d="M220,303 L353,303" marker-end="url(#sd-stale-a)" style="fill:none;stroke:var(--line);stroke-width:2"/><text x="287" y="287" text-anchor="middle" style="fill:var(--text);font-size:14px">4. 窓 B を読む</text><path d="M353,354 L220,354" stroke-dasharray="6,4" marker-end="url(#sd-stale-a)" style="fill:none;stroke:var(--line);stroke-width:2"/><text x="287" y="338" text-anchor="middle" style="fill:var(--text);font-size:14px">5. B は OFF</text><rect x="160" y="376" width="252" height="36" rx="8" style="fill:var(--soft);stroke:var(--accent);stroke-width:1.5"/><text x="172" y="397" style="fill:var(--text);font-size:14px">窓が同じなので使う</text></svg><figcaption>読み取りは別のスレッドで行うので、結果が届く前に窓が変わることがあります。</figcaption></figure>
 
-  <p class="body">
-    従来の親指シフトツールの多くは「IME をトグルする」という方式を使っていました。
-    「今 ON なら OFF に、OFF なら ON に」という操作です。
-    この方式の弱点は、現在の状態を正確に知らないと意図と逆になることです。
-  </p>
+  <h3 class="sub">トグルではなく「ON」「OFF」を送る</h3>
+  <p class="body">awase が IME の ON / OFF を操作するのは、IME を切り替えるキーやトレイのメニューをあなたが使ったときです。反転ではなく「ON にする」「OFF にする」を指定するので、推定がずれていても逆向きにはなりません。効いたことを確かめられなければ送り直すことがありますが、回数に上限があります。</p>
 
-  <p class="body">
-    awase は「IME を <strong>ON にする</strong>」「IME を <strong>OFF にする</strong>」という
-    <strong>冪等（べきとう）な操作</strong>を使います。
-    何回実行しても結果が変わらない操作です。
-    もし状態がずれていても「ON にする」を実行すれば必ず ON になります。
-  </p>
-
-  <div class="callout">
-    <strong>冪等とは：</strong> 電灯のスイッチで例えると、「押すたびに ON/OFF が切り替わる」
-    のがトグル（従来方式）。「このボタンを押すと必ず ON になる」のが冪等（awase の方式）です。
-    状態を知らなくてよいので、ずれが起きても必ず意図通りになります。
-  </div>
-
-  <h3 class="sub">観測の「信頼できるかどうか」を一元管理する — ObservationAdmission</h3>
-
-  <p class="body">
-    awase はバックグラウンドで複数の「プローブ」を非同期に走らせています。
-    プローブが結果を返してきたとき、その観測は本当に「今フォーカスしているウィンドウ」のものでしょうか？
-  </p>
-
-  <p class="body">
-    たとえば ALT+TAB でアプリを切り替えるとき、OS は一瞬だけタスクスイッチャーのウィンドウにフォーカスを移します。
-    このわずかな時間に起動したプローブが「IME OFF」と返してくると、
-    元のアプリに戻った後もエンジンが停止してしまいます。
-  </p>
-
-  <div class="diagram">
-ALT+TAB のタイムライン:
-
-LINE にフォーカス中
-  │ ALT+TAB 押下 → タスクスイッチャー表示
-  │ OS: フォーカス = スイッチャーウィンドウ
-  │  └─ ImmCrossProbe 起動 → 「IME OFF」を返す  ← stale な観測
-  │ ALT+TAB 離す → LINE に戻る
-  │  └─ probe の結果が届く → エンジン停止！（バグ）
-  ▼
-awase の対策: フォーカスが変わっていた → この観測は棄却</div>
-
-  <p class="body">
-    awase はこれを「エポック（epoch）」で解決しています。
-    フォーカスが変わるたびに内部カウンタ（FocusEpoch）を 1 増やします。
-    プローブはスタート時のエポック番号を記録しておき、
-    結果が届いたときに現在のエポック番号と照合します。
-    番号が違えば「その間にフォーカスが変わった = stale」と判断して結果を棄てます。
-  </p>
-
-  <div class="callout green">
-    <strong>型で保証する：</strong>
-    「エポック照合を通った観測だけが shadow モデルに書き込める」ことを、
-    <strong>コンパイラが強制</strong>しています。
-    エポック照合を通ると <code>AcceptedObservation</code> というトークンが発行され、
-    このトークンなしでは <code>write_*</code> 関数を呼べません。
-    将来プローブを追加した際も、照合を忘れると <strong>コンパイルエラー</strong>になります。
-  </div>
-
-  <!-- Section 6 -->
   <span class="sec-num" id="strategy" style="margin-top:3rem;display:block">06</span>
-  <h2 class="sec">アプリごとに制御方式が違う理由</h2>
-  <p class="sec-lead">「IME を ON にしてください」という指示の届け方が、アプリによって異なります。</p>
+  <h2 class="sec">アプリごとに IME の操作方法が違う理由</h2>
+  <p class="sec-lead">IME を外から操作できる窓と、できない窓があります。</p>
 
-  <p class="body">
-    Windows のアプリが IME と通信する方法は大きく2種類あります。
-    古い <strong>IMM32</strong> という仕組みと、新しい <strong>TSF（Text Services Framework）</strong> です。
-    さらに Google 日本語入力は独自の内部構造を持ちます。
-    awase はアプリの種類を自動判定し、3段階の制御方式を試みます。
-  </p>
+  <figure><svg viewBox="0 0 440 372" role="img" aria-labelledby="i5t i5d"><title id="i5t">窓の種類ごとの IME の操作方法</title><desc id="i5d">標準の窓はIMM32で指定し、失敗したらIME ON・OFFキーを送る。ChromeやターミナルはIME ON・OFFキーだけを送る。登録したリモートデスクトップなどは操作しない。</desc>
+  <rect class="box" x="10" y="10" width="190" height="96" rx="10"/><text class="b" x="24" y="38">標準の窓</text><text class="s" x="24" y="62">メモ帳・秀丸・LINE など</text><text class="s" x="24" y="82">多くのアプリ</text>
+  <rect class="box" x="10" y="130" width="190" height="96" rx="10"/><text class="b" x="24" y="158">外から読めない窓</text><text class="s" x="24" y="182">Chrome・Edge</text><text class="s" x="24" y="202">ターミナル・UWP</text>
+  <rect class="box" x="10" y="250" width="190" height="96" rx="10"/><text class="b" x="24" y="278">中継する窓</text><text class="s" x="24" y="302">リモートデスクトップなど</text><text class="s" x="24" y="322">（自分で登録したもの）</text>
+  <path class="ln" d="M200,298H234" marker-end="url(#iah)"/><path class="ln" d="M200,58H234" marker-end="url(#iah)"/><path class="ln" d="M200,178H234" marker-end="url(#iah)"/>
+  <rect class="hot" x="238" y="10" width="192" height="96" rx="10"/><text class="b" x="250" y="38">IMM32 で指定</text><text class="s" x="250" y="62">失敗したら</text><text class="s" x="250" y="82">IME ON / OFF キー</text>
+  <rect class="hot" x="238" y="130" width="192" height="96" rx="10"/><text class="b" x="250" y="158">IME ON / OFF キー</text><text class="s" x="250" y="182">IMM32 は使わない</text>
+  <rect class="bad" x="238" y="250" width="192" height="96" rx="10"/><text class="b" x="250" y="278">操作しない</text><text class="s" x="250" y="302">接続先に任せる</text></svg><figcaption>IMM32 は、アプリの IME を外から読み書きする Windows の API です。「外から読めない窓」では、書き込みも当てにできません。</figcaption></figure>
 
-  <div class="strategy-stack">
-    <div class="strategy-card">
-      <div class="strategy-num">1</div>
-      <div class="strategy-body">
-        <h4>IMM32 クロスプロセス制御</h4>
-        <p>アプリの IME ウィンドウに直接「ON にしてください」というメッセージを送る。
-        最も確実な方法で、成功すれば即座に状態が変わったことを確認できます。</p>
-        <p class="for">対象: メモ帳・ワードなど一般的なアプリ</p>
-      </div>
-    </div>
-    <div class="strategy-card">
-      <div class="strategy-num">2</div>
-      <div class="strategy-body">
-        <h4>Google 日本語入力 直接制御（VK_IME_ON / VK_IME_OFF）</h4>
-        <p>Windows の仮想キー VK_IME_ON（ひらがなモードへ）と VK_IME_OFF（直接入力へ）を送る。
-        冪等な操作なので、何度送っても意図通りになります。</p>
-        <p class="for">対象: Google 日本語入力が起動しているすべてのアプリ</p>
-      </div>
-    </div>
-    <div class="strategy-card">
-      <div class="strategy-num">3</div>
-      <div class="strategy-body">
-        <h4>KANJI キートグル（最終手段）</h4>
-        <p>半角/全角キー（VK_KANJI）を送って IME を切り替える。
-        トグル操作なので現在の状態を正確に把握していないと意図と逆になる危険があります。
-        awase は shadow モデルで状態を確認してから送信します。</p>
-        <p class="for">対象: 上記2方式が使えない場合のフォールバック</p>
-      </div>
-    </div>
-  </div>
+  <p class="body">窓の種類は、まず窓のクラス名で決めます。標準と分類した窓で IMM32 が使えないと繰り返し確かめたときは、それを覚えて次から外から読めない窓として扱います（<code>cache.toml</code> に保存）。</p>
 
-  <p class="body">
-    戦略1が成功すれば戦略2・3は試みません。戦略1が失敗したら戦略2を試みます。
-    こうしてアプリの種類に関係なく確実に制御できます。
-  </p>
+  <h3 class="sub" id="line">LINE などの Qt アプリ</h3>
+  <p class="body">LINE も標準の窓として扱い、専用の方式は使いません。Qt アプリは内側に別の入力欄の窓を持つことがあるので、窓を切り替えた後は、実際に入力を受け取る窓の IME を読みます。</p>
 
-  <div class="callout purple">
-    <strong>v2 の方針：書かずに観測する。</strong>
-    ユーザーの操作を引き金にしない先回り・補正の書き込み（Enter ごとの <code>VK_IME_ON</code>、
-    Ctrl を離したときの再送、エンジン ON/OFF に連動した IME の開閉など）は撤去し、IME の状態は観測して追随します
-    （ADR-212/213）。その代わり、明示的な IME キー（Ctrl+変換/無変換、かな、半角/全角、漢字など）を押したときは、
-    awase の内部状態が古くても省略せず、絶対指定は 1 回、トグルは 2 回以内で実際の IME が一致するようにしています（ADR-208）。
-  </div>
+  <span class="sec-num" id="msime" style="margin-top:3rem;display:block">07</span>
+  <h2 class="sec">Google 日本語入力と MS-IME — キーの役割を読み取る</h2>
+  <p class="sec-lead">同じ「変換」キーでも、IME とその設定によって働きが違います。</p>
 
-  <div class="callout purple">
-    <strong>LINE・Qt アプリの特殊ケース：</strong>
-    LINE などの Qt ベースアプリは、IME に関するキー（半角/全角など）を受け取ると
-    独自の IME 状態遷移を始めてしまいます。
-    awase は LINE に対して「物理的な IME キーを一切通さない」という方針を取り、
-    IMM32 クロスプロセス制御だけで IME を操作します。
-  </div>
-
-  <!-- Section 7: LINE -->
-  <span class="sec-num" id="line" style="margin-top:3rem;display:block">07</span>
-  <h2 class="sec">LINE / Qt アプリがとくに厳しい理由</h2>
-  <p class="sec-lead">LINE は IME キーを受け取ると独自の状態遷移を始めてしまいます。</p>
-
-  <p class="body">
-    LINE などの Qt フレームワーク製アプリは、
-    半角/全角キー（VK_KANJI）などの IME 関連キーを受け取ると
-    <strong>アプリ自身が独自の IME 状態遷移</strong>を開始します。
-    awase が「IME ON にする」と送ったキーを LINE が別の意味で解釈し、
-    意図と逆の状態になってしまうのです。
-  </p>
-
-  <div class="diagram">
-通常のアプリ（メモ帳など）:
-  awase → VK_KANJI 送信 → OS の IME が受け取る → IME ON
-
-LINE（Qt アプリ）:
-  awase → VK_KANJI 送信 → LINE が横取り
-                           → LINE 独自の IME 状態遷移が始まる
-                           → 意図と逆になることがある</div>
-
-  <p class="body">
-    この問題を解決するために、awase は LINE に対して
-    <strong>物理的な IME キーを一切通さない</strong>という方針を取っています。
-    LINE が IME キーを見る機会そのものをなくし、
-    IMM32 クロスプロセス制御（戦略1）だけで IME を操作します。
-  </p>
-
-  <h3 class="sub">ALT+TAB との組み合わせ</h3>
-
-  <p class="body">
-    LINE は「IME キーを通さない」だけでは十分ではありませんでした。
-    ALT+TAB でウィンドウを切り替えるとき、
-    OS はタスクスイッチャーのウィンドウに一瞬フォーカスを移します。
-    この瞬間に IME 状態を読み取ると誤って「IME OFF」と判定され、
-    LINE に戻ったときにエンジンが停止してしまいます。
-  </p>
-
-  <p class="body">
-    awase は「フォーカスが変わるたびにカウンタ（エポック）を増やし、
-    古いカウンタの観測は棄却する」という仕組みでこれを解決しています
-    （セクション5の ObservationAdmission 参照）。
-    LINE での ALT+TAB 問題も、この epoch 照合によって構造的に解消されています。
-  </p>
-
-  <!-- Section 8: MS-IME -->
-  <span class="sec-num" id="msime" style="margin-top:3rem;display:block">08</span>
-  <h2 class="sec">Google 日本語入力と MS-IME で制御方式が変わる理由</h2>
-  <p class="sec-lead">同じ「IME ON にする」でも、IME ソフトごとにコマンドが異なります。</p>
-
-  <p class="body">
-    Windows には「どの IME ソフトを使うか」を自由に選べる仕組みがあります。
-    代表的なのは Windows 標準の <strong>MS-IME</strong> と、
-    別途インストールする <strong>Google 日本語入力</strong>です。
-    同じ「ひらがなモードにしてください」という操作でも、
-    受け付けるコマンドが違います。
-  </p>
+  <p class="body">どちらの IME でも、キーで操作するときに送るのは Windows 標準の「IME ON」「IME OFF」キーです。違うのは、利用者が押したキーの意味と、最初の 1 文字の確かめ方です（<a href="#coldstart">10 節</a>）。</p>
 
   <table class="cmp-table">
-    <tr>
-      <th>操作</th>
-      <th>Google 日本語入力</th>
-      <th>MS-IME</th>
-    </tr>
-    <tr>
-      <td>ひらがなモードへ</td>
-      <td><code>VK_IME_ON</code> (0x16)</td>
-      <td><code>VK_DBE_HIRAGANA</code> (0xF2)</td>
-    </tr>
-    <tr>
-      <td>直接入力（英数）へ</td>
-      <td><code>VK_IME_OFF</code> (0x1A)</td>
-      <td><code>VK_DBE_ALPHANUMERIC</code> (0xF0)</td>
-    </tr>
-    <tr>
-      <td>どちらも冪等か</td>
-      <td>はい（何度送っても結果が変わらない）</td>
-      <td>はい（同様）</td>
-    </tr>
+  <tr><th>手がかり</th><th>分かること</th></tr>
+  <tr><td>IME のキー設定</td><td>Google 日本語入力と MS-IME の設定から、ON / OFF / 切り替えに割り当てたキー</td></tr>
+  <tr><td>同梱の表</td><td>標準のキー設定で、ある状態のときにキーを押すとどうなるか（実測から作成）</td></tr>
+  <tr><td>学習ツール</td><td>自分で変えたキー設定での効果を、実際にキーを送って測る</td></tr>
   </table>
 
-  <p class="body">
-    awase はどちらの IME が使われているかを、
-    <strong>TSF（Text Services Framework）の API</strong> で自動判別します。
-    具体的には IME ごとに固有の識別子（CLSID）を動的に取得し、
-    起動後初めて識別した IME 種別を <code>cache.toml</code> に保存します。
-    次回起動時はこのキャッシュを使うため、判別コストがかかりません。
-  </p>
+  <p class="body">awase が代わりに ON / OFF を書き込むキーは、元のキーを IME に渡しません。両方が届くと二重に切り替わるからです。ひらがなキーのように IME に任せるキーはそのまま渡し、効果を予測して追随します。</p>
 
-  <div class="callout">
-    <strong>なぜ CLSID で判別するのか：</strong>
-    かつては「Google 日本語入力のプロセス（GoogleIMEJaConverter.exe）が
-    動いているか」でプロセス名ベースの判別をしていました。
-    しかしプロセス名は環境によって変わることがあります。
-    TSF の <code>EnumProfiles</code> で CLSID を取得する方式は
-    OS レベルの公式 API を使うため、確実で安定しています。
-  </div>
+  <figure><svg viewBox="0 0 440 404" role="img" aria-labelledby="sd-keyrole-t sd-keyrole-d"><title id="sd-keyrole-t">IME のキーを押したときの分かれ道</title><desc id="sd-keyrole-d">awase が ON / OFF を書き込むキーは IME に渡さず、それ以外は渡して効果を予測する。</desc><path d="M224,56 L224,120" style="fill:none;stroke:var(--line);stroke-width:2"/><path d="M224,128 L220,116 L232,116 z" style="fill:var(--line)"/><path d="M124,192 L124,320" style="fill:none;stroke:var(--line);stroke-width:2"/><path d="M124,328 L120,316 L132,316 z" style="fill:var(--line)"/><path d="M324,192 L324,320" style="fill:none;stroke:var(--line);stroke-width:2"/><path d="M324,328 L320,316 L332,316 z" style="fill:var(--line)"/><rect x="152" y="20" width="148" height="36" rx="18" style="fill:var(--bg);stroke:var(--line);stroke-width:1.5"/><path d="M224,128 L324,192 L224,256 L124,192 Z" stroke-linejoin="round" style="fill:var(--bg);stroke:var(--line);stroke-width:1.5"/><rect x="24" y="328" width="192" height="56" rx="8" style="fill:var(--soft);stroke:var(--accent);stroke-width:1.5"/><rect x="244" y="328" width="172" height="56" rx="8" style="fill:var(--bg);stroke:var(--line);stroke-width:1.5"/><text x="225" y="42" text-anchor="middle" style="fill:var(--text);font-size:14px;font-weight:700">IME のキーを押す</text><text x="225" y="186" text-anchor="middle" style="fill:var(--text);font-size:14px;font-weight:700">awase が代わ</text><text x="225" y="206" text-anchor="middle" style="fill:var(--text);font-size:14px;font-weight:700">りに書き込む？</text><text x="120" y="350" text-anchor="middle" style="fill:var(--accent);font-size:14px;font-weight:700">元のキーは渡さない</text><text x="120" y="370" text-anchor="middle" style="fill:var(--text);font-size:14px">awase が ON / OFF を書く</text><text x="331" y="350" text-anchor="middle" style="fill:var(--text);font-size:14px;font-weight:700">元のキーを IME に渡す</text><text x="331" y="370" text-anchor="middle" style="fill:var(--text-secondary);font-size:14px">効果を予測して追随</text><rect x="80" y="260" width="40" height="22" style="fill:var(--bg)"/><text x="99" y="276" text-anchor="middle" style="fill:var(--text);font-size:14px">はい</text><rect x="332" y="260" width="56" height="22" style="fill:var(--bg)"/><text x="358" y="276" text-anchor="middle" style="fill:var(--text);font-size:14px">いいえ</text></svg><figcaption>元のキーと awase の書き込みが両方届いて、二重に切り替わるのを防ぎます。</figcaption></figure>
 
-  <p class="body">
-    IME が切り替わったとき（たとえば Google 日本語入力をアンインストールして
-    MS-IME に戻したとき）は、<code>WM_IME_KIND_CHANGED</code> メッセージで
-    awase に通知が来ます。awase はこのメッセージを受け取ると
-    制御方式をリアルタイムに切り替えます。再起動は不要です。
-  </p>
+  <p class="body">使っている IME は Windows に定期的に問い合わせて判別するので、途中で切り替えても awase の再起動は要りません。</p>
 
-  <!-- Section 9: InjectionMode -->
-  <span class="sec-num" id="injection" style="margin-top:3rem;display:block">09</span>
-  <h2 class="sec">キーの届け方を自動で選ぶ — InjectionMode</h2>
-  <p class="sec-lead">同じキーでも「届け方」が違うと IME の動作が変わります。</p>
+  <span class="sec-num" id="injection" style="margin-top:3rem;display:block">08</span>
+  <h2 class="sec">文字の届け方 — ローマ字キーで送る</h2>
+  <p class="sec-lead">どのアプリにも、かなをローマ字のキー入力として送り、IME に変換してもらいます。</p>
 
-  <p class="body">
-    awase がキーを送り返すとき（リレーモード）、
-    実は「どんな形式で送るか」にも選択肢があります。
-  </p>
+  <p class="body">たとえば「か」は K と A のキーとして送ります。以前あった、アプリごとに送り方を選ぶ仕組みはなくなりました。対応するキーが無い一部の記号だけは、文字そのもの（Unicode）を直接送ります。</p>
+
+  <figure><svg viewBox="0 0 440 289" role="img" aria-labelledby="sd-romaji-t sd-romaji-d"><title id="sd-romaji-t">「か」が届くまで</title><desc id="sd-romaji-d">awase が K と A を送り、IME がかなに変えてアプリに渡す。</desc><defs><marker id="sd-romaji-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--line)"/></marker></defs><path d="M87,65 L87,269" stroke-dasharray="6,6" style="fill:none;stroke:var(--line);stroke-width:2"/><path d="M220,65 L220,269" stroke-dasharray="6,6" style="fill:none;stroke:var(--line);stroke-width:2"/><path d="M353,65 L353,269" stroke-dasharray="6,6" style="fill:none;stroke:var(--line);stroke-width:2"/><rect x="28" y="20" width="116" height="44" rx="8" style="fill:var(--soft);stroke:var(--accent);stroke-width:1.5"/><text x="87" y="47" text-anchor="middle" style="fill:var(--text);font-size:15px;font-weight:700">awase</text><rect x="160" y="20" width="116" height="44" rx="8" style="fill:var(--bg);stroke:var(--line);stroke-width:1.5"/><text x="220" y="47" text-anchor="middle" style="fill:var(--text);font-size:15px;font-weight:700">IME</text><rect x="296" y="20" width="116" height="44" rx="8" style="fill:var(--bg);stroke:var(--line);stroke-width:1.5"/><text x="353" y="47" text-anchor="middle" style="fill:var(--text);font-size:15px;font-weight:700">アプリ</text><path d="M87,78 L123,78 L123,100 L87,100" marker-end="url(#sd-romaji-a)" style="fill:none;stroke:var(--line);stroke-width:2"/><text x="131" y="86" style="fill:var(--text);font-size:14px">1. 「か」</text><path d="M87,150 L220,150" marker-end="url(#sd-romaji-a)" style="fill:none;stroke:var(--line);stroke-width:2"/><text x="153" y="134" text-anchor="middle" style="fill:var(--text);font-size:14px">2. K</text><path d="M87,200 L220,200" marker-end="url(#sd-romaji-a)" style="fill:none;stroke:var(--line);stroke-width:2"/><text x="153" y="185" text-anchor="middle" style="fill:var(--text);font-size:14px">3. A</text><path d="M220,251 L353,251" marker-end="url(#sd-romaji-a)" style="fill:none;stroke:var(--accent);stroke-width:2"/><text x="287" y="235" text-anchor="middle" style="fill:var(--accent);font-size:14px">4. か</text></svg><figcaption>IME から見ると、ローマ字で打ったときと同じです。</figcaption></figure>
+
+  <h3 class="sub">Zoom のチャットだけの工夫</h3>
+  <p class="body">Zoom のチャットでは、キーをまとめて一瞬で送ると文字が正しく入りませんでした。そこで Zoom のチャットの窓では 1 キーずつ送り、押してから離すまでに 10ms 以上の間を空けます。開発中の実機では、これで 8 回中 0 回の成功が 8 回中 8 回になりました。</p>
+
+  <span class="sec-num" id="chrome" style="margin-top:3rem;display:block">09</span>
+  <h2 class="sec">Chrome・Edge・ターミナルが難しい理由</h2>
+  <p class="sec-lead">これらのアプリでは、IMM32 で読んだ IME の状態が実際と合いません。</p>
+
+  <p class="body">そのため awase は、これらの窓で IMM32 の値を使いません。代わりに次の手がかりで追いかけます。</p>
 
   <table class="cmp-table">
-    <tr>
-      <th>モード</th>
-      <th>説明</th>
-      <th>向いているケース</th>
-    </tr>
-    <tr>
-      <td><strong>Unicode モード</strong></td>
-      <td>文字コードとしてキーを送る。シンプルだが IME を経由しないことがある</td>
-      <td>IME 経由が不要なアプリ</td>
-    </tr>
-    <tr>
-      <td><strong>TSF モード</strong></td>
-      <td>物理キーと同等の形式で送る。IME が確実に受け取れる</td>
-      <td>Google 日本語入力 / TSF アプリ</td>
-    </tr>
+  <tr><th>場面</th><th>awase の動き</th></tr>
+  <tr><td>IME のキーを押した</td><td>表から効果を予測して反映する</td></tr>
+  <tr><td>ほかのソフトが IME のキーを送った</td><td>短い間だけ実際の変化を見張り、それに合わせる。IME を元に戻すことはしない</td></tr>
+  <tr><td>mozc-readable を使っている</td><td>IME が公開する状態を直接読む</td></tr>
   </table>
 
-  <p class="body">
-    Google 日本語入力 が動いている環境では TSF モードが必要です。
-    しかし awase は起動時に Google 日本語入力 が動いているかを毎回確認するのではなく、
-    <strong>自動昇格</strong>という仕組みを使います。
-  </p>
+  <figure><svg viewBox="0 0 440 328" role="img" aria-labelledby="sd-cues-t sd-cues-d"><title id="sd-cues-t">Chrome などで使う手がかり</title><desc id="sd-cues-d">IMM32 の値は使わず、キーの効果の予測、ほかのソフトが送ったキーの見張り、mozc-readable の状態から推定する。</desc><path d="M180,40 L200,40 L200,104 L252,104" style="fill:none;stroke:var(--line);stroke-width:2"/><path d="M264,104 L252,108 L252,100 z" style="fill:var(--line)"/><path d="M180,116 L252,116" style="fill:none;stroke:var(--line);stroke-width:2"/><path d="M264,116 L252,120 L252,112 z" style="fill:var(--line)"/><path d="M184,196 L228,196 L228,128 L252,128" style="fill:none;stroke:var(--line);stroke-width:2"/><path d="M264,128 L252,132 L252,124 z" style="fill:var(--line)"/><rect x="40" y="20" width="140" height="36" rx="8" style="fill:var(--bg);stroke:var(--line);stroke-width:1.5"/><rect x="40" y="84" width="140" height="56" rx="8" style="fill:var(--bg);stroke:var(--line);stroke-width:1.5"/><rect x="36" y="168" width="148" height="56" rx="8" style="fill:var(--bg);stroke:var(--line);stroke-width:1.5"/><rect x="56" y="252" width="108" height="56" rx="8" stroke-dasharray="6,4" style="fill:var(--bg-alt);stroke:var(--line);stroke-width:1.5"/><rect x="264" y="96" width="140" height="36" rx="8" style="fill:var(--soft);stroke:var(--accent);stroke-width:1.5"/><text x="110" y="42" text-anchor="middle" style="fill:var(--text);font-size:14px;font-weight:700">キーの効果の予測</text><text x="110" y="106" text-anchor="middle" style="fill:var(--text);font-size:14px;font-weight:700">他ソフトのキーの</text><text x="110" y="126" text-anchor="middle" style="fill:var(--text);font-size:14px;font-weight:700">見張り</text><text x="110" y="190" text-anchor="middle" style="fill:var(--text);font-size:14px;font-weight:700">mozc-readable の</text><text x="110" y="210" text-anchor="middle" style="fill:var(--text);font-size:14px;font-weight:700">状態</text><text x="110" y="274" text-anchor="middle" style="fill:var(--text-secondary);font-size:14px;font-weight:700">IMM32 の値</text><text x="110" y="294" text-anchor="middle" style="fill:var(--text-secondary);font-size:14px">使わない</text><text x="334" y="119" text-anchor="middle" style="fill:var(--accent);font-size:14px;font-weight:700">IME の状態の推定</text></svg><figcaption>使える手がかりは場面によって違います。mozc-readable の状態を読めるのは、その IME を使っているときだけです。</figcaption></figure>
 
-  <div class="diagram">
-InjectionMode 自動昇格の流れ:
+  <div class="callout red"><strong>残っている制限：</strong>MS-IME と Chrome の組み合わせでは、入力中の文字が残ったまま IME を OFF にすると、閉じずに半角英数になります。Windows Terminal と Google 日本語入力の組み合わせでは、まれに「@」が入力されることがあります。</div>
 
-起動直後: Unicode モード
-  │
-  │ フォーカス変化 → Unicode モードでキーを送信
-  │
-  ├─ Google 日本語入力 の WriteTransferCount を観測
-  │   ├─ 増加あり（+350B 以上）
-  │   │    → 「Google 日本語入力 がキーを処理した」と判断
-  │   │    → TSF モードへ自動昇格
-  │   │    → cache.toml に保存（再起動後も維持）
-  │   │
-  │   └─ 増加なし → Unicode モードのまま継続</div>
+  <span class="sec-num" id="coldstart" style="margin-top:3rem;display:block">10</span>
+  <h2 class="sec">最初の 1 文字を確かめる</h2>
+  <p class="sec-lead">IME の準備が終わる前にキーが届くと、「こ」が「ko」のまま出ることがあります。</p>
 
-  <p class="body">
-    <code>WriteTransferCount</code> は Google 日本語入力 プロセスの
-    I/O 書き込みバイト数です。Google 日本語入力 がキーを受け取ると
-    辞書参照などのために書き込みが発生します。
-    この数値を監視することで「Google 日本語入力 が実際にキーを処理したか」を
-    外部から確認できます。
-  </p>
+  <p class="body">準備できていないかもしれないのは、窓を切り替えた直後、IME を ON にした直後、変換を確定した後、しばらく打たなかった後などです。awase はそうした場面で、ローマ字を 1 キーずつ送って届いたかを確かめます。事前にダミーの文字を送ることはしません。</p>
 
-  <div class="callout green">
-    <strong>ユーザーが設定不要な理由：</strong>
-    自動昇格により、Google 日本語入力 をインストールした環境では
-    最初のフォーカス変化のタイミングで自動的に TSF モードに切り替わります。
-    MS-IME 環境や Google 日本語入力 が入っていない環境では Unicode モードのまま動作します。
-    設定画面で IME の種類を選ぶ必要はありません。
-  </div>
+  <figure><svg viewBox="0 0 440 466" role="img" aria-labelledby="i6t i6d"><title id="i6t">届かなかったときの取り消し方と送り直し</title><desc id="i6d">1キー送って最大300ミリ秒確かめる。届けば次のキーへ。届いた証拠が無ければ、最初のキーはBackspace、2キー目以降はEscで取り消して送り直す。続けてまた疑わしければ、取り消さずに残りを送る。</desc>
+  <rect class="box" x="120" y="8" width="200" height="40" rx="8"/><text class="m b" x="220" y="33">1 キー送る</text>
+  <path class="ln" d="M220,48V72" marker-end="url(#iah)"/>
+  <rect class="hot" x="80" y="76" width="280" height="62" rx="8"/><text class="m b" x="220" y="102">IME に届いた証拠がある？</text><text class="m s" x="220" y="124">最大 300ms 待つ</text>
+  <path class="ln" d="M360,107H400V28H324" marker-end="url(#iah)"/><text class="s" x="336" y="64" style="text-anchor:start">ある</text><text class="s" x="330" y="20">次のキーへ</text>
+  <path class="ln" d="M220,138V164H110V190" marker-end="url(#iah)"/><path class="ln" d="M220,164H330V190" marker-end="url(#iah)"/><text class="s" x="230" y="156">ない</text>
+  <rect class="box" x="10" y="194" width="200" height="76" rx="8"/><text class="m s" x="110" y="218">最初のキーなら</text><text class="m b" x="110" y="248">Backspace で消す</text>
+  <rect class="box" x="230" y="194" width="200" height="76" rx="8"/><text class="m s" x="330" y="218">2 キー目以降なら</text><text class="m b" x="330" y="248">Esc で取り消す</text>
+  <path class="ln" d="M110,270V312" marker-end="url(#iah)"/><path class="ln" d="M330,270V312" marker-end="url(#iah)"/>
+  <rect class="hot" x="10" y="316" width="420" height="44" rx="8"/><text class="m b" x="220" y="344">ローマ字を送り直して、もう一度確かめる</text>
+  <path class="ln" d="M220,360V398" marker-end="url(#iah)"/><text class="s" x="230" y="384">続けてまた疑わしいとき</text>
+  <rect class="bad" x="10" y="402" width="420" height="56" rx="8"/><text class="m b" x="220" y="426">消さずに、まだ送っていない残りだけ送る</text><text class="m s" x="220" y="447">正しく入った文字を消さないため</text></svg><figcaption>Google 日本語入力での流れです。証拠が送る前のものかもしれないとき、最初のキーでは Backspace も Esc も送らず、ローマ字だけ送り直します。途中で窓が変わったら打ち切ります。確かめる間に打ったキーは、順番を保って待たせます。</figcaption></figure>
 
-  <!-- Section 10: Chrome -->
-  <span class="sec-num" id="chrome" style="margin-top:3rem;display:block">10</span>
-  <h2 class="sec">Chrome / Edge がとくに難しい理由</h2>
-  <p class="sec-lead">Chrome は複数のプロセスが協調するため、通常の方法が通じません。</p>
+  <h3 class="sub">確かめ方は IME によって違います</h3>
+  <table class="cmp-table">
+  <tr><th>IME</th><th>確かめ方</th></tr>
+  <tr><td>Google 日本語入力</td><td>1 キーごとに、変換プログラムのデータ書き込みの増加か、候補ウィンドウの表示を見る</td></tr>
+  <tr><td>MS-IME</td><td>送る前に、かなを受け付ける状態になるまで最大 400ms 待つ。時間切れならそのまま送る</td></tr>
+  <tr><td>mozc-readable</td><td>最初の 1 キーを送り、入力中の文字ができたかを最大 300ms 確かめる。できていなければ消して送り直す</td></tr>
+  <tr><td>公式版 Mozc</td><td>外から読める証拠が無いので、確かめずに送る</td></tr>
+  </table>
 
-  <p class="body">
-    Chrome や Edge は「マルチプロセス」アーキテクチャを採用しています。
-    表示を担当するプロセス、ネットワークを担当するプロセス、入力を担当するプロセスが
-    分離して動作します。
-  </p>
+  <div class="callout"><strong>待ち時間について：</strong>証拠が見つかればその時点で次へ進むので、毎回 300ms や 400ms 待つわけではありません。打鍵が続いていて、IME の準備ができていると分かっている間は、この確認をしません。</div>
 
-  <p class="body">
-    IMM32 の「アプリの IME ウィンドウに直接メッセージを送る」方法は、
-    送り先と受け取り先が同じプロセスにいることを前提としています。
-    Chrome ではこれが当てはまらず、方法1（IMM32 制御）が使えません。
-  </p>
+  <span class="sec-num" id="wezterm" style="margin-top:3rem;display:block">11</span>
+  <h2 class="sec">窓を切り替えた直後の打鍵を待たせる</h2>
+  <p class="sec-lead">Alt+Tab の直後に打ち始めても、新しい窓の状態で処理するための仕組みです。</p>
 
-  <div class="diagram">
-Chrome のプロセス構成（简略）:
+  <p class="body">窓が変わってから awase が新しい窓を調べ終えるまで、わずかに時間がかかります。その間の打鍵を前の窓の状態で処理すると、ターミナルなどで最初の文字が崩れます。そこで、調べ終わるまで打鍵を待たせます。</p>
 
-┌──────────────────────────────────────┐
-│ ブラウザプロセス（フレーム・UI）      │
-│   ↕ IMM32 通信できない              │
-│ レンダラープロセス（ページ表示）     │← IME はここと通信
-│   ↕ IPC                            │
-│ ネットワークプロセス ...             │
-└──────────────────────────────────────┘
-  awase から直接 IME ウィンドウに
-  届けられない</div>
+  <figure><svg viewBox="0 0 440 226" role="img" aria-labelledby="i7t i7d"><title id="i7t">窓の切り替え直後の打鍵の保持</title><desc id="i7d">窓Bに切り替えた後、Bを調べている間に打ったキーを保持する。調べ終わると、打った順に窓Bの状態で処理する。保持は最大250ミリ秒。</desc>
+  <path class="g" d="M110,28V190M300,28V190"/>
+  <text class="m s" x="110" y="20">窓 B へ切り替え</text><text class="m s" x="300" y="20">調べ終わる</text>
+  <text class="b" x="10" y="64">awase</text><rect class="hot" x="110" y="42" width="190" height="34" rx="6"/><text class="m" x="205" y="65">窓 B を調べる</text>
+  <text class="b" x="10" y="122">打鍵</text>
+  <rect class="box" x="150" y="100" width="36" height="34" rx="6"/><text class="m b" x="168" y="122">1</text><rect class="box" x="216" y="100" width="36" height="34" rx="6"/><text class="m b" x="234" y="122">2</text>
+  <path class="ln" d="M252,117H326" marker-end="url(#iah)"/>
+  <rect class="good" x="330" y="100" width="36" height="34" rx="6"/><text class="m b" x="348" y="122">1</text><rect class="good" x="374" y="100" width="36" height="34" rx="6"/><text class="m b" x="392" y="122">2</text>
+  <text class="m s" x="205" y="160">待たせる</text><text class="m s" x="370" y="160">B の状態で処理</text>
+  <text class="m s" x="220" y="216">待たせるのは最大 250ms</text></svg><figcaption>待たせ始めるのは、文字・親指キーと IME のキーです。Alt+Tab の Tab やショートカットでは始めません。自動テストでは、調べ終わるまで中央値で 67ms でした。</figcaption></figure>
 
-  <p class="body">
-    そこで awase は Google 日本語入力へ VK_IME_ON（ひらがなモード）/ VK_IME_OFF（直接入力）を送信します。
-    Google 日本語入力の内部プロセスに直接届くため、Chrome のプロセス構成に関係なく動作します。
-  </p>
-
-  <h3 class="sub">Google 日本語入力 I/O 監視でタイミングを合わせる</h3>
-
-  <p class="body">
-    さらに Chrome には別の難問があります。
-    IME がキーを受け取れる状態（TSF composition context）になるまでに、
-    数百ミリ秒かかることがあるのです。この準備ができる前に文字キーが届くと、
-    文字化けが起きます。
-  </p>
-
-  <p class="body">
-    awase は Google 日本語入力のディスクアクセス（I/O）をバックグラウンドで監視しています。
-    Google 日本語入力が「静止」したタイミングを「準備完了」のサインとみなし、
-    そこから文字を送信します。
-  </p>
-
-  <p class="body">
-    ただし、Mozc 系（公式の Mozc・mozc-readable）が使われているときは、Google 日本語入力の I/O を
-    「送ったローマ字が入力中の文字にならず英字のまま残ったか」の判定の証拠に使いません。
-    Mozc と同時に動いている Google 日本語入力の、静止したままの I/O を見て誤判定し、
-    正しく入力された文字を消してしまうことがあったためです（ADR-269、BUG-207）。
-  </p>
-
-  <div class="callout green">
-    <strong>なぜ I/O 監視が有効なのか：</strong>
-    Google 日本語入力は辞書参照などにファイル読み書きを行います。
-    IME の composition context が確立されると内部処理が落ち着き、I/O が静かになります。
-    DLL インジェクションなどの侵襲的手法を使わずに「内部の準備状態」を外から推測する方法です。
-  </div>
-
-  <!-- Section 8 -->
-  <span class="sec-num" id="coldstart" style="margin-top:3rem;display:block">11</span>
-  <h2 class="sec">最初の1文字が化ける — TSF cold-start 問題</h2>
-  <p class="sec-lead">TSF アプリでは「入力を受け付ける準備」に時間がかかります。</p>
-
-  <p class="body">
-    Windows Terminal などの TSF ネイティブアプリや Chrome で、
-    「こ」と打ったつもりが「ko」と出る現象が起きることがあります。
-    これは「TSF cold-start 問題」と呼ばれます。
-  </p>
-
-  <h3 class="sub">なぜ起きるのか</h3>
-
-  <p class="body">
-    TSF アプリは「composition context」という入力バッファを持っています。
-    アプリを起動した直後、または IME ON に切り替えた直後は、
-    このバッファの初期化に数百ミリ秒かかります。
-    初期化が完了する前にローマ字キー（「k」「o」）が届くと、
-    IME がそれを変換できず英字のまま出力してしまいます。
-  </p>
-
-  <div class="diagram">
-cold-start の発生タイムライン:
-
-0ms    IME ON に切り替え
-       「こ」を打ち始める: K↓ K↑
-50ms   O↓ O↑
-100ms  （composition context 初期化完了）← ここまでに届いたキーは変換されない
-
-結果: 「ko」が英字で出力される</div>
-
-  <h3 class="sub">awase の解決策</h3>
-
-  <p class="body">
-    awase は「確定キー（Enter やスペース）が押された直後」や
-    「長時間入力がなかった後」に warmup 処理を行います。
-    composition context をあらかじめ活性化しておく「予熱」です。
-    次の文字が来るまでの空き時間を使って準備を済ませ、cold-start を未然に防ぎます。
-  </p>
-
-  <p class="body">
-    それでも予測できないタイミングで cold-start が起きた場合も、
-    awase は Google 日本語入力 I/O 監視で「準備できた」タイミングを検知してから文字を送るため、
-    化けが起きにくくなっています。
-  </p>
-
-  <h3 class="sub">捨て打ち機能（Chrome・Windows Terminal の確実な暖機）</h3>
-
-  <p class="body">
-    Chrome や Windows Terminal などの TSF ネイティブアプリでは、上記の予熱だけでは
-    composition context が確実に活性化されたか判断できないケースがあります。
-    awase はこれを解決するために<strong>捨て打ち機能</strong>を備えています。
-  </p>
-
-  <p class="body">
-    捨て打ちとは、本来打ちたい文字の直前に「捨て駒」として <kbd>A</kbd> キーを
-    バックスペースとセットで送り込む動作です。
-    <kbd>A</kbd> と <kbd>BS</kbd> を同一バッチで送るため、
-    Chrome は画面を描画する前に両方を処理し、「あ」が一瞬でも表示されることはありません。
-  </p>
-
-  <div class="diagram">
-捨て打ち機能の流れ:
-
-[cold-start 検出]
-   │
-   ├─ VK_A + BS を同一バッチで送信（捨て打ち）
-   │     ← 画面には何も表示されない
-   │
-   ├─ Google 日本語入力 の I/O 書き込みバイト数（WriteTransferCount）を観測
-   │   ├─ +350B 以上 → composition 確立を確認 → 本物のローマ字を送信
-   │   └─ タイムアウト → VK_IME_OFF→VK_IME_ON で Google 日本語入力 を強制リセット → 再試行
-   │
-   └─ 本物のローマ字を再送（追加 BS 不要：捨て打ちで1文字分は消去済み）</div>
-
-  <p class="body">
-    捨て打ちには2つの役割があります。
-    第一に<strong>強制暖機</strong>：<kbd>A</kbd> キーで Google 日本語入力 が composition を開始するため、
-    context を確実に活性化できます。
-    第二に<strong>状態観測</strong>：Google 日本語入力 が <kbd>A</kbd> を処理すると
-    プロセス内部の I/O 書き込みバイト数が増加します（「あ」の変換候補データ送信のため）。
-    この増加量を <code>WriteTransferCount</code> で計測することで、
-    「composition が本当に確立されたか」を直接確認できます。
-    タイミングの競合に左右されない、コンテンツベースの確認方法です。
-  </p>
-
-  <div class="callout">
-    <strong>Windows Terminal での注意：</strong>
-    awase が Google 日本語入力に送る VK_IME_ON (0x16) / VK_IME_OFF (0x1A) は
-    Windows 標準の仮想キーコードですが、物理キーボードには存在しません。
-    VT エスケープシーケンスも生成しないため、Windows Terminal での追加設定は不要です。
-  </div>
-
-  <!-- Section 12: WezTerm long-idle -->
-  <span class="sec-num" id="wezterm" style="margin-top:3rem;display:block">12</span>
-  <h2 class="sec">長時間アイドル後に文字が消える — WezTerm long-idle 問題</h2>
-  <p class="sec-lead">WezTerm は長時間使わないでいると TSF の文脈が「冷え」てしまいます。</p>
-
-  <p class="body">
-    WezTerm（Rust 製ターミナル）では、しばらく入力しないでいた後に
-    最初の1文字が消えてしまうことがありました。
-    たとえば10分放置してから「な」と打つと、「な」が出ずに何も起きない、という現象です。
-  </p>
-
-  <h3 class="sub">なぜ起きるのか</h3>
-
-  <p class="body">
-    WezTerm は TSF ネイティブアプリです。
-    TSF では IME と通信する「composition context」が
-    <strong>長時間使われないと内部的にリセット</strong>されます。
-    次にキーが来たときにはすでに context が失われており、
-    最初のキーは IME に届かずに消えてしまいます。
-  </p>
-
-  <div class="diagram">
-WezTerm long-idle の発生タイムライン:
-
-0分    IME ON で入力中
-     ↓ 10〜15分 放置
-15分   TSF composition context がリセット（内部）
-     ↓ ユーザーがキーを押す
-15分   最初の「な」→ IME に届かず消滅
-       次の「に」→ IME が context を初期化 → 正常に届く
-
-結果: 「なにほ」と打ったつもりが「にほ」になる</div>
-
-  <h3 class="sub">awase の解決策 — 検出して再送</h3>
-
-  <p class="body">
-    固定のタイムアウトで「何分おきに warmup する」という方法も試みましたが、
-    WezTerm が context をリセットするタイミングは環境によって異なり、
-    閾値を固定しても競合条件が別のタイミングに移るだけでした。
-  </p>
-
-  <p class="body">
-    awase は「タイムアウトで予防する」のではなく、
-    <strong>「消えたことを検出して修復する」</strong>パターンを採用しています。
-    最初のキーが IME に届かなかったことを観測し、同じキーをもう一度送り直します。
-  </p>
-
-  <div class="diagram">
-LiteralDetect（検出して修復）の流れ:
-
-キーが届く
-  │
-  ├─ IME が受け取ったか確認（TSF mode の write bytes 観測）
-  │   │
-  │   ├─ 受け取った → 通常の入力として処理
-  │   │
-  │   └─ 受け取っていない（literal 化を検出）
-  │       │
-  │       ├─ WezTerm が表示した「生の文字（例: k）」を BS で消去
-  │       └─ 同じキーを再送 → 今度は context が初期化されているので届く</div>
-
-  <div class="callout green">
-    <strong>「予防」より「検出・修復」：</strong>
-    タイムアウト延長で予防しようとすると「このタイミングでは大丈夫だが
-    あのタイミングでは失敗する」という競合条件が常に残ります。
-    WezTerm の場合は「失敗したことがわかる」ため、
-    検出して修復するほうが競合条件を根本的に消せます。
-    awase ではこのパターンを <code>LiteralDetect</code> と呼んでいます。
-  </div>
-
-  <!-- Section 13: カタカナ・JISかな -->
-  <span class="sec-num" id="kana" style="margin-top:3rem;display:block">13</span>
-  <h2 class="sec">ひらがな以外でも正しく動く — カタカナ・JIS かな対応</h2>
-  <p class="sec-lead">IME がひらがな以外のモードのとき、親指シフトをどう扱うかは複雑です。</p>
-
-  <p class="body">
-    IME には「ひらがな」だけでなく「カタカナ」「JIS かな」「半角カタカナ」など
-    複数の入力モードがあります。
-    awase の親指シフトエンジンはひらがな前提で設計されているため、
-    これらのモードを適切に扱う追加の仕組みが必要でした。
-  </p>
-
-  <h3 class="sub">「カタカナ = ObservedRomaji」という中心原則</h3>
-
-  <p class="body">
-    カタカナモードでは、ローマ字入力が有効なまま
-    IME が出力をカタカナに変換します。
-    awase はカタカナモードを「ローマ字入力中」と同等に扱います。
-    これにより親指シフトエンジンが誤って非活性化されません。
-  </p>
+  <span class="sec-num" id="kana" style="margin-top:3rem;display:block">12</span>
+  <h2 class="sec">カタカナ・英数・JIS かなのとき</h2>
+  <p class="sec-lead">親指シフトは「IME が ON で、ローマ字でかなを打てる」ときに働きます。</p>
 
   <table class="cmp-table">
-    <tr>
-      <th>入力モード</th>
-      <th>awase の扱い</th>
-      <th>エンジン状態</th>
-    </tr>
-    <tr>
-      <td>ひらがな（ローマ字）</td>
-      <td>通常の親指シフト入力</td>
-      <td>Active</td>
-    </tr>
-    <tr>
-      <td>カタカナ（全角）</td>
-      <td>ローマ字入力中と同等</td>
-      <td>Active</td>
-    </tr>
-    <tr>
-      <td>半角カタカナ</td>
-      <td>ローマ字入力中と同等</td>
-      <td>Active</td>
-    </tr>
-    <tr>
-      <td>英数（直接入力）</td>
-      <td>親指シフト不要</td>
-      <td>Inactive</td>
-    </tr>
-    <tr>
-      <td>JIS かな</td>
-      <td>ローマ字を使わない入力。エンジンは維持</td>
-      <td>Active（旁受け）</td>
-    </tr>
+  <tr><th>IME の状態</th><th>親指シフト</th><th>理由</th></tr>
+  <tr><td>ひらがな（ローマ字入力）</td><td>働く</td><td>—</td></tr>
+  <tr><td>カタカナ（全角・半角）</td><td>働く</td><td>ローマ字入力のまま、IME がカタカナにする</td></tr>
+  <tr><td>英数（半角・全角）</td><td>止まる</td><td>英字を打ちたい状態とみなす</td></tr>
+  <tr><td>JIS かな入力</td><td>止まる</td><td>ローマ字を送っても正しいかなにならない</td></tr>
+  <tr><td>IME OFF</td><td>止まる</td><td>—</td></tr>
   </table>
 
-  <h3 class="sub">ObservedEisu — 英数直接入力の自動検出</h3>
+  <p class="body">英数を観測しても、awase は IME をひらがなに戻しません。変換を止めてキーをそのまま通し、あなたが選んだ英数入力を使えるようにします。</p>
 
-  <p class="body">
-    IME が ON のまま「英数入力モード」に切り替わることがあります。
-    この状態は「shadow = ON」「実態 = 英数直接入力」という
-    食い違いを引き起こします。
-  </p>
+  <p class="body">左 Shift を単独で押すと、IME を ON にしたまま半角英数とかなを切り替えられます（設定で無効にできます）。半角英数のまま別のアプリへ移った場合は、元の窓へ戻って最初に打つときに、かなへ戻す操作をします。</p>
 
-  <p class="body">
-    awase はこれを <code>ObservedEisu</code>（英数観測）として独立したモードで管理します。
-    <code>ObservedEisu</code> を検出しても、awase は IME には何も送りません。
-    半角英数は IME が ON のままの状態なので、IME OFF（直接入力）には切り替えず、
-    入力モードの把握だけを英数に更新し、エンジン（親指シフトの変換）を止めてキーをそのまま通します（ADR-185）。
-    IME ON のキーを押すと英数の把握をリセットし、エンジンが再び有効になります。
-  </p>
+  <figure><svg viewBox="0 0 440 528" role="img" aria-labelledby="sd-alnum-t sd-alnum-d"><title id="sd-alnum-t">左 Shift の半角英数トグル</title><desc id="sd-alnum-d">かなで左 Shift を単独で押すと半角英数になり、Shift を単独で押すと戻る。別の窓へ移ると、戻って最初に打つときにかなへ戻す。</desc><path d="M244,56 L244,120" style="fill:none;stroke:var(--line);stroke-width:2"/><path d="M244,128 L240,116 L252,116 z" style="fill:var(--line)"/><path d="M252,184 L252,228 L296,228 L296,428 L260,428 L260,464" style="fill:none;stroke:var(--line);stroke-width:2"/><path d="M260,472 L256,460 L264,460 z" style="fill:var(--line)"/><path d="M216,184 L216,248" style="fill:none;stroke:var(--line);stroke-width:2"/><path d="M216,256 L212,244 L224,244 z" style="fill:var(--line)"/><path d="M196,292 L196,356" style="fill:none;stroke:var(--line);stroke-width:2"/><path d="M196,364 L192,352 L200,352 z" style="fill:var(--line)"/><path d="M220,400 L220,464" style="fill:none;stroke:var(--line);stroke-width:2"/><path d="M220,472 L216,460 L224,460 z" style="fill:var(--line)"/><rect x="196" y="20" width="96" height="36" rx="18" style="fill:var(--bg);stroke:var(--line);stroke-width:1.5"/><rect x="176" y="128" width="140" height="56" rx="8" style="fill:var(--soft);stroke:var(--accent);stroke-width:1.5"/><rect x="140" y="256" width="112" height="36" rx="8" style="fill:var(--bg);stroke:var(--line);stroke-width:1.5"/><rect x="124" y="364" width="140" height="36" rx="8" style="fill:var(--bg);stroke:var(--line);stroke-width:1.5"/><rect x="192" y="472" width="108" height="36" rx="18" style="fill:var(--bg);stroke:var(--line);stroke-width:1.5"/><text x="245" y="42" text-anchor="middle" style="fill:var(--text);font-size:14px;font-weight:700">かな</text><text x="245" y="150" text-anchor="middle" style="fill:var(--accent);font-size:14px;font-weight:700">半角英数</text><text x="245" y="170" text-anchor="middle" style="fill:var(--text);font-size:14px">IME は ON のまま</text><text x="196" y="278" text-anchor="middle" style="fill:var(--text);font-size:14px;font-weight:700">別の窓へ移る</text><text x="196" y="386" text-anchor="middle" style="fill:var(--text);font-size:14px;font-weight:700">戻って最初に打つ</text><text x="245" y="494" text-anchor="middle" style="fill:var(--text);font-size:14px;font-weight:700">かなへ戻す</text><rect x="252" y="76" width="120" height="22" style="fill:var(--bg)"/><text x="311" y="92" text-anchor="middle" style="fill:var(--text);font-size:14px">左 Shift を単独で</text><rect x="264" y="432" width="104" height="22" style="fill:var(--bg)"/><text x="316" y="448" text-anchor="middle" style="fill:var(--text);font-size:14px">Shift を単独で</text></svg><figcaption>Shift を押しながらほかのキーを打ったとき（大文字など）は切り替わりません。IME のキー設定によっては、戻った窓は半角英数のままにして、awase 側の状態だけを戻します。</figcaption></figure>
 
-  <div class="callout">
-    <strong>なぜ英数モードを独立したモードとして扱うのか：</strong>
-    shadow モデルが「IME ON」と思っている状態で英数モードが続くと、
-    awase がひらがな入力を期待してキーを変換しようとする一方で
-    実際には英字が出力されるという不整合が続きます。
-    <code>ObservedEisu</code> を明示的なモードとして扱うことで、
-    IME の状態を書き換えずに変換だけを止め、利用者が選んだ英数入力をそのまま使えます。
-  </div>
+  <span class="sec-num" id="recovery" style="margin-top:3rem;display:block">13</span>
+  <h2 class="sec">ずれたときに戻す — 回復キー</h2>
+  <p class="sec-lead">観測と予測だけでは、ずれを防ぎきれません。合わせ直すためのキーがあります。</p>
 
-  <!-- Section 14: スリープ・ロック解除 -->
+  <table class="cmp-table">
+  <tr><th>操作（既定）</th><th>動き</th></tr>
+  <tr><td>Ctrl+変換</td><td>IME を開いてかなにし、awase の内部の状態もそろえる。入力中の文字があるときは、続けて 2 回押すと IME に書き込む</td></tr>
+  <tr><td>Ctrl+無変換</td><td>入力中でも IME を閉じ、awase の内部の状態もそろえる</td></tr>
+  <tr><td>ひらがなキー</td><td>キーは IME に渡し、awase の内部の状態を「ON・かな」にそろえる</td></tr>
+  <tr><td>トレイの「状態をリセット」</td><td>最後の手段。未確定の文字を取り消してリセットする</td></tr>
+  </table>
+
+  <figure><svg viewBox="0 0 440 400" role="img" aria-labelledby="sd-recover-t sd-recover-d"><title id="sd-recover-t">どの回復キーを押すか</title><desc id="sd-recover-d">かなを打ちたいなら Ctrl+変換、英字を打ちたいなら Ctrl+無変換。直らなければトレイの状態をリセット。</desc><path d="M152,72 L152,188" style="fill:none;stroke:var(--line);stroke-width:2"/><path d="M152,196 L144,184 L156,184 z" style="fill:var(--line)"/><path d="M312,72 L312,188" style="fill:none;stroke:var(--line);stroke-width:2"/><path d="M312,196 L304,184 L316,184 z" style="fill:var(--line)"/><path d="M192,252 L192,316" stroke-dasharray="6,4" style="fill:none;stroke:var(--line);stroke-width:2"/><path d="M192,324 L184,312 L196,312 z" style="fill:var(--line)"/><path d="M276,252 L276,316" stroke-dasharray="6,4" style="fill:none;stroke:var(--line);stroke-width:2"/><path d="M276,324 L272,312 L284,312 z" style="fill:var(--line)"/><path d="M232,20 L312,72 L232,124 L152,72 Z" stroke-linejoin="round" style="fill:var(--bg);stroke:var(--line);stroke-width:1.5"/><rect x="76" y="196" width="152" height="56" rx="8" style="fill:var(--soft);stroke:var(--accent);stroke-width:1.5"/><rect x="256" y="196" width="112" height="56" rx="8" style="fill:var(--soft);stroke:var(--accent);stroke-width:1.5"/><rect x="124" y="324" width="212" height="56" rx="8" stroke-dasharray="6,4" style="fill:var(--bg);stroke:var(--bad);stroke-width:1.5"/><text x="231" y="66" text-anchor="middle" style="fill:var(--text);font-size:14px;font-weight:700">どちらに</text><text x="231" y="86" text-anchor="middle" style="fill:var(--text);font-size:14px;font-weight:700">したい？</text><text x="151" y="218" text-anchor="middle" style="fill:var(--accent);font-size:14px;font-weight:700">Ctrl+変換</text><text x="151" y="238" text-anchor="middle" style="fill:var(--text);font-size:14px">IME を開いてかなに</text><text x="311" y="218" text-anchor="middle" style="fill:var(--accent);font-size:14px;font-weight:700">Ctrl+無変換</text><text x="311" y="238" text-anchor="middle" style="fill:var(--text);font-size:14px">IME を閉じる</text><text x="231" y="346" text-anchor="middle" style="fill:var(--bad);font-size:14px;font-weight:700">トレイの「状態をリセット」</text><text x="231" y="366" text-anchor="middle" style="fill:var(--text-secondary);font-size:14px">未確定の文字は消える</text><rect x="104" y="128" width="40" height="22" style="fill:var(--bg)"/><text x="125" y="144" text-anchor="middle" style="fill:var(--text);font-size:14px">かな</text><rect x="316" y="128" width="64" height="22" style="fill:var(--bg)"/><text x="349" y="144" text-anchor="middle" style="fill:var(--text);font-size:14px">IME OFF</text><rect x="196" y="272" width="68" height="22" style="fill:var(--bg)"/><text x="231" y="288" text-anchor="middle" style="fill:var(--text);font-size:14px">直らない</text><rect x="284" y="272" width="68" height="22" style="fill:var(--bg)"/><text x="318" y="288" text-anchor="middle" style="fill:var(--text);font-size:14px">直らない</text></svg><figcaption>キーは既定の割り当てです。設定で変えられます。</figcaption></figure>
+
+  <p class="body">閉じていた Google 日本語入力が英数を覚えていた場合は、Ctrl+変換で開いても英数のままです。</p>
+
   <span class="sec-num" id="sleep" style="margin-top:3rem;display:block">14</span>
-  <h2 class="sec">スリープ・ロック解除後に自動回復する仕組み</h2>
-  <p class="sec-lead">PC がスリープから復帰した直後は、IME の状態を正しく読み取れません。</p>
+  <h2 class="sec">スリープ・ロック解除後とフックの自己修復</h2>
+  <p class="sec-lead">復帰の直後は、キーや IME の状態が前と違っていることがあります。</p>
 
-  <p class="body">
-    PC をスリープさせて復帰させると、Windows の IME サブシステムも
-    一時的に「初期化中」の状態になります。
-    この瞬間に awase が IME 状態を読もうとすると、
-    <code>is_japanese_ime = false</code>（日本語 IME なし）という
-    誤った値が返ってくることがあります。
-  </p>
+  <table class="cmp-table">
+  <tr><th>場面</th><th>awase の動き</th></tr>
+  <tr><td>画面をロックした</td><td>保留中の打鍵の判定を片付ける</td></tr>
+  <tr><td>ロックを解除した</td><td>「押されたまま」の記録を消す（ロック中に離したキーは awase に届かないため）</td></tr>
+  <tr><td>復帰・解除の 3 秒後</td><td>窓の種類と IME の状態を調べ直す</td></tr>
+  </table>
 
-  <div class="diagram">
-スリープ復帰後のタイムライン:
+  <h3 class="sub">フックが外れたとき</h3>
+  <p class="body">awase は 3 秒ごとにフックの様子を見ます。Windows 全体では入力があるのにフックに何も届かない状態が 5 秒を超えたら、無害なキーを送って試し、それも届かなければフックを登録し直します。その間に打ったキーは取り戻せません。</p>
 
-スリープ前: Google 日本語入力 が動作中、IME ON
-  │
-  └─ スリープ
-       │
-  復帰  ├─ OS: IME サブシステムを再初期化中
-       │     ↓ この間に awase が読み取ると
-       │     is_japanese_ime = false（誤）
-       │     → エンジン停止（「日本語 IME なし」判定）
-       │
-       └─ 初期化完了（数百 ms 後）
-             → 正常な値が返ってくるが、エンジンはすでに止まっている</div>
-
-  <h3 class="sub">grace 保護による解決</h3>
-
-  <p class="body">
-    awase はスリープ復帰直後に「grace 期間」を設定します。
-    この期間中は <code>is_japanese_ime = false</code> への
-    <strong>ダウングレードを無視</strong>します。
-    一方で <code>is_japanese_ime = true</code>（正常）への更新は
-    常時受け付けます。
-  </p>
-
-  <p class="body">
-    これは「悪いニュースは一定時間保留、良いニュースはすぐ受け付ける」という非対称な設計です。
-    スリープ復帰直後の誤った <code>false</code> を捨て、
-    初期化完了後の正しい <code>true</code> が届いた時点でエンジンが回復します。
-  </p>
-
-  <div class="callout green">
-    <strong>shadow grace と epoch の使い分け：</strong>
-    「フォーカスが変わった後の stale 観測」には FocusEpoch を使います（セクション5）。
-    「スリープ復帰後の一時的な誤値」には grace 期間を使います。
-    前者は「観測が古い」という問題、後者は「観測自体が一時的に信用できない」という問題です。
-    それぞれ異なるアプローチで対処しています。
-  </div>
+  <figure><svg viewBox="0 0 440 676" role="img" aria-labelledby="sd-watchdog-t sd-watchdog-d"><title id="sd-watchdog-t">フックの自己修復</title><desc id="sd-watchdog-d">3 秒ごとに見て、入力があるのにフックに届かない状態が 5 秒を超えたら無害なキーで試し、届かなければ登録し直す。</desc><path d="M264,56 L264,120" style="fill:none;stroke:var(--line);stroke-width:2"/><path d="M264,128 L260,116 L268,116 z" style="fill:var(--line)"/><path d="M232,244 L232,328" style="fill:none;stroke:var(--line);stroke-width:2"/><path d="M232,336 L228,324 L240,324 z" style="fill:var(--line)"/><path d="M272,260 L272,308 L320,308 L320,560 L316,560 L316,612" style="fill:none;stroke:var(--line);stroke-width:2"/><path d="M316,620 L312,608 L324,608 z" style="fill:var(--line)"/><path d="M208,372 L208,436" style="fill:none;stroke:var(--line);stroke-width:2"/><path d="M208,444 L204,432 L216,432 z" style="fill:var(--line)"/><path d="M128,496 L128,612" style="fill:none;stroke:var(--line);stroke-width:2"/><path d="M128,620 L124,608 L136,608 z" style="fill:var(--line)"/><path d="M288,496 L288,612" style="fill:none;stroke:var(--line);stroke-width:2"/><path d="M288,620 L284,608 L296,608 z" style="fill:var(--line)"/><rect x="196" y="20" width="132" height="36" rx="18" style="fill:var(--bg);stroke:var(--line);stroke-width:1.5"/><path d="M264,128 L372,196 L264,264 L156,196 Z" stroke-linejoin="round" style="fill:var(--bg);stroke:var(--line);stroke-width:1.5"/><rect x="140" y="336" width="140" height="36" rx="8" style="fill:var(--bg);stroke:var(--line);stroke-width:1.5"/><path d="M208,444 L288,496 L208,548 L128,496 Z" stroke-linejoin="round" style="fill:var(--bg);stroke:var(--line);stroke-width:1.5"/><rect x="68" y="620" width="156" height="36" rx="8" style="fill:var(--soft);stroke:var(--accent);stroke-width:1.5"/><rect x="252" y="620" width="104" height="36" rx="18" style="fill:var(--bg-alt);stroke:var(--line);stroke-width:1.5"/><text x="264" y="42" text-anchor="middle" style="fill:var(--text);font-size:14px;font-weight:700">3 秒ごとに見る</text><text x="264" y="180" text-anchor="middle" style="fill:var(--text);font-size:14px;font-weight:700">入力はあるの</text><text x="264" y="200" text-anchor="middle" style="fill:var(--text);font-size:14px;font-weight:700">に 5 秒超届</text><text x="264" y="220" text-anchor="middle" style="fill:var(--text);font-size:14px;font-weight:700">かない？</text><text x="210" y="358" text-anchor="middle" style="fill:var(--text);font-size:14px;font-weight:700">無害なキーで試す</text><text x="210" y="490" text-anchor="middle" style="fill:var(--text);font-size:14px;font-weight:700">フックに</text><text x="210" y="510" text-anchor="middle" style="fill:var(--text);font-size:14px;font-weight:700">届いた？</text><text x="145" y="642" text-anchor="middle" style="fill:var(--accent);font-size:14px;font-weight:700">フックを登録し直す</text><text x="303" y="642" text-anchor="middle" style="fill:var(--text-secondary);font-size:14px;font-weight:700">何もしない</text><rect x="188" y="268" width="40" height="22" style="fill:var(--bg)"/><text x="207" y="284" text-anchor="middle" style="fill:var(--text);font-size:14px">はい</text><rect x="276" y="268" width="56" height="22" style="fill:var(--bg)"/><text x="304" y="284" text-anchor="middle" style="fill:var(--text);font-size:14px">いいえ</text><rect x="68" y="552" width="56" height="22" style="fill:var(--bg)"/><text x="97" y="568" text-anchor="middle" style="fill:var(--text);font-size:14px">いいえ</text><rect x="268" y="552" width="40" height="22" style="fill:var(--bg)"/><text x="290" y="568" text-anchor="middle" style="fill:var(--text);font-size:14px">はい</text></svg><figcaption>管理者権限のアプリが前面にあるときやロック中などは行いません。</figcaption></figure>
+  <p class="body">管理者権限のアプリが前面にあるときやロック中などは、この修復を行いません。設定で無効にもできます。</p>
 
 </div>
 </section>

@@ -1,0 +1,453 @@
+<!DOCTYPE html>
+<!-- scripts/gen_layouts.py が layout/*.yab から生成する。直接編集しない。 -->
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Bundled layouts — awase (合わせ)</title>
+<meta name="description" content="Diagrams of the six NICOLA (thumb-shift) layouts bundled with awase, and how to choose one.">
+<style>
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+:root{--accent:#2563EB;--bg:#fff;--bg-alt:#F8FAFC;--text:#1E293B;--text-secondary:#475569;--border:#E2E8F0;--line:#94A3B8;--soft:#DBEAFE;--lt:#B91C1C;--rt:#1D4ED8}
+@media(prefers-color-scheme:dark){:root{--accent:#60A5FA;--bg:#0F172A;--bg-alt:#1E293B;--text:#E2E8F0;--text-secondary:#94A3B8;--border:#334155;--line:#64748B;--soft:#1E3A5F;--lt:#FCA5A5;--rt:#93C5FD}}
+body{font-family:system-ui,-apple-system,sans-serif;line-height:1.7;color:var(--text);background:var(--bg)}
+a{color:var(--accent);text-decoration:none} a:hover{text-decoration:underline}
+.container{max-width:860px;margin:0 auto;padding:0 1.5rem}
+.site-nav{background:var(--bg-alt);border-bottom:1px solid var(--border);padding:.75rem 1.5rem}
+.site-nav .inner{max-width:860px;margin:0 auto;display:flex;flex-wrap:wrap;align-items:center;gap:.4rem 1.5rem}
+.site-nav .brand{font-weight:700}
+.site-nav a{font-size:.92rem;color:var(--text-secondary);white-space:nowrap} .site-nav a.active{color:var(--accent);font-weight:600}
+.page-header{background:var(--bg-alt);border-bottom:1px solid var(--border);padding:3rem 1.5rem 2.2rem;text-align:center}
+.page-header h1{font-size:1.9rem} .page-header p{color:var(--text-secondary);max-width:640px;margin:.6rem auto 0}
+section{padding:2.6rem 0;border-bottom:1px solid var(--border);scroll-margin-top:1rem}
+h2{font-size:1.35rem;margin-bottom:.7rem} p,li{color:var(--text-secondary);font-size:.95rem} ul{padding-left:1.4em;margin:.4rem 0 1rem} li{margin-bottom:.3rem}
+.tw{overflow-x:auto} table{width:100%;border-collapse:collapse;font-size:.92rem}
+th,td{text-align:left;vertical-align:top;padding:.6rem .8rem;border-bottom:1px solid var(--border)} td{color:var(--text-secondary)}
+code{font-family:ui-monospace,Consolas,monospace;font-size:.92em;color:var(--text)}
+.kb{overflow-x:auto;margin:1rem 0} .kb svg{display:block;width:100%;min-width:620px;height:auto} .sample{display:block;width:100%;max-width:400px;height:auto;margin:1rem 0}
+svg text{font-family:system-ui,-apple-system,"Noto Sans JP",sans-serif;text-anchor:middle;fill:var(--text)}
+svg .key{fill:var(--bg);stroke:var(--line);stroke-width:1.2} svg .diff{fill:var(--soft);stroke:var(--accent);stroke-width:2.4}
+svg .p{font-size:20px;font-weight:700} svg .lt{font-size:15px;fill:var(--lt)} svg .rt{font-size:15px;fill:var(--rt)}
+svg .sp{font-size:12px} svg .cm{font-size:11px;font-weight:700;fill:var(--accent)} svg .n{font-size:14px;text-anchor:start} svg .ln{stroke:var(--line);stroke-width:1.5;fill:none}
+footer{text-align:center;padding:2.5rem 1.5rem;color:var(--text-secondary);font-size:.9rem;background:var(--bg-alt)}
+</style>
+</head>
+<body>
+<nav class="site-nav">
+  <div class="inner">
+    <span class="brand">awase (合わせ)</span>
+    <a href="index.en.html">Home</a>
+    <a href="usage.en.html">Usage</a>
+    <a href="layouts.en.html" class="active">Layouts</a>
+    <a href="internals.en.html">Internals</a>
+    <a href="changelog.en.html">Changelog</a>
+    <a href="https://github.com/cuzic/awase">GitHub</a>
+    <a href="layouts.html">日本語</a>
+  </div>
+</nav>
+<div class="page-header"><h1>Bundled layouts</h1><p>awase comes with six NICOLA (thumb-shift) layouts. The kana are in the same places in all of them; the differences are mainly in the symbols and the keys at the right edge.</p></div>
+<section id="choose"><div class="container"><h2>Which one to choose</h2>
+<div class="tw"><table><tr><th>Your keyboard</th><th>Layout</th><th>What is different</th></tr>
+<tr><td>Standard JIS keyboard</td><td><a href="#nicola_keytop"><code>nicola_keytop</code></a></td><td>Default for new installs. Right-edge keys give the printed symbols</td></tr>
+<tr><td>Standard JIS keyboard</td><td><a href="#nicola"><code>nicola</code></a></td><td>The two keys right of ん are Backspace and Esc</td></tr>
+<tr><td>Standard JIS keyboard</td><td><a href="#nicola_kakutei"><code>nicola_kakutei</code></a></td><td>Typing 。 or 、 also commits the text</td></tr>
+<tr><td>US keyboard</td><td><a href="#nicola_us"><code>nicola_us</code></a></td><td>Without the keys US keyboards lack. Thumb keys are Alt or Space</td></tr>
+<tr><td>Fujitsu thumb-shift keyboard (FKB7628-801 etc.)</td><td><a href="#nicola_f"><code>nicola_f</code></a></td><td>For models with dedicated 後退 and 取消 keys</td></tr>
+<tr><td>Fujitsu FMV-KB232</td><td><a href="#nicola_kb232"><code>nicola_kb232</code></a></td><td>、 and ＠ are in places specific to this model</td></tr>
+</table></div></div></section>
+<section id="read"><div class="container"><h2>How to read the diagrams</h2><p>Each key shows three characters. The large one at the bottom is what you get by pressing the key alone. The top left is with the left thumb key, and the top right is with the right thumb key. Blanks are unassigned.</p>
+<svg class="sample" viewBox="0 0 400 96" aria-hidden="true"><rect class="key" x="6" y="8" width="80" height="80" rx="9"/><text class="lt" x="26" y="36" style="font-size:20px">え</text><text class="rt" x="66" y="36" style="font-size:20px">が</text><text class="p" x="46" y="76" style="font-size:26px">か</text><path class="ln" d="M26,14V2H126V14H140M66,44V48H140M62,70H140"/><text class="n" x="148" y="19">With left thumb: え</text><text class="n" x="148" y="53">With right thumb: が</text><text class="n" x="148" y="75">Alone: か</text></svg>
+<p>Keys with a blue outline differ from the default, <code>nicola_keytop</code>.</p><p>Most symbols are sent through the IME, so the character you actually get can depend on the IME's symbol settings.</p></div></section>
+<section id="nicola_keytop">
+<div class="container">
+<h2><code>nicola_keytop</code></h2>
+<p>Standard JIS keyboard</p>
+<div class="kb"><svg viewBox="0 0 764 233" role="img" aria-labelledby="k-nicola_keytop"><title id="k-nicola_keytop">Diagram of nicola_keytop</title>
+<rect class="key" x="1" y="1" width="54" height="54" rx="7"/><text class="lt" x="14" y="21">？</text><text class="rt" x="42" y="21">？</text><text class="p" x="28.0" y="46">１</text>
+<rect class="key" x="60" y="1" width="54" height="54" rx="7"/><text class="lt" x="73" y="21">／</text><text class="rt" x="101" y="21">／</text><text class="p" x="87.0" y="46">２</text>
+<rect class="key" x="119" y="1" width="54" height="54" rx="7"/><text class="lt" x="132" y="21">～</text><text class="rt" x="160" y="21">～</text><text class="p" x="146.0" y="46">３</text>
+<rect class="key" x="178" y="1" width="54" height="54" rx="7"/><text class="lt" x="191" y="21">「</text><text class="rt" x="219" y="21">「</text><text class="p" x="205.0" y="46">４</text>
+<rect class="key" x="237" y="1" width="54" height="54" rx="7"/><text class="lt" x="250" y="21">」</text><text class="rt" x="278" y="21">」</text><text class="p" x="264.0" y="46">５</text>
+<rect class="key" x="296" y="1" width="54" height="54" rx="7"/><text class="lt" x="309" y="21">［</text><text class="rt" x="337" y="21">［</text><text class="p" x="323.0" y="46">６</text>
+<rect class="key" x="355" y="1" width="54" height="54" rx="7"/><text class="lt" x="368" y="21">］</text><text class="rt" x="396" y="21">］</text><text class="p" x="382.0" y="46">７</text>
+<rect class="key" x="414" y="1" width="54" height="54" rx="7"/><text class="lt" x="427" y="21">（</text><text class="rt" x="455" y="21">（</text><text class="p" x="441.0" y="46">８</text>
+<rect class="key" x="473" y="1" width="54" height="54" rx="7"/><text class="lt" x="486" y="21">）</text><text class="rt" x="514" y="21">）</text><text class="p" x="500.0" y="46">９</text>
+<rect class="key" x="532" y="1" width="54" height="54" rx="7"/><text class="lt" x="545" y="21">｛</text><text class="rt" x="573" y="21">｛</text><text class="p" x="559.0" y="46">０</text>
+<rect class="key" x="591" y="1" width="54" height="54" rx="7"/><text class="lt" x="604" y="21">｝</text><text class="rt" x="632" y="21">｝</text><text class="p" x="618.0" y="46">－</text>
+<rect class="key" x="650" y="1" width="54" height="54" rx="7"/><text class="lt" x="663" y="21">＾</text><text class="rt" x="691" y="21">＾</text><text class="p" x="677.0" y="46">＾</text>
+<rect class="key" x="709" y="1" width="54" height="54" rx="7"/><text class="lt" x="722" y="21">￥</text><text class="rt" x="750" y="21">￥</text><text class="p" x="736.0" y="46">￥</text>
+<rect class="key" x="28" y="60" width="54" height="54" rx="7"/><text class="lt" x="41" y="80">ぁ</text><text class="rt" x="69" y="80">゜</text><text class="p" x="55.0" y="105">。</text>
+<rect class="key" x="87" y="60" width="54" height="54" rx="7"/><text class="lt" x="100" y="80">え</text><text class="rt" x="128" y="80">が</text><text class="p" x="114.0" y="105">か</text>
+<rect class="key" x="146" y="60" width="54" height="54" rx="7"/><text class="lt" x="159" y="80">り</text><text class="rt" x="187" y="80">だ</text><text class="p" x="173.0" y="105">た</text>
+<rect class="key" x="205" y="60" width="54" height="54" rx="7"/><text class="lt" x="218" y="80">ゃ</text><text class="rt" x="246" y="80">ご</text><text class="p" x="232.0" y="105">こ</text>
+<rect class="key" x="264" y="60" width="54" height="54" rx="7"/><text class="lt" x="277" y="80">れ</text><text class="rt" x="305" y="80">ざ</text><text class="p" x="291.0" y="105">さ</text>
+<rect class="key" x="323" y="60" width="54" height="54" rx="7"/><text class="lt" x="336" y="80">ぱ</text><text class="rt" x="364" y="80">よ</text><text class="p" x="350.0" y="105">ら</text>
+<rect class="key" x="382" y="60" width="54" height="54" rx="7"/><text class="lt" x="395" y="80">ぢ</text><text class="rt" x="423" y="80">に</text><text class="p" x="409.0" y="105">ち</text>
+<rect class="key" x="441" y="60" width="54" height="54" rx="7"/><text class="lt" x="454" y="80">ぐ</text><text class="rt" x="482" y="80">る</text><text class="p" x="468.0" y="105">く</text>
+<rect class="key" x="500" y="60" width="54" height="54" rx="7"/><text class="lt" x="513" y="80">づ</text><text class="rt" x="541" y="80">ま</text><text class="p" x="527.0" y="105">つ</text>
+<rect class="key" x="559" y="60" width="54" height="54" rx="7"/><text class="lt" x="572" y="80">ぴ</text><text class="rt" x="600" y="80">ぇ</text><text class="p" x="586.0" y="105">，</text>
+<rect class="key" x="618" y="60" width="54" height="54" rx="7"/><text class="lt" x="631" y="80">＠</text><text class="rt" x="659" y="80">＠</text><text class="p" x="645.0" y="105">、</text>
+<rect class="key" x="677" y="60" width="54" height="54" rx="7"/><text class="lt" x="690" y="80">［</text><text class="rt" x="718" y="80">［</text><text class="p" x="704.0" y="105">［</text>
+<rect class="key" x="42" y="119" width="54" height="54" rx="7"/><text class="lt" x="55" y="139">を</text><text class="rt" x="83" y="139">ゔ</text><text class="p" x="69.0" y="164">う</text>
+<rect class="key" x="101" y="119" width="54" height="54" rx="7"/><text class="lt" x="114" y="139">あ</text><text class="rt" x="142" y="139">じ</text><text class="p" x="128.0" y="164">し</text>
+<rect class="key" x="160" y="119" width="54" height="54" rx="7"/><text class="lt" x="173" y="139">な</text><text class="rt" x="201" y="139">で</text><text class="p" x="187.0" y="164">て</text>
+<rect class="key" x="219" y="119" width="54" height="54" rx="7"/><text class="lt" x="232" y="139">ゅ</text><text class="rt" x="260" y="139">げ</text><text class="p" x="246.0" y="164">け</text>
+<rect class="key" x="278" y="119" width="54" height="54" rx="7"/><text class="lt" x="291" y="139">も</text><text class="rt" x="319" y="139">ぜ</text><text class="p" x="305.0" y="164">せ</text>
+<rect class="key" x="337" y="119" width="54" height="54" rx="7"/><text class="lt" x="350" y="139">ば</text><text class="rt" x="378" y="139">み</text><text class="p" x="364.0" y="164">は</text>
+<rect class="key" x="396" y="119" width="54" height="54" rx="7"/><text class="lt" x="409" y="139">ど</text><text class="rt" x="437" y="139">お</text><text class="p" x="423.0" y="164">と</text>
+<rect class="key" x="455" y="119" width="54" height="54" rx="7"/><text class="lt" x="468" y="139">ぎ</text><text class="rt" x="496" y="139">の</text><text class="p" x="482.0" y="164">き</text>
+<rect class="key" x="514" y="119" width="54" height="54" rx="7"/><text class="lt" x="527" y="139">ぽ</text><text class="rt" x="555" y="139">ょ</text><text class="p" x="541.0" y="164">い</text>
+<rect class="key" x="573" y="119" width="54" height="54" rx="7"/><text class="rt" x="614" y="139">っ</text><text class="p" x="600.0" y="164">ん</text>
+<rect class="key" x="632" y="119" width="54" height="54" rx="7"/><text class="lt" x="645" y="139">：</text><text class="rt" x="673" y="139">：</text><text class="p" x="659.0" y="164">：</text>
+<rect class="key" x="691" y="119" width="54" height="54" rx="7"/><text class="lt" x="704" y="139">］</text><text class="rt" x="732" y="139">］</text><text class="p" x="718.0" y="164">］</text>
+<rect class="key" x="67" y="178" width="54" height="54" rx="7"/><text class="lt" x="80" y="198">ぅ</text><text class="p" x="94.0" y="223">．</text>
+<rect class="key" x="126" y="178" width="54" height="54" rx="7"/><text class="lt" x="139" y="198">ー</text><text class="rt" x="167" y="198">び</text><text class="p" x="153.0" y="223">ひ</text>
+<rect class="key" x="185" y="178" width="54" height="54" rx="7"/><text class="lt" x="198" y="198">ろ</text><text class="rt" x="226" y="198">ず</text><text class="p" x="212.0" y="223">す</text>
+<rect class="key" x="244" y="178" width="54" height="54" rx="7"/><text class="lt" x="257" y="198">や</text><text class="rt" x="285" y="198">ぶ</text><text class="p" x="271.0" y="223">ふ</text>
+<rect class="key" x="303" y="178" width="54" height="54" rx="7"/><text class="lt" x="316" y="198">ぃ</text><text class="rt" x="344" y="198">べ</text><text class="p" x="330.0" y="223">へ</text>
+<rect class="key" x="362" y="178" width="54" height="54" rx="7"/><text class="lt" x="375" y="198">ぷ</text><text class="rt" x="403" y="198">ぬ</text><text class="p" x="389.0" y="223">め</text>
+<rect class="key" x="421" y="178" width="54" height="54" rx="7"/><text class="lt" x="434" y="198">ぞ</text><text class="rt" x="462" y="198">ゆ</text><text class="p" x="448.0" y="223">そ</text>
+<rect class="key" x="480" y="178" width="54" height="54" rx="7"/><text class="lt" x="493" y="198">ぺ</text><text class="rt" x="521" y="198">む</text><text class="p" x="507.0" y="223">ね</text>
+<rect class="key" x="539" y="178" width="54" height="54" rx="7"/><text class="lt" x="552" y="198">ぼ</text><text class="rt" x="580" y="198">わ</text><text class="p" x="566.0" y="223">ほ</text>
+<rect class="key" x="598" y="178" width="54" height="54" rx="7"/><text class="lt" x="611" y="198">゛</text><text class="rt" x="639" y="198">ぉ</text><text class="p" x="625.0" y="223">・</text>
+<rect class="key" x="657" y="178" width="54" height="54" rx="7"/></svg></div>
+<ul><li>The right-edge keys that the NICOLA specification leaves undefined give the symbols printed on a JIS keyboard (［ ］ ： ＾ ￥).</li><li>＠ comes out when you press its key together with a thumb key. Alone, the key gives 、.</li></ul>
+<p><a href="https://github.com/cuzic/awase/blob/main/layout/nicola_keytop.yab">View the layout file</a></p>
+</div>
+</section>
+<section id="nicola">
+<div class="container">
+<h2><code>nicola</code></h2>
+<p>Standard JIS keyboard</p>
+<div class="kb"><svg viewBox="0 0 764 233" role="img" aria-labelledby="k-nicola"><title id="k-nicola">Diagram of nicola</title>
+<rect class="key" x="1" y="1" width="54" height="54" rx="7"/><text class="lt" x="14" y="21">？</text><text class="rt" x="42" y="21">？</text><text class="p" x="28.0" y="46">１</text>
+<rect class="key" x="60" y="1" width="54" height="54" rx="7"/><text class="lt" x="73" y="21">／</text><text class="rt" x="101" y="21">／</text><text class="p" x="87.0" y="46">２</text>
+<rect class="key" x="119" y="1" width="54" height="54" rx="7"/><text class="lt" x="132" y="21">～</text><text class="rt" x="160" y="21">～</text><text class="p" x="146.0" y="46">３</text>
+<rect class="key" x="178" y="1" width="54" height="54" rx="7"/><text class="lt" x="191" y="21">「</text><text class="rt" x="219" y="21">「</text><text class="p" x="205.0" y="46">４</text>
+<rect class="key" x="237" y="1" width="54" height="54" rx="7"/><text class="lt" x="250" y="21">」</text><text class="rt" x="278" y="21">」</text><text class="p" x="264.0" y="46">５</text>
+<rect class="key" x="296" y="1" width="54" height="54" rx="7"/><text class="lt" x="309" y="21">［</text><text class="rt" x="337" y="21">［</text><text class="p" x="323.0" y="46">６</text>
+<rect class="key" x="355" y="1" width="54" height="54" rx="7"/><text class="lt" x="368" y="21">］</text><text class="rt" x="396" y="21">］</text><text class="p" x="382.0" y="46">７</text>
+<rect class="key" x="414" y="1" width="54" height="54" rx="7"/><text class="lt" x="427" y="21">（</text><text class="rt" x="455" y="21">（</text><text class="p" x="441.0" y="46">８</text>
+<rect class="key" x="473" y="1" width="54" height="54" rx="7"/><text class="lt" x="486" y="21">）</text><text class="rt" x="514" y="21">）</text><text class="p" x="500.0" y="46">９</text>
+<rect class="key" x="532" y="1" width="54" height="54" rx="7"/><text class="lt" x="545" y="21">｛</text><text class="rt" x="573" y="21">｛</text><text class="p" x="559.0" y="46">０</text>
+<rect class="key" x="591" y="1" width="54" height="54" rx="7"/><text class="lt" x="604" y="21">｝</text><text class="rt" x="632" y="21">｝</text><text class="p" x="618.0" y="46">－</text>
+<rect class="key diff" x="650" y="1" width="54" height="54" rx="7"/>
+<rect class="key diff" x="709" y="1" width="54" height="54" rx="7"/>
+<rect class="key" x="28" y="60" width="54" height="54" rx="7"/><text class="lt" x="41" y="80">ぁ</text><text class="rt" x="69" y="80">゜</text><text class="p" x="55.0" y="105">。</text>
+<rect class="key" x="87" y="60" width="54" height="54" rx="7"/><text class="lt" x="100" y="80">え</text><text class="rt" x="128" y="80">が</text><text class="p" x="114.0" y="105">か</text>
+<rect class="key" x="146" y="60" width="54" height="54" rx="7"/><text class="lt" x="159" y="80">り</text><text class="rt" x="187" y="80">だ</text><text class="p" x="173.0" y="105">た</text>
+<rect class="key" x="205" y="60" width="54" height="54" rx="7"/><text class="lt" x="218" y="80">ゃ</text><text class="rt" x="246" y="80">ご</text><text class="p" x="232.0" y="105">こ</text>
+<rect class="key" x="264" y="60" width="54" height="54" rx="7"/><text class="lt" x="277" y="80">れ</text><text class="rt" x="305" y="80">ざ</text><text class="p" x="291.0" y="105">さ</text>
+<rect class="key" x="323" y="60" width="54" height="54" rx="7"/><text class="lt" x="336" y="80">ぱ</text><text class="rt" x="364" y="80">よ</text><text class="p" x="350.0" y="105">ら</text>
+<rect class="key" x="382" y="60" width="54" height="54" rx="7"/><text class="lt" x="395" y="80">ぢ</text><text class="rt" x="423" y="80">に</text><text class="p" x="409.0" y="105">ち</text>
+<rect class="key" x="441" y="60" width="54" height="54" rx="7"/><text class="lt" x="454" y="80">ぐ</text><text class="rt" x="482" y="80">る</text><text class="p" x="468.0" y="105">く</text>
+<rect class="key" x="500" y="60" width="54" height="54" rx="7"/><text class="lt" x="513" y="80">づ</text><text class="rt" x="541" y="80">ま</text><text class="p" x="527.0" y="105">つ</text>
+<rect class="key" x="559" y="60" width="54" height="54" rx="7"/><text class="lt" x="572" y="80">ぴ</text><text class="rt" x="600" y="80">ぇ</text><text class="p" x="586.0" y="105">，</text>
+<rect class="key diff" x="618" y="60" width="54" height="54" rx="7"/><text class="p" x="645.0" y="105">、</text>
+<rect class="key diff" x="677" y="60" width="54" height="54" rx="7"/>
+<rect class="key" x="42" y="119" width="54" height="54" rx="7"/><text class="lt" x="55" y="139">を</text><text class="rt" x="83" y="139">ゔ</text><text class="p" x="69.0" y="164">う</text>
+<rect class="key" x="101" y="119" width="54" height="54" rx="7"/><text class="lt" x="114" y="139">あ</text><text class="rt" x="142" y="139">じ</text><text class="p" x="128.0" y="164">し</text>
+<rect class="key" x="160" y="119" width="54" height="54" rx="7"/><text class="lt" x="173" y="139">な</text><text class="rt" x="201" y="139">で</text><text class="p" x="187.0" y="164">て</text>
+<rect class="key" x="219" y="119" width="54" height="54" rx="7"/><text class="lt" x="232" y="139">ゅ</text><text class="rt" x="260" y="139">げ</text><text class="p" x="246.0" y="164">け</text>
+<rect class="key" x="278" y="119" width="54" height="54" rx="7"/><text class="lt" x="291" y="139">も</text><text class="rt" x="319" y="139">ぜ</text><text class="p" x="305.0" y="164">せ</text>
+<rect class="key" x="337" y="119" width="54" height="54" rx="7"/><text class="lt" x="350" y="139">ば</text><text class="rt" x="378" y="139">み</text><text class="p" x="364.0" y="164">は</text>
+<rect class="key" x="396" y="119" width="54" height="54" rx="7"/><text class="lt" x="409" y="139">ど</text><text class="rt" x="437" y="139">お</text><text class="p" x="423.0" y="164">と</text>
+<rect class="key" x="455" y="119" width="54" height="54" rx="7"/><text class="lt" x="468" y="139">ぎ</text><text class="rt" x="496" y="139">の</text><text class="p" x="482.0" y="164">き</text>
+<rect class="key" x="514" y="119" width="54" height="54" rx="7"/><text class="lt" x="527" y="139">ぽ</text><text class="rt" x="555" y="139">ょ</text><text class="p" x="541.0" y="164">い</text>
+<rect class="key" x="573" y="119" width="54" height="54" rx="7"/><text class="rt" x="614" y="139">っ</text><text class="p" x="600.0" y="164">ん</text>
+<rect class="key diff" x="632" y="119" width="54" height="54" rx="7"/><text class="lt sp" x="645" y="139">BS</text><text class="rt sp" x="673" y="139">BS</text><text class="p sp" x="659.0" y="164">BS</text>
+<rect class="key diff" x="691" y="119" width="54" height="54" rx="7"/><text class="lt sp" x="704" y="139">Esc</text><text class="rt sp" x="732" y="139">Esc</text><text class="p sp" x="718.0" y="164">Esc</text>
+<rect class="key" x="67" y="178" width="54" height="54" rx="7"/><text class="lt" x="80" y="198">ぅ</text><text class="p" x="94.0" y="223">．</text>
+<rect class="key" x="126" y="178" width="54" height="54" rx="7"/><text class="lt" x="139" y="198">ー</text><text class="rt" x="167" y="198">び</text><text class="p" x="153.0" y="223">ひ</text>
+<rect class="key" x="185" y="178" width="54" height="54" rx="7"/><text class="lt" x="198" y="198">ろ</text><text class="rt" x="226" y="198">ず</text><text class="p" x="212.0" y="223">す</text>
+<rect class="key" x="244" y="178" width="54" height="54" rx="7"/><text class="lt" x="257" y="198">や</text><text class="rt" x="285" y="198">ぶ</text><text class="p" x="271.0" y="223">ふ</text>
+<rect class="key" x="303" y="178" width="54" height="54" rx="7"/><text class="lt" x="316" y="198">ぃ</text><text class="rt" x="344" y="198">べ</text><text class="p" x="330.0" y="223">へ</text>
+<rect class="key" x="362" y="178" width="54" height="54" rx="7"/><text class="lt" x="375" y="198">ぷ</text><text class="rt" x="403" y="198">ぬ</text><text class="p" x="389.0" y="223">め</text>
+<rect class="key" x="421" y="178" width="54" height="54" rx="7"/><text class="lt" x="434" y="198">ぞ</text><text class="rt" x="462" y="198">ゆ</text><text class="p" x="448.0" y="223">そ</text>
+<rect class="key" x="480" y="178" width="54" height="54" rx="7"/><text class="lt" x="493" y="198">ぺ</text><text class="rt" x="521" y="198">む</text><text class="p" x="507.0" y="223">ね</text>
+<rect class="key" x="539" y="178" width="54" height="54" rx="7"/><text class="lt" x="552" y="198">ぼ</text><text class="rt" x="580" y="198">わ</text><text class="p" x="566.0" y="223">ほ</text>
+<rect class="key" x="598" y="178" width="54" height="54" rx="7"/><text class="lt" x="611" y="198">゛</text><text class="rt" x="639" y="198">ぉ</text><text class="p" x="625.0" y="223">・</text>
+<rect class="key" x="657" y="178" width="54" height="54" rx="7"/></svg></div>
+<ul><li>The default through v1.16.1. The two keys to the right of ん (printed ： and ］) work as Backspace and Esc, so you can delete without leaving the home position.</li><li>The other right-edge keys are unassigned.</li></ul>
+<p><a href="https://github.com/cuzic/awase/blob/main/layout/nicola.yab">View the layout file</a></p>
+</div>
+</section>
+<section id="nicola_kakutei">
+<div class="container">
+<h2><code>nicola_kakutei</code></h2>
+<p>Standard JIS keyboard</p>
+<div class="kb"><svg viewBox="0 0 764 233" role="img" aria-labelledby="k-nicola_kakutei"><title id="k-nicola_kakutei">Diagram of nicola_kakutei</title>
+<rect class="key" x="1" y="1" width="54" height="54" rx="7"/><text class="lt" x="14" y="21">？</text><text class="rt" x="42" y="21">？</text><text class="p" x="28.0" y="46">１</text>
+<rect class="key" x="60" y="1" width="54" height="54" rx="7"/><text class="lt" x="73" y="21">／</text><text class="rt" x="101" y="21">／</text><text class="p" x="87.0" y="46">２</text>
+<rect class="key" x="119" y="1" width="54" height="54" rx="7"/><text class="lt" x="132" y="21">～</text><text class="rt" x="160" y="21">～</text><text class="p" x="146.0" y="46">３</text>
+<rect class="key" x="178" y="1" width="54" height="54" rx="7"/><text class="lt" x="191" y="21">「</text><text class="rt" x="219" y="21">「</text><text class="p" x="205.0" y="46">４</text>
+<rect class="key" x="237" y="1" width="54" height="54" rx="7"/><text class="lt" x="250" y="21">」</text><text class="rt" x="278" y="21">」</text><text class="p" x="264.0" y="46">５</text>
+<rect class="key" x="296" y="1" width="54" height="54" rx="7"/><text class="lt" x="309" y="21">［</text><text class="rt" x="337" y="21">［</text><text class="p" x="323.0" y="46">６</text>
+<rect class="key" x="355" y="1" width="54" height="54" rx="7"/><text class="lt" x="368" y="21">］</text><text class="rt" x="396" y="21">］</text><text class="p" x="382.0" y="46">７</text>
+<rect class="key" x="414" y="1" width="54" height="54" rx="7"/><text class="lt" x="427" y="21">（</text><text class="rt" x="455" y="21">（</text><text class="p" x="441.0" y="46">８</text>
+<rect class="key" x="473" y="1" width="54" height="54" rx="7"/><text class="lt" x="486" y="21">）</text><text class="rt" x="514" y="21">）</text><text class="p" x="500.0" y="46">９</text>
+<rect class="key" x="532" y="1" width="54" height="54" rx="7"/><text class="lt" x="545" y="21">｛</text><text class="rt" x="573" y="21">｛</text><text class="p" x="559.0" y="46">０</text>
+<rect class="key" x="591" y="1" width="54" height="54" rx="7"/><text class="lt" x="604" y="21">｝</text><text class="rt" x="632" y="21">｝</text><text class="p" x="618.0" y="46">－</text>
+<rect class="key" x="650" y="1" width="54" height="54" rx="7"/><text class="lt" x="663" y="21">＾</text><text class="rt" x="691" y="21">＾</text><text class="p" x="677.0" y="46">＾</text>
+<rect class="key" x="709" y="1" width="54" height="54" rx="7"/><text class="lt" x="722" y="21">￥</text><text class="rt" x="750" y="21">￥</text><text class="p" x="736.0" y="46">￥</text>
+<rect class="key diff" x="28" y="60" width="54" height="54" rx="7"/><text class="lt" x="41" y="80">ぁ</text><text class="rt" x="69" y="80">゜</text><text class="p" x="47" y="105">。</text><text class="cm" x="66" y="104">+OK</text>
+<rect class="key" x="87" y="60" width="54" height="54" rx="7"/><text class="lt" x="100" y="80">え</text><text class="rt" x="128" y="80">が</text><text class="p" x="114.0" y="105">か</text>
+<rect class="key" x="146" y="60" width="54" height="54" rx="7"/><text class="lt" x="159" y="80">り</text><text class="rt" x="187" y="80">だ</text><text class="p" x="173.0" y="105">た</text>
+<rect class="key" x="205" y="60" width="54" height="54" rx="7"/><text class="lt" x="218" y="80">ゃ</text><text class="rt" x="246" y="80">ご</text><text class="p" x="232.0" y="105">こ</text>
+<rect class="key" x="264" y="60" width="54" height="54" rx="7"/><text class="lt" x="277" y="80">れ</text><text class="rt" x="305" y="80">ざ</text><text class="p" x="291.0" y="105">さ</text>
+<rect class="key" x="323" y="60" width="54" height="54" rx="7"/><text class="lt" x="336" y="80">ぱ</text><text class="rt" x="364" y="80">よ</text><text class="p" x="350.0" y="105">ら</text>
+<rect class="key" x="382" y="60" width="54" height="54" rx="7"/><text class="lt" x="395" y="80">ぢ</text><text class="rt" x="423" y="80">に</text><text class="p" x="409.0" y="105">ち</text>
+<rect class="key" x="441" y="60" width="54" height="54" rx="7"/><text class="lt" x="454" y="80">ぐ</text><text class="rt" x="482" y="80">る</text><text class="p" x="468.0" y="105">く</text>
+<rect class="key" x="500" y="60" width="54" height="54" rx="7"/><text class="lt" x="513" y="80">づ</text><text class="rt" x="541" y="80">ま</text><text class="p" x="527.0" y="105">つ</text>
+<rect class="key" x="559" y="60" width="54" height="54" rx="7"/><text class="lt" x="572" y="80">ぴ</text><text class="rt" x="600" y="80">ぇ</text><text class="p" x="586.0" y="105">，</text>
+<rect class="key diff" x="618" y="60" width="54" height="54" rx="7"/><text class="lt" x="631" y="80">＠</text><text class="rt" x="659" y="80">＠</text><text class="p" x="637" y="105">、</text><text class="cm" x="656" y="104">+OK</text>
+<rect class="key" x="677" y="60" width="54" height="54" rx="7"/><text class="lt" x="690" y="80">［</text><text class="rt" x="718" y="80">［</text><text class="p" x="704.0" y="105">［</text>
+<rect class="key" x="42" y="119" width="54" height="54" rx="7"/><text class="lt" x="55" y="139">を</text><text class="rt" x="83" y="139">ゔ</text><text class="p" x="69.0" y="164">う</text>
+<rect class="key" x="101" y="119" width="54" height="54" rx="7"/><text class="lt" x="114" y="139">あ</text><text class="rt" x="142" y="139">じ</text><text class="p" x="128.0" y="164">し</text>
+<rect class="key" x="160" y="119" width="54" height="54" rx="7"/><text class="lt" x="173" y="139">な</text><text class="rt" x="201" y="139">で</text><text class="p" x="187.0" y="164">て</text>
+<rect class="key" x="219" y="119" width="54" height="54" rx="7"/><text class="lt" x="232" y="139">ゅ</text><text class="rt" x="260" y="139">げ</text><text class="p" x="246.0" y="164">け</text>
+<rect class="key" x="278" y="119" width="54" height="54" rx="7"/><text class="lt" x="291" y="139">も</text><text class="rt" x="319" y="139">ぜ</text><text class="p" x="305.0" y="164">せ</text>
+<rect class="key" x="337" y="119" width="54" height="54" rx="7"/><text class="lt" x="350" y="139">ば</text><text class="rt" x="378" y="139">み</text><text class="p" x="364.0" y="164">は</text>
+<rect class="key" x="396" y="119" width="54" height="54" rx="7"/><text class="lt" x="409" y="139">ど</text><text class="rt" x="437" y="139">お</text><text class="p" x="423.0" y="164">と</text>
+<rect class="key" x="455" y="119" width="54" height="54" rx="7"/><text class="lt" x="468" y="139">ぎ</text><text class="rt" x="496" y="139">の</text><text class="p" x="482.0" y="164">き</text>
+<rect class="key" x="514" y="119" width="54" height="54" rx="7"/><text class="lt" x="527" y="139">ぽ</text><text class="rt" x="555" y="139">ょ</text><text class="p" x="541.0" y="164">い</text>
+<rect class="key" x="573" y="119" width="54" height="54" rx="7"/><text class="rt" x="614" y="139">っ</text><text class="p" x="600.0" y="164">ん</text>
+<rect class="key" x="632" y="119" width="54" height="54" rx="7"/><text class="lt" x="645" y="139">：</text><text class="rt" x="673" y="139">：</text><text class="p" x="659.0" y="164">：</text>
+<rect class="key" x="691" y="119" width="54" height="54" rx="7"/><text class="lt" x="704" y="139">］</text><text class="rt" x="732" y="139">］</text><text class="p" x="718.0" y="164">］</text>
+<rect class="key" x="67" y="178" width="54" height="54" rx="7"/><text class="lt" x="80" y="198">ぅ</text><text class="p" x="94.0" y="223">．</text>
+<rect class="key" x="126" y="178" width="54" height="54" rx="7"/><text class="lt" x="139" y="198">ー</text><text class="rt" x="167" y="198">び</text><text class="p" x="153.0" y="223">ひ</text>
+<rect class="key" x="185" y="178" width="54" height="54" rx="7"/><text class="lt" x="198" y="198">ろ</text><text class="rt" x="226" y="198">ず</text><text class="p" x="212.0" y="223">す</text>
+<rect class="key" x="244" y="178" width="54" height="54" rx="7"/><text class="lt" x="257" y="198">や</text><text class="rt" x="285" y="198">ぶ</text><text class="p" x="271.0" y="223">ふ</text>
+<rect class="key" x="303" y="178" width="54" height="54" rx="7"/><text class="lt" x="316" y="198">ぃ</text><text class="rt" x="344" y="198">べ</text><text class="p" x="330.0" y="223">へ</text>
+<rect class="key" x="362" y="178" width="54" height="54" rx="7"/><text class="lt" x="375" y="198">ぷ</text><text class="rt" x="403" y="198">ぬ</text><text class="p" x="389.0" y="223">め</text>
+<rect class="key" x="421" y="178" width="54" height="54" rx="7"/><text class="lt" x="434" y="198">ぞ</text><text class="rt" x="462" y="198">ゆ</text><text class="p" x="448.0" y="223">そ</text>
+<rect class="key" x="480" y="178" width="54" height="54" rx="7"/><text class="lt" x="493" y="198">ぺ</text><text class="rt" x="521" y="198">む</text><text class="p" x="507.0" y="223">ね</text>
+<rect class="key" x="539" y="178" width="54" height="54" rx="7"/><text class="lt" x="552" y="198">ぼ</text><text class="rt" x="580" y="198">わ</text><text class="p" x="566.0" y="223">ほ</text>
+<rect class="key" x="598" y="178" width="54" height="54" rx="7"/><text class="lt" x="611" y="198">゛</text><text class="rt" x="639" y="198">ぉ</text><text class="p" x="625.0" y="223">・</text>
+<rect class="key" x="657" y="178" width="54" height="54" rx="7"/></svg></div>
+<ul><li>Only 。 and 、 differ from <code>nicola_keytop</code>. Right after the character, awase sends Ctrl+M to commit the conversion (marked +OK in the diagram). It is the same idea as "confirm on punctuation" in Yamabuki, Yamabuki R and DvorakJ.</li><li>Ctrl+M must be assigned to "confirm all" in your IME. It conflicts with apps that use Ctrl+M for something else.</li><li>It uses the keystroke-sequence feature, which is on by default.</li></ul>
+<p><a href="https://github.com/cuzic/awase/blob/main/layout/nicola_kakutei.yab">View the layout file</a></p>
+</div>
+</section>
+<section id="nicola_us">
+<div class="container">
+<h2><code>nicola_us</code></h2>
+<p>US keyboard</p>
+<div class="kb"><svg viewBox="0 0 732 233" role="img" aria-labelledby="k-nicola_us"><title id="k-nicola_us">Diagram of nicola_us</title>
+<rect class="key" x="1" y="1" width="54" height="54" rx="7"/><text class="lt" x="14" y="21">？</text><text class="rt" x="42" y="21">？</text><text class="p" x="28.0" y="46">１</text>
+<rect class="key" x="60" y="1" width="54" height="54" rx="7"/><text class="lt" x="73" y="21">／</text><text class="rt" x="101" y="21">／</text><text class="p" x="87.0" y="46">２</text>
+<rect class="key" x="119" y="1" width="54" height="54" rx="7"/><text class="lt" x="132" y="21">～</text><text class="rt" x="160" y="21">～</text><text class="p" x="146.0" y="46">３</text>
+<rect class="key" x="178" y="1" width="54" height="54" rx="7"/><text class="lt" x="191" y="21">「</text><text class="rt" x="219" y="21">「</text><text class="p" x="205.0" y="46">４</text>
+<rect class="key" x="237" y="1" width="54" height="54" rx="7"/><text class="lt" x="250" y="21">」</text><text class="rt" x="278" y="21">」</text><text class="p" x="264.0" y="46">５</text>
+<rect class="key" x="296" y="1" width="54" height="54" rx="7"/><text class="lt" x="309" y="21">［</text><text class="rt" x="337" y="21">［</text><text class="p" x="323.0" y="46">６</text>
+<rect class="key" x="355" y="1" width="54" height="54" rx="7"/><text class="lt" x="368" y="21">］</text><text class="rt" x="396" y="21">］</text><text class="p" x="382.0" y="46">７</text>
+<rect class="key" x="414" y="1" width="54" height="54" rx="7"/><text class="lt" x="427" y="21">（</text><text class="rt" x="455" y="21">（</text><text class="p" x="441.0" y="46">８</text>
+<rect class="key" x="473" y="1" width="54" height="54" rx="7"/><text class="lt" x="486" y="21">）</text><text class="rt" x="514" y="21">）</text><text class="p" x="500.0" y="46">９</text>
+<rect class="key" x="532" y="1" width="54" height="54" rx="7"/><text class="lt" x="545" y="21">｛</text><text class="rt" x="573" y="21">｛</text><text class="p" x="559.0" y="46">０</text>
+<rect class="key" x="591" y="1" width="54" height="54" rx="7"/><text class="lt" x="604" y="21">｝</text><text class="rt" x="632" y="21">｝</text><text class="p" x="618.0" y="46">－</text>
+<rect class="key diff" x="650" y="1" width="54" height="54" rx="7"/>
+<rect class="key" x="28" y="60" width="54" height="54" rx="7"/><text class="lt" x="41" y="80">ぁ</text><text class="rt" x="69" y="80">゜</text><text class="p" x="55.0" y="105">。</text>
+<rect class="key" x="87" y="60" width="54" height="54" rx="7"/><text class="lt" x="100" y="80">え</text><text class="rt" x="128" y="80">が</text><text class="p" x="114.0" y="105">か</text>
+<rect class="key" x="146" y="60" width="54" height="54" rx="7"/><text class="lt" x="159" y="80">り</text><text class="rt" x="187" y="80">だ</text><text class="p" x="173.0" y="105">た</text>
+<rect class="key" x="205" y="60" width="54" height="54" rx="7"/><text class="lt" x="218" y="80">ゃ</text><text class="rt" x="246" y="80">ご</text><text class="p" x="232.0" y="105">こ</text>
+<rect class="key" x="264" y="60" width="54" height="54" rx="7"/><text class="lt" x="277" y="80">れ</text><text class="rt" x="305" y="80">ざ</text><text class="p" x="291.0" y="105">さ</text>
+<rect class="key" x="323" y="60" width="54" height="54" rx="7"/><text class="lt" x="336" y="80">ぱ</text><text class="rt" x="364" y="80">よ</text><text class="p" x="350.0" y="105">ら</text>
+<rect class="key" x="382" y="60" width="54" height="54" rx="7"/><text class="lt" x="395" y="80">ぢ</text><text class="rt" x="423" y="80">に</text><text class="p" x="409.0" y="105">ち</text>
+<rect class="key" x="441" y="60" width="54" height="54" rx="7"/><text class="lt" x="454" y="80">ぐ</text><text class="rt" x="482" y="80">る</text><text class="p" x="468.0" y="105">く</text>
+<rect class="key" x="500" y="60" width="54" height="54" rx="7"/><text class="lt" x="513" y="80">づ</text><text class="rt" x="541" y="80">ま</text><text class="p" x="527.0" y="105">つ</text>
+<rect class="key" x="559" y="60" width="54" height="54" rx="7"/><text class="lt" x="572" y="80">ぴ</text><text class="rt" x="600" y="80">ぇ</text><text class="p" x="586.0" y="105">，</text>
+<rect class="key diff" x="618" y="60" width="54" height="54" rx="7"/><text class="p" x="645.0" y="105">、</text>
+<rect class="key diff" x="677" y="60" width="54" height="54" rx="7"/>
+<rect class="key" x="42" y="119" width="54" height="54" rx="7"/><text class="lt" x="55" y="139">を</text><text class="rt" x="83" y="139">ゔ</text><text class="p" x="69.0" y="164">う</text>
+<rect class="key" x="101" y="119" width="54" height="54" rx="7"/><text class="lt" x="114" y="139">あ</text><text class="rt" x="142" y="139">じ</text><text class="p" x="128.0" y="164">し</text>
+<rect class="key" x="160" y="119" width="54" height="54" rx="7"/><text class="lt" x="173" y="139">な</text><text class="rt" x="201" y="139">で</text><text class="p" x="187.0" y="164">て</text>
+<rect class="key" x="219" y="119" width="54" height="54" rx="7"/><text class="lt" x="232" y="139">ゅ</text><text class="rt" x="260" y="139">げ</text><text class="p" x="246.0" y="164">け</text>
+<rect class="key" x="278" y="119" width="54" height="54" rx="7"/><text class="lt" x="291" y="139">も</text><text class="rt" x="319" y="139">ぜ</text><text class="p" x="305.0" y="164">せ</text>
+<rect class="key" x="337" y="119" width="54" height="54" rx="7"/><text class="lt" x="350" y="139">ば</text><text class="rt" x="378" y="139">み</text><text class="p" x="364.0" y="164">は</text>
+<rect class="key" x="396" y="119" width="54" height="54" rx="7"/><text class="lt" x="409" y="139">ど</text><text class="rt" x="437" y="139">お</text><text class="p" x="423.0" y="164">と</text>
+<rect class="key" x="455" y="119" width="54" height="54" rx="7"/><text class="lt" x="468" y="139">ぎ</text><text class="rt" x="496" y="139">の</text><text class="p" x="482.0" y="164">き</text>
+<rect class="key" x="514" y="119" width="54" height="54" rx="7"/><text class="lt" x="527" y="139">ぽ</text><text class="rt" x="555" y="139">ょ</text><text class="p" x="541.0" y="164">い</text>
+<rect class="key" x="573" y="119" width="54" height="54" rx="7"/><text class="rt" x="614" y="139">っ</text><text class="p" x="600.0" y="164">ん</text>
+<rect class="key diff" x="632" y="119" width="54" height="54" rx="7"/><text class="lt sp" x="645" y="139">BS</text><text class="rt sp" x="673" y="139">BS</text><text class="p sp" x="659.0" y="164">BS</text>
+<rect class="key" x="67" y="178" width="54" height="54" rx="7"/><text class="lt" x="80" y="198">ぅ</text><text class="p" x="94.0" y="223">．</text>
+<rect class="key" x="126" y="178" width="54" height="54" rx="7"/><text class="lt" x="139" y="198">ー</text><text class="rt" x="167" y="198">び</text><text class="p" x="153.0" y="223">ひ</text>
+<rect class="key" x="185" y="178" width="54" height="54" rx="7"/><text class="lt" x="198" y="198">ろ</text><text class="rt" x="226" y="198">ず</text><text class="p" x="212.0" y="223">す</text>
+<rect class="key" x="244" y="178" width="54" height="54" rx="7"/><text class="lt" x="257" y="198">や</text><text class="rt" x="285" y="198">ぶ</text><text class="p" x="271.0" y="223">ふ</text>
+<rect class="key" x="303" y="178" width="54" height="54" rx="7"/><text class="lt" x="316" y="198">ぃ</text><text class="rt" x="344" y="198">べ</text><text class="p" x="330.0" y="223">へ</text>
+<rect class="key" x="362" y="178" width="54" height="54" rx="7"/><text class="lt" x="375" y="198">ぷ</text><text class="rt" x="403" y="198">ぬ</text><text class="p" x="389.0" y="223">め</text>
+<rect class="key" x="421" y="178" width="54" height="54" rx="7"/><text class="lt" x="434" y="198">ぞ</text><text class="rt" x="462" y="198">ゆ</text><text class="p" x="448.0" y="223">そ</text>
+<rect class="key" x="480" y="178" width="54" height="54" rx="7"/><text class="lt" x="493" y="198">ぺ</text><text class="rt" x="521" y="198">む</text><text class="p" x="507.0" y="223">ね</text>
+<rect class="key" x="539" y="178" width="54" height="54" rx="7"/><text class="lt" x="552" y="198">ぼ</text><text class="rt" x="580" y="198">わ</text><text class="p" x="566.0" y="223">ほ</text>
+<rect class="key" x="598" y="178" width="54" height="54" rx="7"/><text class="lt" x="611" y="198">゛</text><text class="rt" x="639" y="198">ぉ</text><text class="p" x="625.0" y="223">・</text></svg></div>
+<ul><li>This is <code>nicola</code> without the keys that US keyboards do not have. The key to the right of ん is Backspace.</li><li>US keyboards have no Muhenkan or Henkan key. In the settings window, set the left and right Alt keys, or Space, as thumb keys.</li><li>Also switch the keyboard layout in the settings window to US.</li></ul>
+<p><a href="https://github.com/cuzic/awase/blob/main/layout/nicola_us.yab">View the layout file</a></p>
+</div>
+</section>
+<section id="nicola_f">
+<div class="container">
+<h2><code>nicola_f</code></h2>
+<p>Fujitsu thumb-shift keyboard (FKB7628-801 etc.)</p>
+<div class="kb"><svg viewBox="0 0 764 233" role="img" aria-labelledby="k-nicola_f"><title id="k-nicola_f">Diagram of nicola_f</title>
+<rect class="key" x="1" y="1" width="54" height="54" rx="7"/><text class="lt" x="14" y="21">？</text><text class="rt" x="42" y="21">？</text><text class="p" x="28.0" y="46">１</text>
+<rect class="key" x="60" y="1" width="54" height="54" rx="7"/><text class="lt" x="73" y="21">／</text><text class="rt" x="101" y="21">／</text><text class="p" x="87.0" y="46">２</text>
+<rect class="key" x="119" y="1" width="54" height="54" rx="7"/><text class="lt" x="132" y="21">～</text><text class="rt" x="160" y="21">～</text><text class="p" x="146.0" y="46">３</text>
+<rect class="key" x="178" y="1" width="54" height="54" rx="7"/><text class="lt" x="191" y="21">「</text><text class="rt" x="219" y="21">「</text><text class="p" x="205.0" y="46">４</text>
+<rect class="key" x="237" y="1" width="54" height="54" rx="7"/><text class="lt" x="250" y="21">」</text><text class="rt" x="278" y="21">」</text><text class="p" x="264.0" y="46">５</text>
+<rect class="key" x="296" y="1" width="54" height="54" rx="7"/><text class="lt" x="309" y="21">［</text><text class="rt" x="337" y="21">［</text><text class="p" x="323.0" y="46">６</text>
+<rect class="key" x="355" y="1" width="54" height="54" rx="7"/><text class="lt" x="368" y="21">］</text><text class="rt" x="396" y="21">］</text><text class="p" x="382.0" y="46">７</text>
+<rect class="key" x="414" y="1" width="54" height="54" rx="7"/><text class="lt" x="427" y="21">（</text><text class="rt" x="455" y="21">（</text><text class="p" x="441.0" y="46">８</text>
+<rect class="key" x="473" y="1" width="54" height="54" rx="7"/><text class="lt" x="486" y="21">）</text><text class="rt" x="514" y="21">）</text><text class="p" x="500.0" y="46">９</text>
+<rect class="key" x="532" y="1" width="54" height="54" rx="7"/><text class="lt" x="545" y="21">｛</text><text class="rt" x="573" y="21">｛</text><text class="p" x="559.0" y="46">０</text>
+<rect class="key" x="591" y="1" width="54" height="54" rx="7"/><text class="lt" x="604" y="21">｝</text><text class="rt" x="632" y="21">｝</text><text class="p" x="618.0" y="46">－</text>
+<rect class="key" x="650" y="1" width="54" height="54" rx="7"/><text class="lt" x="663" y="21">＾</text><text class="rt" x="691" y="21">＾</text><text class="p" x="677.0" y="46">＾</text>
+<rect class="key" x="709" y="1" width="54" height="54" rx="7"/><text class="lt" x="722" y="21">￥</text><text class="rt" x="750" y="21">￥</text><text class="p" x="736.0" y="46">￥</text>
+<rect class="key" x="28" y="60" width="54" height="54" rx="7"/><text class="lt" x="41" y="80">ぁ</text><text class="rt" x="69" y="80">゜</text><text class="p" x="55.0" y="105">。</text>
+<rect class="key" x="87" y="60" width="54" height="54" rx="7"/><text class="lt" x="100" y="80">え</text><text class="rt" x="128" y="80">が</text><text class="p" x="114.0" y="105">か</text>
+<rect class="key" x="146" y="60" width="54" height="54" rx="7"/><text class="lt" x="159" y="80">り</text><text class="rt" x="187" y="80">だ</text><text class="p" x="173.0" y="105">た</text>
+<rect class="key" x="205" y="60" width="54" height="54" rx="7"/><text class="lt" x="218" y="80">ゃ</text><text class="rt" x="246" y="80">ご</text><text class="p" x="232.0" y="105">こ</text>
+<rect class="key" x="264" y="60" width="54" height="54" rx="7"/><text class="lt" x="277" y="80">れ</text><text class="rt" x="305" y="80">ざ</text><text class="p" x="291.0" y="105">さ</text>
+<rect class="key" x="323" y="60" width="54" height="54" rx="7"/><text class="lt" x="336" y="80">ぱ</text><text class="rt" x="364" y="80">よ</text><text class="p" x="350.0" y="105">ら</text>
+<rect class="key" x="382" y="60" width="54" height="54" rx="7"/><text class="lt" x="395" y="80">ぢ</text><text class="rt" x="423" y="80">に</text><text class="p" x="409.0" y="105">ち</text>
+<rect class="key" x="441" y="60" width="54" height="54" rx="7"/><text class="lt" x="454" y="80">ぐ</text><text class="rt" x="482" y="80">る</text><text class="p" x="468.0" y="105">く</text>
+<rect class="key" x="500" y="60" width="54" height="54" rx="7"/><text class="lt" x="513" y="80">づ</text><text class="rt" x="541" y="80">ま</text><text class="p" x="527.0" y="105">つ</text>
+<rect class="key" x="559" y="60" width="54" height="54" rx="7"/><text class="lt" x="572" y="80">ぴ</text><text class="rt" x="600" y="80">ぇ</text><text class="p" x="586.0" y="105">，</text>
+<rect class="key" x="618" y="60" width="54" height="54" rx="7"/><text class="lt" x="631" y="80">＠</text><text class="rt" x="659" y="80">＠</text><text class="p" x="645.0" y="105">、</text>
+<rect class="key" x="677" y="60" width="54" height="54" rx="7"/><text class="lt" x="690" y="80">［</text><text class="rt" x="718" y="80">［</text><text class="p" x="704.0" y="105">［</text>
+<rect class="key" x="42" y="119" width="54" height="54" rx="7"/><text class="lt" x="55" y="139">を</text><text class="rt" x="83" y="139">ゔ</text><text class="p" x="69.0" y="164">う</text>
+<rect class="key" x="101" y="119" width="54" height="54" rx="7"/><text class="lt" x="114" y="139">あ</text><text class="rt" x="142" y="139">じ</text><text class="p" x="128.0" y="164">し</text>
+<rect class="key" x="160" y="119" width="54" height="54" rx="7"/><text class="lt" x="173" y="139">な</text><text class="rt" x="201" y="139">で</text><text class="p" x="187.0" y="164">て</text>
+<rect class="key" x="219" y="119" width="54" height="54" rx="7"/><text class="lt" x="232" y="139">ゅ</text><text class="rt" x="260" y="139">げ</text><text class="p" x="246.0" y="164">け</text>
+<rect class="key" x="278" y="119" width="54" height="54" rx="7"/><text class="lt" x="291" y="139">も</text><text class="rt" x="319" y="139">ぜ</text><text class="p" x="305.0" y="164">せ</text>
+<rect class="key" x="337" y="119" width="54" height="54" rx="7"/><text class="lt" x="350" y="139">ば</text><text class="rt" x="378" y="139">み</text><text class="p" x="364.0" y="164">は</text>
+<rect class="key" x="396" y="119" width="54" height="54" rx="7"/><text class="lt" x="409" y="139">ど</text><text class="rt" x="437" y="139">お</text><text class="p" x="423.0" y="164">と</text>
+<rect class="key" x="455" y="119" width="54" height="54" rx="7"/><text class="lt" x="468" y="139">ぎ</text><text class="rt" x="496" y="139">の</text><text class="p" x="482.0" y="164">き</text>
+<rect class="key" x="514" y="119" width="54" height="54" rx="7"/><text class="lt" x="527" y="139">ぽ</text><text class="rt" x="555" y="139">ょ</text><text class="p" x="541.0" y="164">い</text>
+<rect class="key" x="573" y="119" width="54" height="54" rx="7"/><text class="rt" x="614" y="139">っ</text><text class="p" x="600.0" y="164">ん</text>
+<rect class="key diff" x="632" y="119" width="54" height="54" rx="7"/>
+<rect class="key diff" x="691" y="119" width="54" height="54" rx="7"/>
+<rect class="key" x="67" y="178" width="54" height="54" rx="7"/><text class="lt" x="80" y="198">ぅ</text><text class="p" x="94.0" y="223">．</text>
+<rect class="key" x="126" y="178" width="54" height="54" rx="7"/><text class="lt" x="139" y="198">ー</text><text class="rt" x="167" y="198">び</text><text class="p" x="153.0" y="223">ひ</text>
+<rect class="key" x="185" y="178" width="54" height="54" rx="7"/><text class="lt" x="198" y="198">ろ</text><text class="rt" x="226" y="198">ず</text><text class="p" x="212.0" y="223">す</text>
+<rect class="key" x="244" y="178" width="54" height="54" rx="7"/><text class="lt" x="257" y="198">や</text><text class="rt" x="285" y="198">ぶ</text><text class="p" x="271.0" y="223">ふ</text>
+<rect class="key" x="303" y="178" width="54" height="54" rx="7"/><text class="lt" x="316" y="198">ぃ</text><text class="rt" x="344" y="198">べ</text><text class="p" x="330.0" y="223">へ</text>
+<rect class="key" x="362" y="178" width="54" height="54" rx="7"/><text class="lt" x="375" y="198">ぷ</text><text class="rt" x="403" y="198">ぬ</text><text class="p" x="389.0" y="223">め</text>
+<rect class="key" x="421" y="178" width="54" height="54" rx="7"/><text class="lt" x="434" y="198">ぞ</text><text class="rt" x="462" y="198">ゆ</text><text class="p" x="448.0" y="223">そ</text>
+<rect class="key" x="480" y="178" width="54" height="54" rx="7"/><text class="lt" x="493" y="198">ぺ</text><text class="rt" x="521" y="198">む</text><text class="p" x="507.0" y="223">ね</text>
+<rect class="key" x="539" y="178" width="54" height="54" rx="7"/><text class="lt" x="552" y="198">ぼ</text><text class="rt" x="580" y="198">わ</text><text class="p" x="566.0" y="223">ほ</text>
+<rect class="key" x="598" y="178" width="54" height="54" rx="7"/><text class="lt" x="611" y="198">゛</text><text class="rt" x="639" y="198">ぉ</text><text class="p" x="625.0" y="223">・</text>
+<rect class="key" x="657" y="178" width="54" height="54" rx="7"/></svg></div>
+<ul><li>For models with dedicated 後退 (Backspace) and 取消 (Cancel) keys to the right of ん. Those two already work as Backspace and Esc, so the layout leaves them unassigned.</li><li>The right-edge symbols (＾ ￥ ［) have not been confirmed on a real keyboard.</li><li>Leave the keyboard layout setting on JIS.</li></ul>
+<p><a href="https://github.com/cuzic/awase/blob/main/layout/nicola_f.yab">View the layout file</a></p>
+</div>
+</section>
+<section id="nicola_kb232">
+<div class="container">
+<h2><code>nicola_kb232</code></h2>
+<p>Fujitsu FMV-KB232</p>
+<div class="kb"><svg viewBox="0 0 764 233" role="img" aria-labelledby="k-nicola_kb232"><title id="k-nicola_kb232">Diagram of nicola_kb232</title>
+<rect class="key" x="1" y="1" width="54" height="54" rx="7"/><text class="lt" x="14" y="21">？</text><text class="rt" x="42" y="21">？</text><text class="p" x="28.0" y="46">１</text>
+<rect class="key" x="60" y="1" width="54" height="54" rx="7"/><text class="lt" x="73" y="21">／</text><text class="rt" x="101" y="21">／</text><text class="p" x="87.0" y="46">２</text>
+<rect class="key" x="119" y="1" width="54" height="54" rx="7"/><text class="lt" x="132" y="21">～</text><text class="rt" x="160" y="21">～</text><text class="p" x="146.0" y="46">３</text>
+<rect class="key" x="178" y="1" width="54" height="54" rx="7"/><text class="lt" x="191" y="21">「</text><text class="rt" x="219" y="21">「</text><text class="p" x="205.0" y="46">４</text>
+<rect class="key" x="237" y="1" width="54" height="54" rx="7"/><text class="lt" x="250" y="21">」</text><text class="rt" x="278" y="21">」</text><text class="p" x="264.0" y="46">５</text>
+<rect class="key" x="296" y="1" width="54" height="54" rx="7"/><text class="lt" x="309" y="21">［</text><text class="rt" x="337" y="21">［</text><text class="p" x="323.0" y="46">６</text>
+<rect class="key" x="355" y="1" width="54" height="54" rx="7"/><text class="lt" x="368" y="21">］</text><text class="rt" x="396" y="21">］</text><text class="p" x="382.0" y="46">７</text>
+<rect class="key" x="414" y="1" width="54" height="54" rx="7"/><text class="lt" x="427" y="21">（</text><text class="rt" x="455" y="21">（</text><text class="p" x="441.0" y="46">８</text>
+<rect class="key" x="473" y="1" width="54" height="54" rx="7"/><text class="lt" x="486" y="21">）</text><text class="rt" x="514" y="21">）</text><text class="p" x="500.0" y="46">９</text>
+<rect class="key diff" x="532" y="1" width="54" height="54" rx="7"/><text class="lt" x="545" y="21">『</text><text class="rt" x="573" y="21">『</text><text class="p" x="559.0" y="46">０</text>
+<rect class="key diff" x="591" y="1" width="54" height="54" rx="7"/><text class="lt" x="604" y="21">』</text><text class="rt" x="632" y="21">』</text><text class="p" x="618.0" y="46">－</text>
+<rect class="key diff" x="650" y="1" width="54" height="54" rx="7"/>
+<rect class="key diff" x="709" y="1" width="54" height="54" rx="7"/><text class="p" x="736.0" y="46">￥</text>
+<rect class="key" x="28" y="60" width="54" height="54" rx="7"/><text class="lt" x="41" y="80">ぁ</text><text class="rt" x="69" y="80">゜</text><text class="p" x="55.0" y="105">。</text>
+<rect class="key" x="87" y="60" width="54" height="54" rx="7"/><text class="lt" x="100" y="80">え</text><text class="rt" x="128" y="80">が</text><text class="p" x="114.0" y="105">か</text>
+<rect class="key" x="146" y="60" width="54" height="54" rx="7"/><text class="lt" x="159" y="80">り</text><text class="rt" x="187" y="80">だ</text><text class="p" x="173.0" y="105">た</text>
+<rect class="key" x="205" y="60" width="54" height="54" rx="7"/><text class="lt" x="218" y="80">ゃ</text><text class="rt" x="246" y="80">ご</text><text class="p" x="232.0" y="105">こ</text>
+<rect class="key" x="264" y="60" width="54" height="54" rx="7"/><text class="lt" x="277" y="80">れ</text><text class="rt" x="305" y="80">ざ</text><text class="p" x="291.0" y="105">さ</text>
+<rect class="key" x="323" y="60" width="54" height="54" rx="7"/><text class="lt" x="336" y="80">ぱ</text><text class="rt" x="364" y="80">よ</text><text class="p" x="350.0" y="105">ら</text>
+<rect class="key" x="382" y="60" width="54" height="54" rx="7"/><text class="lt" x="395" y="80">ぢ</text><text class="rt" x="423" y="80">に</text><text class="p" x="409.0" y="105">ち</text>
+<rect class="key" x="441" y="60" width="54" height="54" rx="7"/><text class="lt" x="454" y="80">ぐ</text><text class="rt" x="482" y="80">る</text><text class="p" x="468.0" y="105">く</text>
+<rect class="key" x="500" y="60" width="54" height="54" rx="7"/><text class="lt" x="513" y="80">づ</text><text class="rt" x="541" y="80">ま</text><text class="p" x="527.0" y="105">つ</text>
+<rect class="key" x="559" y="60" width="54" height="54" rx="7"/><text class="lt" x="572" y="80">ぴ</text><text class="rt" x="600" y="80">ぇ</text><text class="p" x="586.0" y="105">，</text>
+<rect class="key diff" x="618" y="60" width="54" height="54" rx="7"/><text class="p" x="645.0" y="105">＠</text>
+<rect class="key diff" x="677" y="60" width="54" height="54" rx="7"/><text class="lt" x="690" y="80">゛</text><text class="rt" x="718" y="80">゜</text><text class="p" x="704.0" y="105">［</text>
+<rect class="key" x="42" y="119" width="54" height="54" rx="7"/><text class="lt" x="55" y="139">を</text><text class="rt" x="83" y="139">ゔ</text><text class="p" x="69.0" y="164">う</text>
+<rect class="key" x="101" y="119" width="54" height="54" rx="7"/><text class="lt" x="114" y="139">あ</text><text class="rt" x="142" y="139">じ</text><text class="p" x="128.0" y="164">し</text>
+<rect class="key" x="160" y="119" width="54" height="54" rx="7"/><text class="lt" x="173" y="139">な</text><text class="rt" x="201" y="139">で</text><text class="p" x="187.0" y="164">て</text>
+<rect class="key" x="219" y="119" width="54" height="54" rx="7"/><text class="lt" x="232" y="139">ゅ</text><text class="rt" x="260" y="139">げ</text><text class="p" x="246.0" y="164">け</text>
+<rect class="key" x="278" y="119" width="54" height="54" rx="7"/><text class="lt" x="291" y="139">も</text><text class="rt" x="319" y="139">ぜ</text><text class="p" x="305.0" y="164">せ</text>
+<rect class="key" x="337" y="119" width="54" height="54" rx="7"/><text class="lt" x="350" y="139">ば</text><text class="rt" x="378" y="139">み</text><text class="p" x="364.0" y="164">は</text>
+<rect class="key" x="396" y="119" width="54" height="54" rx="7"/><text class="lt" x="409" y="139">ど</text><text class="rt" x="437" y="139">お</text><text class="p" x="423.0" y="164">と</text>
+<rect class="key" x="455" y="119" width="54" height="54" rx="7"/><text class="lt" x="468" y="139">ぎ</text><text class="rt" x="496" y="139">の</text><text class="p" x="482.0" y="164">き</text>
+<rect class="key" x="514" y="119" width="54" height="54" rx="7"/><text class="lt" x="527" y="139">ぽ</text><text class="rt" x="555" y="139">ょ</text><text class="p" x="541.0" y="164">い</text>
+<rect class="key" x="573" y="119" width="54" height="54" rx="7"/><text class="rt" x="614" y="139">っ</text><text class="p" x="600.0" y="164">ん</text>
+<rect class="key diff" x="632" y="119" width="54" height="54" rx="7"/><text class="p" x="659.0" y="164">、</text>
+<rect class="key diff" x="691" y="119" width="54" height="54" rx="7"/><text class="p" x="718.0" y="164">］</text>
+<rect class="key" x="67" y="178" width="54" height="54" rx="7"/><text class="lt" x="80" y="198">ぅ</text><text class="p" x="94.0" y="223">．</text>
+<rect class="key" x="126" y="178" width="54" height="54" rx="7"/><text class="lt" x="139" y="198">ー</text><text class="rt" x="167" y="198">び</text><text class="p" x="153.0" y="223">ひ</text>
+<rect class="key" x="185" y="178" width="54" height="54" rx="7"/><text class="lt" x="198" y="198">ろ</text><text class="rt" x="226" y="198">ず</text><text class="p" x="212.0" y="223">す</text>
+<rect class="key" x="244" y="178" width="54" height="54" rx="7"/><text class="lt" x="257" y="198">や</text><text class="rt" x="285" y="198">ぶ</text><text class="p" x="271.0" y="223">ふ</text>
+<rect class="key" x="303" y="178" width="54" height="54" rx="7"/><text class="lt" x="316" y="198">ぃ</text><text class="rt" x="344" y="198">べ</text><text class="p" x="330.0" y="223">へ</text>
+<rect class="key" x="362" y="178" width="54" height="54" rx="7"/><text class="lt" x="375" y="198">ぷ</text><text class="rt" x="403" y="198">ぬ</text><text class="p" x="389.0" y="223">め</text>
+<rect class="key" x="421" y="178" width="54" height="54" rx="7"/><text class="lt" x="434" y="198">ぞ</text><text class="rt" x="462" y="198">ゆ</text><text class="p" x="448.0" y="223">そ</text>
+<rect class="key" x="480" y="178" width="54" height="54" rx="7"/><text class="lt" x="493" y="198">ぺ</text><text class="rt" x="521" y="198">む</text><text class="p" x="507.0" y="223">ね</text>
+<rect class="key" x="539" y="178" width="54" height="54" rx="7"/><text class="lt" x="552" y="198">ぼ</text><text class="rt" x="580" y="198">わ</text><text class="p" x="566.0" y="223">ほ</text>
+<rect class="key" x="598" y="178" width="54" height="54" rx="7"/><text class="lt" x="611" y="198">゛</text><text class="rt" x="639" y="198">ぉ</text><text class="p" x="625.0" y="223">・</text>
+<rect class="key diff" x="657" y="178" width="54" height="54" rx="7"/><text class="p" x="684.0" y="223">￥</text></svg></div>
+<ul><li>Symbols are in different places from other models; for example, 、 is to the right of ん.</li><li>This layout was provided by one user from their own keyboard, so symbols may not match on other units or models.</li><li>Leave the keyboard layout setting on JIS.</li></ul>
+<p><a href="https://github.com/cuzic/awase/blob/main/layout/nicola_kb232.yab">View the layout file</a></p>
+</div>
+</section>
+<section id="pinky"><div class="container"><h2>Little-finger shift (Shift key) face</h2><p>This is the same in the five layouts for JIS keyboards. <code>nicola_us</code> is the same except for the right-edge keys that US keyboards do not have.</p>
+<div class="kb"><svg viewBox="0 0 764 233" role="img" aria-labelledby="k-nicola_keytop-pinky"><title id="k-nicola_keytop-pinky">Diagram of the little-finger shift face</title>
+<rect class="key" x="1" y="1" width="54" height="54" rx="7"/><text class="p" x="28.0" y="36">！</text>
+<rect class="key" x="60" y="1" width="54" height="54" rx="7"/><text class="p" x="87.0" y="36">＂</text>
+<rect class="key" x="119" y="1" width="54" height="54" rx="7"/><text class="p" x="146.0" y="36">＃</text>
+<rect class="key" x="178" y="1" width="54" height="54" rx="7"/><text class="p" x="205.0" y="36">＄</text>
+<rect class="key" x="237" y="1" width="54" height="54" rx="7"/><text class="p" x="264.0" y="36">％</text>
+<rect class="key" x="296" y="1" width="54" height="54" rx="7"/><text class="p" x="323.0" y="36">＆</text>
+<rect class="key" x="355" y="1" width="54" height="54" rx="7"/><text class="p" x="382.0" y="36">＇</text>
+<rect class="key" x="414" y="1" width="54" height="54" rx="7"/><text class="p" x="441.0" y="36">（</text>
+<rect class="key" x="473" y="1" width="54" height="54" rx="7"/><text class="p" x="500.0" y="36">）</text>
+<rect class="key" x="532" y="1" width="54" height="54" rx="7"/><text class="p" x="559.0" y="36">：</text>
+<rect class="key" x="591" y="1" width="54" height="54" rx="7"/><text class="p" x="618.0" y="36">＝</text>
+<rect class="key" x="650" y="1" width="54" height="54" rx="7"/><text class="p" x="677.0" y="36">～</text>
+<rect class="key" x="709" y="1" width="54" height="54" rx="7"/><text class="p" x="736.0" y="36">｜</text>
+<rect class="key" x="28" y="60" width="54" height="54" rx="7"/><text class="p" x="55.0" y="95">Ｑ</text>
+<rect class="key" x="87" y="60" width="54" height="54" rx="7"/><text class="p" x="114.0" y="95">Ｗ</text>
+<rect class="key" x="146" y="60" width="54" height="54" rx="7"/><text class="p" x="173.0" y="95">Ｅ</text>
+<rect class="key" x="205" y="60" width="54" height="54" rx="7"/><text class="p" x="232.0" y="95">Ｒ</text>
+<rect class="key" x="264" y="60" width="54" height="54" rx="7"/><text class="p" x="291.0" y="95">Ｔ</text>
+<rect class="key" x="323" y="60" width="54" height="54" rx="7"/><text class="p" x="350.0" y="95">Ｙ</text>
+<rect class="key" x="382" y="60" width="54" height="54" rx="7"/><text class="p" x="409.0" y="95">Ｕ</text>
+<rect class="key" x="441" y="60" width="54" height="54" rx="7"/><text class="p" x="468.0" y="95">Ｉ</text>
+<rect class="key" x="500" y="60" width="54" height="54" rx="7"/><text class="p" x="527.0" y="95">Ｏ</text>
+<rect class="key" x="559" y="60" width="54" height="54" rx="7"/><text class="p" x="586.0" y="95">Ｐ</text>
+<rect class="key" x="618" y="60" width="54" height="54" rx="7"/><text class="p" x="645.0" y="95">＇</text>
+<rect class="key" x="677" y="60" width="54" height="54" rx="7"/><text class="p" x="704.0" y="95">｛</text>
+<rect class="key" x="42" y="119" width="54" height="54" rx="7"/><text class="p" x="69.0" y="154">Ａ</text>
+<rect class="key" x="101" y="119" width="54" height="54" rx="7"/><text class="p" x="128.0" y="154">Ｓ</text>
+<rect class="key" x="160" y="119" width="54" height="54" rx="7"/><text class="p" x="187.0" y="154">Ｄ</text>
+<rect class="key" x="219" y="119" width="54" height="54" rx="7"/><text class="p" x="246.0" y="154">Ｆ</text>
+<rect class="key" x="278" y="119" width="54" height="54" rx="7"/><text class="p" x="305.0" y="154">Ｇ</text>
+<rect class="key" x="337" y="119" width="54" height="54" rx="7"/><text class="p" x="364.0" y="154">Ｈ</text>
+<rect class="key" x="396" y="119" width="54" height="54" rx="7"/><text class="p" x="423.0" y="154">Ｊ</text>
+<rect class="key" x="455" y="119" width="54" height="54" rx="7"/><text class="p" x="482.0" y="154">Ｋ</text>
+<rect class="key" x="514" y="119" width="54" height="54" rx="7"/><text class="p" x="541.0" y="154">Ｌ</text>
+<rect class="key" x="573" y="119" width="54" height="54" rx="7"/><text class="p" x="600.0" y="154">＋</text>
+<rect class="key" x="632" y="119" width="54" height="54" rx="7"/><text class="p" x="659.0" y="154">＊</text>
+<rect class="key" x="691" y="119" width="54" height="54" rx="7"/><text class="p" x="718.0" y="154">｝</text>
+<rect class="key" x="67" y="178" width="54" height="54" rx="7"/><text class="p" x="94.0" y="213">Ｚ</text>
+<rect class="key" x="126" y="178" width="54" height="54" rx="7"/><text class="p" x="153.0" y="213">Ｘ</text>
+<rect class="key" x="185" y="178" width="54" height="54" rx="7"/><text class="p" x="212.0" y="213">Ｃ</text>
+<rect class="key" x="244" y="178" width="54" height="54" rx="7"/><text class="p" x="271.0" y="213">Ｖ</text>
+<rect class="key" x="303" y="178" width="54" height="54" rx="7"/><text class="p" x="330.0" y="213">Ｂ</text>
+<rect class="key" x="362" y="178" width="54" height="54" rx="7"/><text class="p" x="389.0" y="213">Ｎ</text>
+<rect class="key" x="421" y="178" width="54" height="54" rx="7"/><text class="p" x="448.0" y="213">Ｍ</text>
+<rect class="key" x="480" y="178" width="54" height="54" rx="7"/><text class="p" x="507.0" y="213">＜</text>
+<rect class="key" x="539" y="178" width="54" height="54" rx="7"/><text class="p" x="566.0" y="213">＞</text>
+<rect class="key" x="598" y="178" width="54" height="54" rx="7"/><text class="p" x="625.0" y="213">？</text>
+<rect class="key" x="657" y="178" width="54" height="54" rx="7"/><text class="p" x="684.0" y="213">＿</text></svg></div></div></section>
+<section id="switch"><div class="container"><h2>How to switch</h2><ul><li>In the settings window, choose the layout on the General Settings tab and press Apply.</li><li>You can also choose it from the tray icon's right-click menu.</li><li>To change a layout yourself, use the Layout Editor tab in the settings window (<a href="usage.en.html#settings">Usage</a>).</li></ul><p>Updating awase does not change the layout you have chosen. If you use <code>nicola</code>, the former default, switch to <code>nicola_keytop</code> yourself if you want it.</p></div></section>
+<footer><p><a href="index.en.html">Home</a> | <a href="https://github.com/cuzic/awase">GitHub</a></p><p>License: MIT / Apache 2.0</p></footer>
+</body>
+</html>

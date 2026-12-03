@@ -237,70 +237,6 @@ code,.code-block{
   .cat-thumb{background:#431407;color:#fdba74}
 }
 
-/* Keyboard layout diagram */
-.kbd-tabs{display:flex;gap:0.4rem;margin-bottom:1rem;flex-wrap:wrap}
-.kbd-tab{
-  font-size:0.88rem;
-  font-weight:600;
-  padding:0.45rem 0.9rem;
-  border-radius:8px;
-  border:1px solid var(--border);
-  background:var(--bg);
-  color:var(--text-secondary);
-  cursor:pointer;
-  font-family:inherit;
-}
-.kbd-tab:hover{color:var(--text)}
-.kbd-tab.active{background:var(--accent);border-color:var(--accent);color:#fff}
-
-.kbd-legend{display:flex;flex-wrap:wrap;gap:1.1rem;margin-bottom:1.3rem;font-size:0.82rem;color:var(--text-secondary)}
-.kbd-legend-item{display:flex;align-items:center;gap:0.4rem}
-.kbd-swatch{width:14px;height:14px;border-radius:3px;display:inline-block;border:1.5px solid var(--border)}
-.kbd-swatch.k{background:#dbeafe;border-color:#bfdbfe}
-.kbd-swatch.l{background:var(--bg)}
-.kbd-swatch.s{background:var(--bg-alt)}
-.kbd-swatch.e{background:transparent;border-style:dashed}
-@media(prefers-color-scheme:dark){
-  .kbd-swatch.k{background:#1e3a5f;border-color:#1e40af}
-}
-
-.kbd-wrap{overflow-x:auto;padding-bottom:0.5rem}
-.kbd-grid{display:flex;flex-direction:column;gap:6px;width:max-content;padding:0.2rem 0.1rem}
-.kbd-row{display:flex;gap:6px}
-.kbd-row.r1{margin-left:23px}
-.kbd-row.r2{margin-left:36px}
-.kbd-row.r3{margin-left:54px}
-.kbd-key{
-  width:46px;
-  height:46px;
-  border-radius:8px;
-  border:1.5px solid var(--border);
-  display:flex;
-  align-items:center;
-  justify-content:center;
-  font-size:1.05rem;
-  font-weight:600;
-  color:var(--text);
-  background:var(--bg);
-  box-shadow:0 1px 0 var(--border);
-  user-select:none;
-  flex:none;
-}
-.kbd-key.k{background:#dbeafe;border-color:#bfdbfe;color:#1d4ed8}
-.kbd-key.s{background:var(--bg-alt);font-size:0.7rem;color:var(--text-secondary)}
-.kbd-key.e{background:transparent;border-style:dashed;box-shadow:none}
-@media(prefers-color-scheme:dark){
-  .kbd-key.k{background:#1e3a5f;border-color:#1e40af;color:#93c5fd}
-  .kbd-key.s{color:var(--text-secondary)}
-}
-@media(max-width:640px){
-  .kbd-key{width:36px;height:36px;font-size:0.85rem}
-  .kbd-key.s{font-size:0.62rem}
-  .kbd-row.r1{margin-left:18px}
-  .kbd-row.r2{margin-left:28px}
-  .kbd-row.r3{margin-left:42px}
-}
-
 /* Footer */
 footer{
   text-align:center;
@@ -319,6 +255,22 @@ footer p{margin-bottom:0.3rem}
   section{padding:2.5rem 0}
   .sc-table thead th:last-child,.sc-table tbody td:last-child{display:none}
 }
+
+/* Figures and screenshots */
+:root{--bad:#B91C1C;--good:#15803D;--soft:#DBEAFE;--line:#64748B}
+@media(prefers-color-scheme:dark){:root{--bad:#FCA5A5;--good:#86EFAC;--soft:#1E3A5F;--line:#94A3B8;--accent:#60A5FA}}
+.site-nav,.site-nav>div{flex-wrap:wrap}.site-nav a,.site-nav span{white-space:nowrap}
+figure{margin:1.2rem 0}
+figcaption{font-size:.85rem;color:var(--text-secondary);margin-top:.5rem}
+.shot img{display:block;width:100%;max-width:640px;height:auto;border:1px solid var(--border);border-radius:6px}
+.dia svg{display:block;width:100%;max-width:520px;height:auto}
+.dia text{font-family:system-ui,-apple-system,"Noto Sans JP",sans-serif;font-size:15px;fill:var(--text)}
+.dia .m{text-anchor:middle} .dia .s{font-size:13px;fill:var(--text-secondary)} .dia .b{font-weight:700}
+.dia .box{fill:var(--bg);stroke:var(--line);stroke-width:1.5} .dia .hot{fill:var(--soft);stroke:var(--accent);stroke-width:2}
+.dia .good{fill:none;stroke:var(--good);stroke-width:2.5} .dia .ln{fill:none;stroke:var(--line);stroke-width:2} .dia .ah{fill:var(--line)}
+.toc{display:flex;flex-wrap:wrap;gap:.5rem .6rem;justify-content:center;margin-top:1.4rem}
+.toc a{border:1px solid var(--border);background:var(--bg);border-radius:999px;padding:.3rem .9rem;font-size:.88rem}
+section[id],.card[id]{scroll-margin-top:4rem}
 </style>
 </head>
 <body>
@@ -329,6 +281,7 @@ footer p{margin-bottom:0.3rem}
     <span class="brand">awase（合わせ）</span>
     <a href="index.html">トップ</a>
     <a href="usage.html" class="active">使い方</a>
+    <a href="layouts.html">配列</a>
     <a href="internals.html">内部動作</a>
     <a href="changelog.html">更新履歴</a>
     <a href="https://github.com/cuzic/awase">GitHub</a>
@@ -340,7 +293,24 @@ footer p{margin-bottom:0.3rem}
 <div class="page-header">
   <h1>使い方</h1>
   <p>キーボードショートカット・トレイ操作・配列切り替え・設定ファイル・ログのリファレンス</p>
+<div class="toc"><a href="#setup">初めて使う</a><a href="#trouble">困ったとき</a><a href="#shortcuts">ショートカット</a><a href="#tray">トレイ</a><a href="#settings">設定画面</a><a href="#config">config.toml</a><a href="#layouts">配列</a><a href="#faq">FAQ</a></div>
 </div>
+
+<!-- 困ったとき -->
+<section id="trouble">
+  <div class="container">
+    <h2 class="section-title">困ったとき</h2>
+    <p class="section-lead">症状から、最初に試すことを探せます。</p>
+    <div class="card">
+      <h3>症状から探す</h3>
+      <figure class="dia"><svg viewBox="0 0 440 400" role="img" aria-labelledby="t1t t1d"><title id="t1t">症状ごとの最初の対処</title><desc id="t1d">ローマ字のまま出るなら Ctrl+変換、とがからになるならローマ字入力に戻す、同時打鍵が外れるなら閾値を上げる、全部おかしいならトレイの状態をリセット、特定のアプリだけなら アプリ無効化か不具合報告。</desc><defs><marker id="t1a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="ah" d="M0,0L10,5L0,10z"/></marker></defs><text class="b" x="10" y="22">症状</text><text class="b" x="226" y="22">最初に試すこと</text><rect class="box" x="10" y="40" width="184" height="60" rx="8"/><text x="20" y="66">ローマ字のまま出る</text><text class="s" x="20" y="87">ON/OFF がずれた</text><path class="ln" d="M194,70H224" marker-end="url(#t1a)"/><rect class="hot" x="226" y="40" width="204" height="60" rx="8"/><text class="b" x="236" y="66">Ctrl+変換</text><text class="s" x="236" y="87">IME を ON・かなにそろえる</text><rect class="box" x="10" y="112" width="184" height="60" rx="8"/><text x="20" y="138">「と」が「から」になる</text><text class="s" x="20" y="159">規則的に化ける</text><path class="ln" d="M194,142H224" marker-end="url(#t1a)"/><rect class="hot" x="226" y="112" width="204" height="60" rx="8"/><text class="b" x="236" y="138">ローマ字入力に戻す</text><text class="s" x="236" y="159">IME の設定を確認</text><rect class="box" x="10" y="184" width="184" height="60" rx="8"/><text x="20" y="210">同時打鍵が外れる</text><text class="s" x="20" y="231">「れ」などが出にくい</text><path class="ln" d="M194,214H224" marker-end="url(#t1a)"/><rect class="hot" x="226" y="184" width="204" height="60" rx="8"/><text class="b" x="236" y="210">閾値を少し上げる</text><text class="s" x="236" y="231">全般設定タブ</text><rect class="box" x="10" y="256" width="184" height="60" rx="8"/><text x="20" y="282">全部おかしい</text><text class="s" x="20" y="303">Shift が押しっぱなし等</text><path class="ln" d="M194,286H224" marker-end="url(#t1a)"/><rect class="hot" x="226" y="256" width="204" height="60" rx="8"/><text class="b" x="236" y="282">状態をリセット</text><text class="s" x="236" y="303">トレイの右クリックメニュー</text><rect class="box" x="10" y="328" width="184" height="60" rx="8"/><text x="20" y="354">特定のアプリだけ変</text><text class="s" x="20" y="375">ほかでは問題ない</text><path class="ln" d="M194,358H224" marker-end="url(#t1a)"/><rect class="hot" x="226" y="328" width="204" height="60" rx="8"/><text class="b" x="236" y="354">そのアプリで無効にする</text><text class="s" x="236" y="375">アプリ無効化タブ</text></svg><figcaption>くわしい説明は、<a href="#faq">よくある質問</a>と<a href="#disable-apps">アプリ無効化タブ</a>にあります。</figcaption></figure>
+    </div>
+    <div class="card">
+      <h3>それでも戻らないとき</h3>
+      <figure class="dia"><svg viewBox="0 0 440 328" role="img" aria-labelledby="t2t t2d"><title id="t2t">入力を元に戻す手順</title><desc id="t2d">Ctrl+変換を押し、だめならトレイの状態をリセット、次に再起動、最後に不具合を報告する。</desc><defs><marker id="t2a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="ah" d="M0,0L10,5L0,10z"/></marker></defs><rect class="hot" x="10" y="8" width="420" height="60" rx="8"/><text class="b" x="26" y="34">1. Ctrl+変換 を押す</text><text class="s" x="26" y="55">未確定の文字があるときは、続けて 2 回</text><path class="ln" d="M220,68V90" marker-end="url(#t2a)"/><rect class="box" x="10" y="92" width="420" height="60" rx="8"/><text class="b" x="26" y="118">2. トレイの「状態をリセット」</text><text class="s" x="26" y="139">未確定の文字は取り消されます</text><path class="ln" d="M220,152V174" marker-end="url(#t2a)"/><rect class="box" x="10" y="176" width="420" height="60" rx="8"/><text class="b" x="26" y="202">3. トレイの「再起動」</text><text class="s" x="26" y="223">awase を起動し直します</text><path class="ln" d="M220,236V258" marker-end="url(#t2a)"/><rect class="box" x="10" y="260" width="420" height="60" rx="8"/><text class="b" x="26" y="286">4. トレイの「不具合を報告...」</text><text class="s" x="26" y="307">送る内容は事前に確認・編集できます</text></svg><figcaption>ふだんは 1 で戻ります。反対に IME を OFF にそろえたいときは Ctrl+無変換 です。MS-IME と Chrome の組み合わせなど、<a href="#faq-sync">効かない場合</a>もあります。</figcaption></figure>
+    </div>
+  </div>
+</section>
 
 <!-- 入力モードの仕組み -->
 <section>
@@ -382,25 +352,11 @@ footer p{margin-bottom:0.3rem}
 </section>
 
 <!-- 配列図 -->
-<section>
+<section id="layouts">
   <div class="container">
-    <h2 class="section-title">NICOLA 標準配列図</h2>
-    <p class="section-lead">同梱のデフォルト配列（JIS版 <code>layout/nicola.yab</code> / US版 <code>layout/nicola_us.yab</code>）が、どのキーでどの文字を出力するかの一覧です。通常面は単独打鍵、他の3面は無変換・変換キー（親指シフト）または小指シフトキーとの同時打鍵で入力します。</p>
-
-    <div class="kbd-tabs" id="kbd-model-tabs" role="tablist"></div>
-    <div class="kbd-tabs" id="kbd-tabs" role="tablist"></div>
-
-    <div class="kbd-legend">
-      <span class="kbd-legend-item"><span class="kbd-swatch k"></span>ローマ字かな</span>
-      <span class="kbd-legend-item"><span class="kbd-swatch l"></span>リテラル（記号・数字）</span>
-      <span class="kbd-legend-item"><span class="kbd-swatch s"></span>特殊キー</span>
-      <span class="kbd-legend-item"><span class="kbd-swatch e"></span>未割当</span>
-    </div>
-
-    <div class="kbd-wrap">
-      <div id="kbd-grid" class="kbd-grid"></div>
-    </div>
-
+    <h2 class="section-title">同梱のキー配列</h2>
+    <p class="section-lead">NICOLA（親指シフト）配列が 6 種類入っています。新規インストールの既定は <code>nicola_keytop</code> です。</p>
+    <p><a href="layouts.html">配列の図と選び方を見る</a></p>
     <p class="note" style="margin-top:1rem">
       配列は自由にカスタマイズできます。設定画面の「配列編集」タブで直接編集するか、独自の <code>.yab</code> ファイルを作成して切り替えられます（<a href="#layout-switch">レイアウトの切り替え</a>参照）。
     </p>
@@ -408,7 +364,7 @@ footer p{margin-bottom:0.3rem}
 </section>
 
 <!-- キーボードショートカット -->
-<section>
+<section id="shortcuts">
   <div class="container">
     <h2 class="section-title">キーボードショートカット</h2>
     <p class="section-lead">デフォルト設定でのショートカット一覧です。<code>config.toml</code> で変更できます。</p>
@@ -425,12 +381,12 @@ footer p{margin-bottom:0.3rem}
         <tr>
           <td><span class="cat cat-ime">IME</span></td>
           <td><kbd>Ctrl</kbd> + <kbd>変換</kbd></td>
-          <td>IME を ON にする。既に ON の場合はひらがな・ローマ字・CapsLock OFF へリセットする</td>
+          <td>IME を ON・かなにそろえ、awase の内部の状態も直す（回復キー）。未確定の文字があるときは、続けて 2 回押すと書き込む</td>
         </tr>
         <tr>
           <td><span class="cat cat-ime">IME</span></td>
           <td><kbd>Ctrl</kbd> + <kbd>無変換</kbd></td>
-          <td>IME を OFF にする（冪等 — 既に OFF なら何も起きない）</td>
+          <td>IME を OFF にそろえる（回復キー）。入力中でも 1 回で閉じる</td>
         </tr>
         <tr>
           <td><span class="cat cat-ime">IME</span></td>
@@ -474,7 +430,7 @@ footer p{margin-bottom:0.3rem}
         </tr>
         <tr>
           <td><span class="cat cat-system">緊急</span></td>
-          <td><kbd>無変換</kbd> × 3（400ms 以内）</td>
+          <td><kbd>Insert</kbd> × 5（1 打ごとの間隔 400ms 以内）</td>
           <td>NICOLA エンジンを強制 OFF（Ctrl スタック等でショートカットが効かないとき）</td>
         </tr>
         <tr>
@@ -487,8 +443,8 @@ footer p{margin-bottom:0.3rem}
 
     <p class="note" style="margin-top:1.2rem">
       <strong>冪等な IME 制御について：</strong>
-      <kbd>Ctrl</kbd>+<kbd>変換</kbd> は「IME を ON にする」という操作です。従来のトグル方式と異なり、現在の状態がずれていても必ず意図した結果になります。
-      エンジン ON/OFF とは独立して動作します。IME が既に ON の場合は、入力途中の状態（カタカナ・半角英数など）をひらがな・ローマ字・CapsLock OFF へ揃えて再確定させます。
+      <kbd>Ctrl</kbd>+<kbd>変換</kbd> は「IME を ON にする」という操作です。従来のトグル方式と異なり、現在の状態がずれていても同じ向きにそろえます（<a href="#faq-sync">既知の例外</a>があります）。
+      エンジン ON/OFF とは独立して動作します。未確定の文字があるときは、1 回目は IME に書き込まず、続けて 2 回押すと書き込みます。閉じていた Google 日本語入力が英数を覚えていた場合は、開くだけで英数のままにします。
     </p>
     <p class="note" style="margin-top:0.6rem">
       <strong>「IME-ON 半角英数」トグルについて：</strong>
@@ -499,7 +455,7 @@ footer p{margin-bottom:0.3rem}
 </section>
 
 <!-- トレイアイコン -->
-<section>
+<section id="tray">
   <div class="container">
     <h2 class="section-title">トレイアイコン操作</h2>
     <p class="section-lead">タスクバー右端のシステムトレイに awase アイコンが常駐します。</p>
@@ -510,11 +466,13 @@ footer p{margin-bottom:0.3rem}
         <li><strong>配列選択</strong> — <code>layouts_dir</code> 内の .yab ファイルを一覧表示。選択するとレイアウトが即座に切り替わります</li>
         <li><strong>設定...</strong> — 設定画面を開きます</li>
         <li><strong>IME 制御の学習キャッシュをクリア</strong> — アプリごとに学習した「IMM32 で IME を制御できるか」の記録（<code>cache.toml</code> の <code>[imm_capability]</code>）を削除します。誤学習で入力がおかしくなったときの回復手段です。キーマップの学習表（<code>keymap-learn-table.json</code>）は削除されません</li>
-        <li><strong>プロセスを再起動</strong> — 入力がおかしくなったときにプロセスを完全再起動します（詳細は<a href="#panic-reset">「緊急操作・リセット」</a>参照）</li>
-        <li><strong>自動起動</strong> — ログオン時の自動起動を有効/無効にします（チェックで有効）</li>
+        <li><strong>状態をリセット (親指シフト入力/Caps OFF/ひらがな)</strong> — どんな状態からでも戻すための最後の手段です。未確定の文字は取り消されます</li>
+        <li><strong>再起動</strong> — 入力がおかしくなったときに awase を起動し直します（詳細は<a href="#panic-reset">「緊急操作・リセット」</a>参照）</li>
+        <li><strong>起動時の警告を見る</strong> — 起動時に警告があったときだけ出ます。警告の一覧を開きます</li>
+        <li><strong>ログオン時に自動起動</strong> — ログオン時の自動起動を有効/無効にします（チェックで有効）</li>
         <li><strong>管理者として再起動</strong> — UAC で昇格して awase を再起動します。管理者権限を要求するアプリ（一部のゲームなど）でも動作するようになります</li>
         <li><strong>不具合を報告...</strong> — 症状・ログ等を添えて開発者に非公開で報告します（詳細は<a href="#bug-report">「不具合報告」</a>参照）</li>
-        <li><strong>有効/無効切替</strong> — エンジンの ON/OFF をトグルします（<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F12</kbd> と同じ操作）</li>
+        <li><strong>親指シフト入力／ローマ字入力 切替</strong> — エンジンの ON/OFF をトグルします（<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F12</kbd> と同じ操作）</li>
         <li><strong>終了</strong> — awase を終了します</li>
       </ul>
     </div>
@@ -530,20 +488,23 @@ footer p{margin-bottom:0.3rem}
 </section>
 
 <!-- 設定画面 -->
-<section>
+<section id="settings">
   <div class="container">
     <h2 class="section-title">設定画面（awase-settings）</h2>
-    <p class="section-lead">トレイアイコン右クリック → 「設定...」で開きます。変更後は「適用」ボタンで保存・即時反映されます。</p>
+    <p class="section-lead">トレイアイコン右クリック → 「設定...」で開きます。変更後は「適用」ボタンで保存・即時反映されます。画像は v2.4.0 のもので、クリックすると原寸で開きます。フォントなどの見た目は、お使いの Windows によって変わります。</p>
 
     <div class="card">
       <h3>全般設定タブ</h3>
+      <figure class="shot"><a href="img/settings/basic.png"><img src="img/settings/basic.png" width="748" height="411" loading="lazy" alt="全般設定タブ。最初に見るのは「同時打鍵閾値」と「レイアウト」です"></a><figcaption>全般設定タブ。最初に見るのは「同時打鍵閾値」と「レイアウト」です</figcaption></figure>
       <table class="tab-table">
         <tr><th>項目</th><th>説明</th></tr>
-        <tr><td>キーボードモデル</td><td>JIS（日本語配列）または US（英語配列）を選択</td></tr>
+        <tr><td>キーボード配列</td><td>JIS（日本語配列）または US（英語配列）を選択。切り替えると、親指キーとホットキーの既定値も入れ替わります</td></tr>
         <tr><td>同時打鍵閾値</td><td>同時打鍵と判定する時間幅（ms）。NICOLA 規格標準は 100ms</td></tr>
         <tr><td>自動起動</td><td>Windows ログオン時に自動起動するかどうか</td></tr>
+        <tr><td>更新を確認</td><td>トレイを右クリックしたときに最新バージョンを問い合わせ、新しい版があればメニューに表示</td></tr>
         <tr><td>レイアウト</td><td>使用する .yab 配列ファイルの選択。「再スキャン」で一覧を更新</td></tr>
       </table>
+      <figure class="shot"><a href="img/settings/basic-layout-list.png"><img src="img/settings/basic-layout-list.png" width="748" height="411" loading="lazy" alt="レイアウトの一覧。同梱の配列から選べます"></a><figcaption>レイアウトの一覧。同梱の配列から選べます</figcaption></figure>
       <p class="note">確定モード（<code>confirm_mode</code>）と投機出力待機（<code>speculative_delay_ms</code>）は設定画面から撤去しました。ほとんどのユーザーは既定の <code>wait</code> のまま使っており、他のモードを選べる状態は複雑さの割に恩恵が薄いと判断したためです。n-gram によるタイブレーク（3キー分岐・重なり不足判定）は <code>confirm_mode</code> の値に関わらず常に有効です。変更したい場合は下記「確定モードの選択肢」の通り <code>config.toml</code> を直接編集してください。同時打鍵の3キー分岐・重なり不足判定のマージン（<code>timing_margin_percent</code>/<code>min_overlap_margin_percent</code>）は「上級者向け設定」タブのスライダーから調整できます。</p>
     </div>
 
@@ -562,13 +523,17 @@ footer p{margin-bottom:0.3rem}
 
     <div class="card">
       <h3>キー設定タブ</h3>
+      <figure class="shot"><a href="img/settings/keys.png"><img src="img/settings/keys.png" width="748" height="611" loading="lazy" alt="キー設定タブ。親指キーと、IME を ON/OFF にそろえるキーを決めます"></a><figcaption>キー設定タブ。親指キーと、IME を ON/OFF にそろえるキーを決めます</figcaption></figure>
       <table class="tab-table">
         <tr><th>項目</th><th>説明</th></tr>
         <tr><td>左親指キー</td><td>左親指シフトキーに使うキー（デフォルト: VK_NONCONVERT = 無変換）</td></tr>
         <tr><td>右親指キー</td><td>右親指シフトキーに使うキー（デフォルト: VK_CONVERT = 変換）</td></tr>
-        <tr><td>IME ON/OFF キー</td><td>awase が能動的に送信する IME ON/OFF キー（冪等）。複数登録可</td></tr>
+        <tr><td>無変換キー単独タップ<br>変換キー単独タップ</td><td>親指キーを単独で押したときの扱い。「無効にする（既定）」は何も起きません。「IME に任せる（パススルー）」は IME のキー設定で割り当てた機能を使えます</td></tr>
+        <tr><td>状態依存のキーを検出したときに警告する</td><td>IME の状態によって効果が変わるキーを見つけたときに知らせます</td></tr>
+        <tr><td>IME を強制的に ON／OFF にそろえるキー</td><td>モードずれを直すためのキー。既定は ON が Ctrl+変換、OFF が Ctrl+無変換。複数登録可</td></tr>
         <tr><td>IME ON/OFF トグル</td><td>押した時点の IME 状態に応じて ON⇔OFF を反転するキー。既定: 空（IME 側の設定に従う）。複数登録可</td></tr>
       </table>
+      <figure class="shot"><a href="img/settings/keys-solo-tap-list.png"><img src="img/settings/keys-solo-tap-list.png" width="748" height="611" loading="lazy" alt="無変換キー単独タップの選択肢"></a><figcaption>無変換キー単独タップの選択肢</figcaption></figure>
       <p class="note">親指シフト入力／ローマ字入力の切り替えキー（旧称「親指シフト ON/OFF キー」）は「上級者向け設定」タブに移動しました。詳細は下記「上級者向け設定タブ」を参照してください。</p>
       <p class="note">GJI（Google 日本語入力）を使っていて無変換キーを親指キーに選んでいる場合、awase.exe は起動時・GJI 検出時に config1.db を読み、無変換キー単独タップで専用の Fn キー（既定候補: F21）を送るよう自動的に判定します（「専用Fnキー変換」、ADR-091 §D3.2）。これは無変換キーの単独タップで文字種（ひらがな/カタカナ等）をトグルしたく、かつ「モードずれ」（awase 側の想定と GJI 側の実際の状態が食い違う問題）を避けたい上級者向けの機能です。GJI 側の config1.db にこの Fn キーの「かな種別切替」バインドがまだ無い場合は、awase.exe がポップアップで設定を提案します（同意すれば自動で追加、バックアップ付き）。設定画面（本ページ）からの手動操作は現在提供していません。特定の Fn キーへ固定したい場合は下記「GJI 専用Fnキー変換の手動設定」の通り <code>config.toml</code> を直接編集してください。</p>
       <p class="note">「IME → awase」方向（外部 IME の状態変化を awase が解釈するための設定、半角/全角キー等）は GUI から撤去しました。既定は空欄で通常は不要なうえ、他の候補（IME オン/オフキー）は物理的に存在しないキーのため GUI で選ばせる価値が薄いと判断したためです。必要な場合は下記「IME 検出キーの手動設定」の通り <code>config.toml</code> を直接編集すれば引き続き設定できますが、上記「IME ON/OFF トグル」と同じキーは指定しないでください（二重処理で正しく動作しなくなります）。</p>
@@ -598,15 +563,30 @@ footer p{margin-bottom:0.3rem}
     </div>
 
     <div class="card">
+      <h3>配列編集タブ</h3>
+      <p style="color:var(--text-secondary);font-size:0.93rem;margin-bottom:0.6rem">使っている配列（.yab）を、キーボードの図の上で書き換えられます。キーをクリックすると、下に編集パネルが開きます。</p>
+      <figure class="shot"><a href="img/settings/layout-cell-selected.png"><img src="img/settings/layout-cell-selected.png" width="748" height="631" loading="lazy" alt="「か」のキーを選んだところ。種別が「打鍵」で、ローマ字 ka を送る設定です"></a><figcaption>「か」のキーを選んだところ。種別が「打鍵」で、ローマ字 ka を送る設定です</figcaption></figure>
+      <table class="tab-table">
+        <tr><th>操作</th><th>内容</th></tr>
+        <tr><td>面の切り替え</td><td>通常面・左親指シフト・右親指シフト・小指シフトの 4 つ</td></tr>
+        <tr><td>種別</td><td>打鍵・リテラル・特殊キー・VKコード・なしから選びます</td></tr>
+        <tr><td>開く／別名で書き出す</td><td>別の .yab を読み込む／今の内容を別ファイルに書き出す（開いているファイルは変わりません）</td></tr>
+        <tr><td>再読み込み</td><td>ファイルを読み直します。未保存の編集は失われます</td></tr>
+        <tr><td>適用</td><td>編集した配列を保存して、awase に反映します</td></tr>
+      </table>
+      <figure class="shot"><a href="img/settings/layout-2.png"><img src="img/settings/layout-2.png" width="748" height="631" loading="lazy" alt="左親指シフトの面"></a><figcaption>左親指シフトの面</figcaption></figure>
+      <figure class="shot"><a href="img/settings/layout-special-key-list.png"><img src="img/settings/layout-special-key-list.png" width="748" height="631" loading="lazy" alt="種別を「特殊キー」にすると、送るキーを一覧から選べます"></a><figcaption>種別を「特殊キー」にすると、送るキーを一覧から選べます</figcaption></figure>
+    </div>
+
+    <div class="card" id="disable-apps">
       <h3>アプリ無効化タブ</h3>
+      <figure class="shot"><a href="img/settings/disable-apps.png"><img src="img/settings/disable-apps.png" width="748" height="371" loading="lazy" alt="アプリ無効化タブ。リモートデスクトップ接続は最初から入っています"></a><figcaption>アプリ無効化タブ。リモートデスクトップ接続は最初から入っています</figcaption></figure>
       <p style="color:var(--text-secondary);font-size:0.93rem;margin-bottom:0.7rem">指定したアプリにフォーカスがある間、awase を丸ごと無効化します（キー変換も IME 制御も行わず、生のキーがそのままアプリへ届きます）。プロセス名だけで指定し、大文字小文字・<code>.exe</code> の有無は区別しません。既定でリモートデスクトップ接続（<code>mstsc.exe</code>）が登録されています。設定ファイルでは <code>[app_overrides]</code> の <code>disable_apps</code> です。</p>
-      <p style="color:var(--text-secondary);font-size:0.93rem;margin-bottom:0.7rem">プロセス名とウィンドウクラス名の組み合わせでアプリごとに動作を上書きする次の設定は、設定画面には無く、<code>config.toml</code> の <code>[app_overrides]</code> を直接編集して設定します（下記「特定ウィンドウの動作オーバーライド」「アプリ別の出力モード上書き」参照）。</p>
+      <p style="color:var(--text-secondary);font-size:0.93rem;margin-bottom:0.7rem">プロセス名とウィンドウクラス名の組み合わせでアプリごとに動作を上書きする次の設定は、設定画面には無く、<code>config.toml</code> の <code>[app_overrides]</code> を直接編集して設定します（下記「特定ウィンドウの動作オーバーライド」参照）。</p>
       <table class="tab-table">
         <tr><th>設定種別</th><th>説明</th><th>用途例</th></tr>
         <tr><td>テキスト入力として強制</td><td>自動判定に関わらず常に NICOLA 入力を有効にする</td><td>誤ってバイパスされるアプリ</td></tr>
         <tr><td>バイパスとして強制</td><td>常にエンジンを無効にする</td><td>スタートメニュー、パスワードマネージャー</td></tr>
-        <tr><td>VK 出力モードとして強制</td><td>ローマ字を VK キーストロークで送信する</td><td>Chrome・Edge・Electron ベースのアプリ</td></tr>
-        <tr><td>TSF 出力モードとして強制</td><td>TSF ネイティブモードで送信する</td><td>Windows Terminal など TSF 直結アプリ</td></tr>
       </table>
       <p class="note" style="margin-top:0.7rem">プロセス名・クラス名は <code>awase.exe --debug</code> で起動したときのログで確認できます。</p>
     </div>
@@ -614,11 +594,12 @@ footer p{margin-bottom:0.3rem}
     <div class="card">
       <h3>上級者向け設定タブ</h3>
       <p style="color:var(--text-secondary);font-size:0.93rem;margin-bottom:0.6rem">日常的に触らない設定をまとめたタブです。</p>
+      <figure class="shot"><a href="img/settings/advanced.png"><img src="img/settings/advanced.png" width="748" height="1001" loading="lazy" alt="上級者向け設定タブの全体"></a><figcaption>上級者向け設定タブの全体</figcaption></figure>
       <table class="tab-table">
         <tr><th>項目</th><th>説明</th></tr>
         <tr><td>親指シフト入力にする</td><td>親指シフト入力（NICOLA変換）に切り替えるキー（旧称「親指シフト ON キー」）。複数登録可</td></tr>
         <tr><td>ローマ字入力にする</td><td>ローマ字入力（変換なしで素通し）に切り替えるキー（旧称「親指シフト OFF キー」）。複数登録可</td></tr>
-        <tr><td>単独5連打でローマ字入力にする</td><td>指定キーを400ms以内に5回連続タップするとローマ字入力に切り替える、Ctrl スタック等の緊急脱出用の設定</td></tr>
+        <tr><td>単独5連打でローマ字入力にする</td><td>指定キー（既定: Insert）を、1 打ごとの間隔 400ms 以内で 5 回続けて単独で押すとローマ字入力に切り替える、Ctrl スタック等の緊急脱出用の設定</td></tr>
         <tr><td>親指シフト入力／ローマ字入力 切替</td><td>グローバルホットキーで親指シフト入力⇔ローマ字入力をトグル（旧称「親指シフト切替ホットキー」、既定: Ctrl+Shift+F12）</td></tr>
         <tr><td>3キー分岐マージン</td><td>文字→親指→文字と3キーが来た場合に、タイミングだけで確定するか n-gram で判定するかの境界（%）</td></tr>
         <tr><td>重なり不足マージン</td><td>文字キーと親指キーの物理的な重なり時間がこの割合未満だと「重なり不足」とみなす境界（%）</td></tr>
@@ -640,12 +621,16 @@ footer p{margin-bottom:0.3rem}
             <li>すべてのウィンドウで、日本語ならひらがな・英数なら半角英数にする（半角英数トグルが有効な設定のときだけ働きます）</li>
           </ul>
           「ひらがなにする」系の 3 つは、設定画面自身が「実機での確認が済んでいない機能」と警告を出します。不具合があれば「記録のみ」に戻してください。数値と対象のアプリは折りたたみの「詳細（数値・対象のアプリ）」で調整できます。設定ファイルでは <code>[auto_detect]</code> の <code>mode</code>（<code>"off"</code>/<code>"observe"</code>/<code>"ime_on"</code>/<code>"ime_on_eisu"</code>、既定 <code>"observe"</code>）と <code>scope</code>（<code>"unobserved"</code>/<code>"all"</code>、既定 <code>"unobserved"</code>）です</td></tr>
+        <tr><td>入力インジケーターを読む補助</td><td>IME の状態が読めないウィンドウで、タスクバーの入力インジケーターの字形を読む補助です。IME へは何も書き込みません。画面の一部を読むため、ウイルス対策ソフトが不審な動作とみなすことがあり、既定は「使わない」です。反映は awase の再起動後です</td></tr>
       </table>
+      <figure class="shot"><a href="img/settings/advanced-detect-list.png"><img src="img/settings/advanced-detect-list.png" width="748" height="1001" loading="lazy" alt="「打鍵列からの入力言語の推定」の動作の選択肢"></a><figcaption>「打鍵列からの入力言語の推定」の動作の選択肢</figcaption></figure>
+      <figure class="shot"><a href="img/settings/advanced-detect-detail.png"><img src="img/settings/advanced-detect-detail.png" width="748" height="1001" loading="lazy" alt="「詳細（数値・対象のアプリ）」を開いたところ"></a><figcaption>「詳細（数値・対象のアプリ）」を開いたところ</figcaption></figure>
       <p class="note">「打鍵列からの入力言語の推定」は、既定の「記録のみ」でも判定の結果をジャーナルに残します。ジャーナルは不具合報告でログを添付したときに送られるので、気になる場合は「無効」にするか、送信前のプレビューで確認してください。</p>
     </div>
 
     <div class="card">
       <h3>キーの入れ替えタブ</h3>
+      <figure class="shot"><a href="img/settings/key-swap-edited.png"><img src="img/settings/key-swap-edited.png" width="748" height="721" loading="lazy" alt="「変換 ⇄ スペース」を選んだところ。この段階ではまだ適用されていません"></a><figcaption>「変換 ⇄ スペース」を選んだところ。この段階ではまだ適用されていません</figcaption></figure>
       <p style="color:var(--text-secondary);font-size:0.93rem;margin-bottom:0.6rem">選んだキーの位置を入れ替えます。Windowsのレジストリ（Scancode Map）を書き換えるため、キーボードの種類やアプリに関係なく効きます。キーボード図の上で、入れ替えたいキーの機能をドラッグして入れ替え先のキーに落とします（または、2つのキーを順にクリックします）。2つのキーの入れ替えに加えて、3つ以上のキーを順に回す入れ替え（例: A→B→C→A）も作れます。</p>
       <table class="tab-table">
         <tr><th>操作</th><th>内容</th></tr>
@@ -656,10 +641,12 @@ footer p{margin-bottom:0.3rem}
         <tr><td>すべて解除</td><td>入れ替えを元に戻すには「すべて解除」→「入れ替えを適用」→ 再起動の順に行います。1つの入れ替えだけを戻すには、キーの下の「戻す」（3つ以上の循環では「解除(N個)」）を押します</td></tr>
       </table>
       <p class="note">IME の ON/OFF キーを兼ねている親指キーは、入れ替えの対象にできません。他のツールの設定が消える場合などは、適用の前に確認が表示されます。適用には管理者権限の確認（UAC）が1回表示され、反映には再起動が必要です（サインアウトのみでは反映されません。高速スタートアップが有効だと、シャットダウンしても反映されないことがあります）。この設定はPC全体（全ユーザー）に影響し、リモートデスクトップのセッション内では動作しません。他のツールが設定した入れ替えは、読み取り専用で一覧に表示され、awase は変更しません。</p>
+      <figure class="shot"><a href="img/settings/key-swap-help.png"><img src="img/settings/key-swap-help.png" width="748" height="791" loading="lazy" alt="画面の「困ったとき」と「くわしい注意」を開いたところ"></a><figcaption>画面の「困ったとき」と「くわしい注意」を開いたところ</figcaption></figure>
     </div>
 
     <div class="card">
       <h3>ショートカットタブ — IME が OFF のときだけ無変換・変換を Space にする</h3>
+      <figure class="shot"><a href="img/settings/keymap-space-rules.png"><img src="img/settings/keymap-space-rules.png" width="748" height="691" loading="lazy" alt="ボタンで 2 つのルールを追加したところ（「適用」を押すまで保存されません）"></a><figcaption>ボタンで 2 つのルールを追加したところ（「適用」を押すまで保存されません）</figcaption></figure>
       <p style="color:var(--text-secondary);font-size:0.93rem;margin-bottom:0.6rem">「ショートカット」タブ（ショートカット再割当）では、キー入力を別のキーへ置き換えるルールを登録できます。ルールの「IME の状態」を「OFF のとき」にすると、IME が OFF（親指シフトが働かない状態）のときだけ、無変換・変換キーの単独押しを別のキーにできます。「無変換・変換を IME OFF のとき Space にする」ボタンを押すと、無変換と変換を Space にするルールが2つ追加されます。IME が ON のときは、これまでどおり親指シフトとして働きます。使いたい人だけが設定する機能で、既定では登録されていません。</p>
       <div class="code-block">[[keymaps]]
 from = "VK_NONCONVERT"
@@ -675,6 +662,7 @@ ime = "off"</div>
 
     <div class="card">
       <h3>IMEキー学習タブ</h3>
+      <figure class="shot"><a href="img/settings/calibration.png"><img src="img/settings/calibration.png" width="748" height="371" loading="lazy" alt="IMEキー学習タブ。学習する前は、内蔵の予測表を使います"></a><figcaption>IMEキー学習タブ。学習する前は、内蔵の予測表を使います</figcaption></figure>
       <p style="color:var(--text-secondary);font-size:0.93rem;margin-bottom:0.6rem">使っている IME で、どのキーを押すと IME の状態がどう変わるかを、全ての対応キー×状態について自動で巡回測定します。IME 状態の表示や NICOLA 入力の開閉が実際の入力とずれることがある場合に実行してください。</p>
       <table class="tab-table">
         <tr><th>操作</th><th>内容</th></tr>
@@ -688,7 +676,7 @@ ime = "off"</div>
 </section>
 
 <!-- config.toml -->
-<section>
+<section id="config">
   <div class="container">
     <h2 class="section-title">config.toml の主要設定</h2>
     <p class="section-lead">awase の動作は <code>config.toml</code> で細かく調整できます。</p>
@@ -712,10 +700,10 @@ ime_off = ["Ctrl+無変換"]
 # IME ON/OFF トグル（押した時点の IME 状態に応じて反転。既定: 空＝IME 側の設定に従う）
 ime_toggle = []
 
-# 緊急用: 無変換を単独で 400ms 以内に 3 連打するとエンジン OFF になる
+# 緊急用: Insert を単独で 5 連打（間隔 400ms 以内）するとエンジン OFF になる
 # Ctrl がスタックしてショートカットが効かなくなったときの最終手段。
-# 空文字列 "" または削除で無効化できる。
-engine_off_solo_triple = "VK_NONCONVERT"</div>
+# 空文字列 "" で無効化できる。
+engine_off_solo_repeat = "VK_INSERT"</div>
       <p class="note" style="margin-top:0.7rem"><code>engine_on_ime_key</code>/<code>engine_off_ime_key</code>（エンジン ON/OFF 時に IME のモードキーを送る設定）は撤去されました。<code>config.toml</code> に残っていても無視されます（起動時に通知が出るので、その行は削除してください）。代わりの設定はありません（IME の開閉は上記の <code>ime_on</code>/<code>ime_off</code> で設定できます）。</p>
       <p class="note" style="margin-top:0.7rem">複数キーを割り当てるには配列に追加してください: <code>["Ctrl+Shift+変換", "Ctrl+F8"]</code></p>
       <p class="note">グローバルホットキー（アプリのフォーカスに関係なく機能）は <code>[general]</code> の <code>engine_toggle_hotkey = "Ctrl+Shift+F12"</code> で設定します。</p>
@@ -849,8 +837,8 @@ steps = ["'（'", "CV4D", "'）'", "CV4D", "左"]</div>
 
       <p style="color:var(--text-secondary);font-size:0.93rem;margin-bottom:0.4rem"><strong>方法 1 — トレイアイコン（マウスが使えるとき・より確実）</strong></p>
       <p style="color:var(--text-secondary);font-size:0.93rem;margin-bottom:0.7rem">
-        タスクバーの awase アイコンを右クリック →「<strong>プロセスを再起動</strong>」<br>
-        <span style="font-size:0.88rem">awase プロセスを完全再起動します。スタックした状態を確実にクリアできます。</span>
+        タスクバーの awase アイコンを右クリック →「<strong>状態をリセット</strong>」。直らなければ「<strong>再起動</strong>」<br>
+        <span style="font-size:0.88rem">「再起動」は awase を起動し直した後に、「状態をリセット」と同じ後始末をします。</span>
       </p>
 
       <p style="color:var(--text-secondary);font-size:0.93rem;margin-bottom:0.4rem"><strong>方法 2 — キーボードショートカット（パニックリセット）</strong></p>
@@ -876,24 +864,23 @@ steps = ["'（'", "CV4D", "'）'", "CV4D", "左"]</div>
     </div>
 
     <div class="card">
-      <h3>エンジン強制 OFF — 無変換キー3連打</h3>
+      <h3>エンジン強制 OFF — Insert キー5連打</h3>
       <p style="color:var(--text-secondary);font-size:0.93rem;margin-bottom:0.8rem">
         Ctrl キーがスタックしているなど、通常のショートカットも効かない状態で
         NICOLA エンジンを強制的に止めたいときの最終手段です。
-        <strong>デフォルトで有効</strong>（無変換キーに割り当て済み）です。
+        <strong>デフォルトで有効</strong>（Insert キーに割り当て済み）です。
       </p>
       <div class="code-block" data-example="usage-ja-12" data-mode="asis" data-default="keys">[keys]
-# 単独で400ms以内に3回連打するとエンジン OFF になるキー（デフォルト: 無変換）
-engine_off_solo_triple = "VK_NONCONVERT"
+# 単独で5連打（間隔 400ms 以内）するとエンジン OFF になるキー（デフォルト: Insert）
+engine_off_solo_repeat = "VK_INSERT"
 
 # 無効にするには空文字列を指定
-# engine_off_solo_triple = ""</div>
+# engine_off_solo_repeat = ""</div>
       <p style="color:var(--text-secondary);font-size:0.93rem;margin-top:0.8rem;margin-bottom:0.4rem">
-        <strong>操作：</strong> <kbd>無変換</kbd> を他のキーと同時押しせず、単独で <strong>400ms 以内に3回</strong> 連打する
+        <strong>操作：</strong> <kbd>Insert</kbd> だけを、間隔を 400ms 以内に保って <strong>5 回</strong> 続けて押す
       </p>
       <p style="color:var(--text-secondary);font-size:0.88rem">
-        ※ 通常の親指シフト入力中は「親指キー単独タイムアウト」としてカウントされるため、
-        タイピングの流れで誤発動しにくい設計になっています。
+        ※ 以前の設定名 <code>engine_off_solo_triple</code> も使えます。
       </p>
     </div>
   </div>
@@ -917,7 +904,7 @@ engine_off_solo_triple = "VK_NONCONVERT"
     <div class="card">
       <h3>カスタム配列を追加する</h3>
       <ol style="padding-left:1.4em;color:var(--text-secondary)">
-        <li style="margin-bottom:0.4rem">新しい <code>.yab</code> ファイルを <code>config.toml</code> の <code>layouts_dir</code> に指定したフォルダに配置します（デフォルトは <code>config/</code>）</li>
+        <li style="margin-bottom:0.4rem">新しい <code>.yab</code> ファイルを <code>config.toml</code> の <code>layouts_dir</code> に指定したフォルダに配置します（配布版の <code>config.toml</code> では <code>layout</code>）</li>
         <li style="margin-bottom:0.4rem">設定画面「全般設定」タブの「再スキャン」ボタンを押します</li>
         <li>ドロップダウンに新しい配列が表示されるので選択して「適用」します</li>
       </ol>
@@ -1014,10 +1001,14 @@ engine_off_solo_triple = "VK_NONCONVERT"
 </section>
 
 <!-- 初期設定の手順 -->
-<section>
+<section id="setup">
   <div class="container">
     <h2 class="section-title">初期設定の手順</h2>
     <p class="section-lead">初めて使うときの推奨手順です。</p>
+    <div class="card">
+      <h3>全体の流れ</h3>
+      <figure class="dia"><svg viewBox="0 0 440 412" role="img" aria-labelledby="s1t s1d"><title id="s1t">初めて使うときの流れ</title><desc id="s1d">ほかの親指シフトソフトを終了し、awase を入れ、IME をローマ字入力にし、Ctrl+変換で IME を ON にして試し打ちする。</desc><defs><marker id="s1a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="ah" d="M0,0L10,5L0,10z"/></marker></defs><rect class="hot" x="10" y="8" width="420" height="60" rx="8"/><text class="b" x="26" y="34">1. ほかの親指シフトソフトを終了</text><text class="s" x="26" y="55">やまぶきR・Japanist など。同時に使うと不安定になります</text><path class="ln" d="M220,68V90" marker-end="url(#s1a)"/><rect class="box" x="10" y="92" width="420" height="60" rx="8"/><text class="b" x="26" y="118">2. awase を入れて起動</text><text class="s" x="26" y="139">MSI を実行。トレイにアイコンが出ます</text><path class="ln" d="M220,152V174" marker-end="url(#s1a)"/><rect class="box" x="10" y="176" width="420" height="60" rx="8"/><text class="b" x="26" y="202">3. IME を「ローマ字入力」にする</text><text class="s" x="26" y="223">「かな入力」のままだと文字が化けます</text><path class="ln" d="M220,236V258" marker-end="url(#s1a)"/><rect class="box" x="10" y="260" width="420" height="60" rx="8"/><text class="b" x="26" y="286">4. Ctrl+変換 で IME を ON</text><text class="s" x="26" y="307">メモ帳などを開いてから押します</text><path class="ln" d="M220,320V342" marker-end="url(#s1a)"/><rect class="good" x="10" y="344" width="420" height="60" rx="8"/><text class="b" x="26" y="370">5. 試し打ち</text><text class="s" x="26" y="391">かなが出れば完了です</text></svg><figcaption>親指キーは、既定で左が無変換、右が変換です。</figcaption></figure>
+    </div>
 
     <div class="card">
       <h3>1. 起動確認</h3>
@@ -1042,30 +1033,19 @@ engine_off_solo_triple = "VK_NONCONVERT"
       <ul>
         <li>Google 日本語入力または Microsoft IME を使用していることを確認します（awase は両 IME に対応しています）</li>
         <li><kbd>Ctrl</kbd>+<kbd>変換</kbd> で IME を ON にしてから入力を始めます</li>
-        <li>最初の1文字だけ英字になる場合は awase が自動的に修正します（TSF cold-start 対応）</li>
+        <li>最初の1文字が英字になったと判断すると、awase が消して打ち直します</li>
       </ul>
-      <p style="color:var(--text-secondary);font-size:0.93rem;margin-top:0.8rem;margin-bottom:0.2rem">
-        <strong>「あ」が一瞬チラッと見えることがあります（捨て打ち機能）</strong>
-      </p>
-      <p style="color:var(--text-secondary);font-size:0.93rem;margin-bottom:0.2rem">
-        Chrome や Windows Terminal では、IME ON 直後の最初の入力時に「あ」が瞬間的に表示されてすぐ消えることがあります。
-        これは <strong>捨て打ち機能</strong> が正常に動作しているサインです。
-      </p>
-      <p style="color:var(--text-secondary);font-size:0.93rem">
-        Chrome などの TSF アプリでは IME の入力受付が完了しているかどうかを外部から確認する公式な手段がありません。
-        そこで awase は「<kbd>A</kbd> キーを打って <kbd>BS</kbd> で消す」という操作を画面描画前に一瞬行い、
-        IME が「あ」に変換できたかどうかを観測することで入力受付の完了を確認しています。
-        この捨て打ちで得た情報をもとに、本来打ちたい文字を正確なタイミングで送ります。
-        通常は画面に何も表示されませんが、タイミングによって「あ」がほんの一瞬見えることがあります。
+      <p style="color:var(--text-secondary);font-size:0.93rem;margin-top:0.8rem">
+        打ち直しのときに、英字が一瞬見えることがあります。仕組みは<a href="internals.html#coldstart">内部動作の解説</a>をご覧ください。
       </p>
     </div>
 
     <div class="card">
-      <h3>5. エンジンがおかしくなったときのリセット</h3>
+      <h3>4. エンジンがおかしくなったときのリセット</h3>
       <ul>
         <li><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>変換</kbd> でエンジン ON を明示的に指定</li>
         <li><kbd>Ctrl</kbd>+<kbd>変換</kbd> で IME ON を明示的に指定</li>
-        <li>それでも解決しない場合はトレイアイコンを右クリック → 「有効/無効切替」でトグルする</li>
+        <li>それでも解決しない場合はトレイアイコンを右クリック → 「状態をリセット」を選ぶ（<a href="#trouble">困ったとき</a>）</li>
       </ul>
     </div>
   </div>
@@ -1108,23 +1088,21 @@ engine_off_solo_triple = "VK_NONCONVERT"
       <h3>変換候補の選択がスペースキーでしかできない（親指キーで次候補に送れない）</h3>
       <p style="color:var(--text-secondary);font-size:0.93rem;margin-bottom:0.6rem">
         既定では、IME の誤動作防止のため親指キー（変換・無変換）の単独タップは常に無視されます
-        （設定画面「キー設定」タブの「変換キー単独タップを常に無視する」「無変換キー単独タップを
-        常に無視する」がいずれも既定で有効）。
+        （設定画面「キー設定」タブの「無変換キー単独タップ」「変換キー単独タップ」が、どちらも既定で「無効にする」）。
       </p>
       <p class="note">
         親指キーの単独タップを変換候補の送り選びに使いたい場合は、実際に親指キーへ割り当てている方
-        （左親指キーが無変換なら「無変換キー単独タップを常に無視する」、右親指キーが変換なら
-        「変換キー単独タップを常に無視する」）のチェックを外してください。
+        （左親指キーが無変換なら「無変換キー単独タップ」、右親指キーが変換なら「変換キー単独タップ」）を「IME に任せる（パススルー）」にしてください。
       </p>
       <p class="note">
-        チェックを外した単独タップは、IME 側でそのキーが IME オン/オフ/トグルに割り当てられている場合
+        「IME に任せる」にした単独タップは、IME 側でそのキーが IME オン/オフ/トグルに割り当てられている場合
         （<code>keys.ime_on</code>/<code>ime_off</code> に書いた場合を含む）、生のキーを OS に届けず、
         awase が現在の状態に従って IME オン/オフを<strong>1 回だけ</strong>送ります。
-        チェックが入っている（既定）間は、単独タップで awase が IME を動かすことはありません。
+        「無効にする」（既定）の間は、単独タップで awase が IME を動かすことはありません。
       </p>
     </div>
 
-    <div class="card">
+    <div class="card" id="faq-sync">
       <h3>IME オン/オフのキーを押しても、IME と NICOLA の状態が合わない</h3>
       <p style="color:var(--text-secondary);font-size:0.93rem;margin-bottom:0.6rem">
         Ctrl+変換・Ctrl+無変換・半角/全角・かな・漢字などの IME キーを押したとき、awase は内部の状態がどうなっていても、
@@ -1143,11 +1121,11 @@ engine_off_solo_triple = "VK_NONCONVERT"
       <h3>単語の途中で無変換キーが誤反応する（意図せずかな種別が切り替わる等）</h3>
       <p style="color:var(--text-secondary);font-size:0.93rem;margin-bottom:0.6rem">
         同時打鍵のつもりで打った他のキーが、タイミングによって無変換キーの単独タップとして
-        検出されてしまうことがあります。上の項目でチェックを外している場合、この単独タップが
+        検出されてしまうことがあります。上の項目で「IME に任せる」にしている場合、この単独タップが
         そのまま OS・IME に送られ、意図しないモード切り替えを引き起こします。
       </p>
       <p class="note">
-        「無変換キー単独タップを常に無視する」にチェックを入れる（既定は有効）と、単独タップを
+        「無変換キー単独タップ」を「無効にする」（既定）にすると、単独タップを
         一切送出しなくなり誤反応を防げます。ただし、この設定を有効にすると上の項目の
         「親指キーで候補送り」はできなくなるため、両立しない点に注意してください。
       </p>
@@ -1163,19 +1141,16 @@ engine_off_solo_triple = "VK_NONCONVERT"
     </div>
 
     <div class="card">
-      <h3>Chrome / Edge / Brave 等で最初の1文字入力時に一瞬「あ」など別の文字が見えて消える</h3>
+      <h3>Chrome / Edge / Brave 等で最初の1文字入力時に一瞬英字などが見えて消える</h3>
       <p style="color:var(--text-secondary);font-size:0.93rem">
-        正常動作です。「捨て打ち機能」による cold start 対策で、IME の入力受付準備ができているかを
-        確認するために一瞬だけダミー文字を送っています。詳しくは「初期設定の手順」の
-        「Chrome / Edge での入力がうまくいかない場合」を参照してください。テキストエディタなど
-        アプリによっては warm 状態が保たれているため、この現象自体が起きないこともあります。
+        awase が、英字のまま出たと判断した文字を消して打ち直しているところです。最後に正しいかなが残れば問題ありません。仕組みは<a href="internals.html#coldstart">内部動作の解説</a>をご覧ください。
       </p>
     </div>
 
     <div class="card">
       <h3>：や＠などの記号がどのキーに割り当てられているか知りたい</h3>
       <p style="color:var(--text-secondary);font-size:0.93rem">
-        ページ上部の「NICOLA 標準配列図」に全キーの割り当てが図示されています。独自配置にしたい
+        <a href="layouts.html">同梱のキー配列</a>のページに、全キーの割り当ての図があります。独自配置にしたい
         場合は、設定画面の「配列編集」タブまたは <code>.yab</code> ファイルの直接編集で変更できます。
       </p>
     </div>
@@ -1198,116 +1173,6 @@ engine_off_solo_triple = "VK_NONCONVERT"
   <p>Created by <a href="https://github.com/cuzic">cuzic</a></p>
 </footer>
 
-<script>
-// layout/nicola.yab（NICOLA 標準配列）の内容をそのまま図示したもの。
-// 各セルは [表示文字, 種別] で、種別は k=ローマ字かな / l=リテラル / s=特殊キー / e=未割当。
-const KBD_PLANES = [
-  { title: '通常面', rows: [
-    [['１','l'],['２','l'],['３','l'],['４','l'],['５','l'],['６','l'],['７','l'],['８','l'],['９','l'],['０','l'],['－','l'],['','e'],['','e']],
-    [['。','l'],['か','k'],['た','k'],['こ','k'],['さ','k'],['ら','k'],['ち','k'],['く','k'],['つ','k'],['，','l'],['、','l'],['','e']],
-    [['う','k'],['し','k'],['て','k'],['け','k'],['せ','k'],['は','k'],['と','k'],['き','k'],['い','k'],['ん','k'],['BS','s'],['Esc','s']],
-    [['．','l'],['ひ','k'],['す','k'],['ふ','k'],['へ','k'],['め','k'],['そ','k'],['ね','k'],['ほ','k'],['／','l'],['','e']],
-  ]},
-  { title: '左親指シフト', rows: [
-    [['？','l'],['／','l'],['～','l'],['「','l'],['」','l'],['［','l'],['］','l'],['（','l'],['）','l'],['｛','l'],['｝','l'],['','e'],['','e']],
-    [['ぁ','k'],['え','k'],['り','k'],['ゃ','k'],['れ','k'],['ぱ','k'],['ぢ','k'],['ぐ','k'],['づ','k'],['ぴ','k'],['','e'],['','e']],
-    [['を','k'],['あ','k'],['な','k'],['ゅ','k'],['も','k'],['ば','k'],['ど','k'],['ぎ','k'],['ぽ','k'],['よ','k'],['BS','s'],['Esc','s']],
-    [['ぅ','k'],['ー','l'],['ろ','k'],['や','k'],['ぃ','k'],['ぷ','k'],['ぞ','k'],['ぺ','k'],['ぼ','k'],['゛','l'],['','e']],
-  ]},
-  { title: '右親指シフト', rows: [
-    [['？','l'],['／','l'],['～','l'],['「','l'],['」','l'],['［','l'],['］','l'],['（','l'],['）','l'],['｛','l'],['｝','l'],['','e'],['','e']],
-    [['゜','l'],['が','k'],['だ','k'],['ご','k'],['ざ','k'],['よ','k'],['に','k'],['る','k'],['ま','k'],['ぇ','k'],['','e'],['','e']],
-    [['ゔ','k'],['じ','k'],['で','k'],['げ','k'],['ぜ','k'],['み','k'],['お','k'],['の','k'],['ょ','k'],['っ','k'],['BS','s'],['Esc','s']],
-    [['','e'],['び','k'],['ず','k'],['ぶ','k'],['べ','k'],['ぬ','k'],['ゆ','k'],['む','k'],['わ','k'],['ぉ','k'],['','e']],
-  ]},
-  { title: '小指シフト', rows: [
-    [['！','l'],['＂','l'],['＃','l'],['＄','l'],['％','l'],['＆','l'],['＇','l'],['（','l'],['）','l'],['：','l'],['＝','l'],['～','l'],['｜','l']],
-    [['Ｑ','l'],['Ｗ','l'],['Ｅ','l'],['Ｒ','l'],['Ｔ','l'],['Ｙ','l'],['Ｕ','l'],['Ｉ','l'],['Ｏ','l'],['Ｐ','l'],['＇','l'],['｛','l']],
-    [['Ａ','l'],['Ｓ','l'],['Ｄ','l'],['Ｆ','l'],['Ｇ','l'],['Ｈ','l'],['Ｊ','l'],['Ｋ','l'],['Ｌ','l'],['＋','l'],['＊','l'],['｝','l']],
-    [['Ｚ','l'],['Ｘ','l'],['Ｃ','l'],['Ｖ','l'],['Ｂ','l'],['Ｎ','l'],['Ｍ','l'],['＜','l'],['＞','l'],['？','l'],['＿','l']],
-  ]},
-];
-
-// layout/nicola_us.yab は layout/nicola.yab（JIS）から、US配列に存在しない
-// 物理キー（各面 row0 の末尾1列 / row2・row3 の末尾1列）を除いて生成されている
-// （row1 のみ JIS/US で同じ列数）。そのため US 面のデータは複製せず、
-// JIS面（KBD_PLANES）から機械的に導出する。
-function toUsRows(rows) {
-  return rows.map((row, rowIndex) => (rowIndex === 1 ? row : row.slice(0, -1)));
-}
-
-const KBD_MODELS = [
-  { key: 'jis', label: 'JIS配列（nicola.yab）', planes: KBD_PLANES },
-  {
-    key: 'us',
-    label: 'US配列（nicola_us.yab）',
-    planes: KBD_PLANES.map((plane) => ({ title: plane.title, rows: toUsRows(plane.rows) })),
-  },
-];
-
-(() => {
-  const modelTabsEl = document.getElementById('kbd-model-tabs');
-  const tabsEl = document.getElementById('kbd-tabs');
-  const gridEl = document.getElementById('kbd-grid');
-  if (!modelTabsEl || !tabsEl || !gridEl) return;
-
-  let modelIndex = 0;
-  let planeIndex = 0;
-
-  function renderGrid() {
-    gridEl.innerHTML = '';
-    KBD_MODELS[modelIndex].planes[planeIndex].rows.forEach((row, rowIndex) => {
-      const rowEl = document.createElement('div');
-      rowEl.className = `kbd-row r${rowIndex}`;
-      row.forEach(([label, type]) => {
-        const keyEl = document.createElement('div');
-        keyEl.className = `kbd-key ${type}`;
-        keyEl.textContent = label;
-        rowEl.appendChild(keyEl);
-      });
-      gridEl.appendChild(rowEl);
-    });
-  }
-
-  function renderPlaneTabs() {
-    tabsEl.innerHTML = '';
-    KBD_MODELS[modelIndex].planes.forEach((plane, i) => {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'kbd-tab' + (i === planeIndex ? ' active' : '');
-      btn.textContent = plane.title;
-      btn.addEventListener('click', () => {
-        planeIndex = i;
-        renderPlaneTabs();
-        renderGrid();
-      });
-      tabsEl.appendChild(btn);
-    });
-  }
-
-  function renderModelTabs() {
-    modelTabsEl.innerHTML = '';
-    KBD_MODELS.forEach((model, i) => {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'kbd-tab' + (i === modelIndex ? ' active' : '');
-      btn.textContent = model.label;
-      btn.addEventListener('click', () => {
-        modelIndex = i;
-        planeIndex = 0;
-        renderModelTabs();
-        renderPlaneTabs();
-        renderGrid();
-      });
-      modelTabsEl.appendChild(btn);
-    });
-  }
-
-  renderModelTabs();
-  renderPlaneTabs();
-  renderGrid();
-})();
-</script>
 
 </body>
 </html>
