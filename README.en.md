@@ -287,6 +287,8 @@ Identification results are learned and cached per app class name (`cache.toml`) 
 
 ## mozc-readable (optional, experimental)
 
+For most people, we think Google Japanese Input is enough; this is for those still bothered by mode drift. Setup, caveats and other remedies are in [Fixing and reducing mode drift](https://awase.cc/mode-drift.en.html).
+
 [mozc-readable](https://github.com/cuzic/mozc-readable) is an unofficial build of [Mozc](https://github.com/google/mozc), the open-source edition of Google Japanese Input, that lets other processes read the IME's on/off state and input mode. It exists so awase can use the IME's own value instead of guessing in windows it cannot read.
 
 Because mozc-readable tells awase the IME's open/closed state and input mode using values the IME itself publishes, it is expected to fundamentally solve the problem of "awase's assumption drifting from the IME's actual state." It is still an experimental feature, and we are continuing to verify it on real machines.

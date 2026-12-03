@@ -646,6 +646,9 @@ nav>div{flex-wrap:wrap;row-gap:.3rem!important} nav a,nav span{white-space:nowra
         <p style="color:var(--text-secondary);font-size:0.95rem">
           mozc-readable は IME の開閉と入力モードを IME 自身が出す値で awase に伝えるため、『awase の想定と実際の IME の状態がずれる』問題を根本から解決できる見込みです。まだ実験的な機能で、実機での検証を続けています。
         </p>
+        <p style="color:var(--text-secondary);font-size:0.95rem">
+          ほとんどの方は Google 日本語入力で十分だと思います。それでもモードずれが気になる方は、試してみてください。入れ方と注意点は<a href="mode-drift.html#mozc-readable">モードずれを直す・減らす</a>にあります。
+        </p>
         <a id="dl-mozc-readable" href="https://github.com/cuzic/mozc-readable/releases" class="btn btn-secondary" style="display:inline-block;margin:0.3rem 0 0.8rem">最新版をダウンロード (MSI)</a>
         <ul>
           <li>インストール後、Windows の言語設定で入力方式に「Mozc Readable」を追加して使います（入力方式の表示名は「Mozc Readable」です）。</li>
@@ -698,6 +701,10 @@ nav>div{flex-wrap:wrap;row-gap:.3rem!important} nav a,nav span{white-space:nowra
       <div class="faq-item">
         <p class="faq-q">IME は何に対応していますか？</p>
         <p class="faq-a">Microsoft IME と Google 日本語入力に対応しています。Mozc（公式版と <a href="#mozc-readable">mozc-readable</a>）は Google 日本語入力と同じ系統として扱います。ただし、IME のキー設定の自動読み取りは Google 日本語入力だけが対象です。IME の操作方法は<a href="#ime">上の図</a>をご覧ください。</p>
+      </div>
+      <div class="faq-item">
+        <p class="faq-q">IME と親指シフトの状態がずれたら？</p>
+        <p class="faq-a"><kbd>Ctrl</kbd>+<kbd>変換</kbd> で IME を ON・かなにそろえられます。何度もずれるときの対策は<a href="mode-drift.html">モードずれを直す・減らす</a>にまとめています。</p>
       </div>
       <div class="faq-item">
         <p class="faq-q">他のキーリマッパー（AutoHotKey 等）と併用できますか？</p>

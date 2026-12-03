@@ -646,6 +646,9 @@ nav>div{flex-wrap:wrap;row-gap:.3rem!important} nav a,nav span{white-space:nowra
         <p style="color:var(--text-secondary);font-size:0.95rem">
           Because mozc-readable tells awase the IME's open/closed state and input mode using values the IME itself publishes, it is expected to fundamentally solve the problem of "awase's assumption drifting from the IME's actual state." It is still an experimental feature, and we are continuing to verify it on real machines.
         </p>
+        <p style="color:var(--text-secondary);font-size:0.95rem">
+          For most people, we think Google Japanese Input is enough. If mode drift still bothers you, please give this a try. Setup and caveats are in <a href="mode-drift.en.html#mozc-readable">Fixing and reducing mode drift</a>.
+        </p>
         <a id="dl-mozc-readable" href="https://github.com/cuzic/mozc-readable/releases" class="btn btn-secondary" style="display:inline-block;margin:0.3rem 0 0.8rem">Download the latest version (MSI)</a>
         <ul>
           <li>After installing, add "Mozc Readable" as an input method in Windows language settings (the input method's display name is "Mozc Readable").</li>
@@ -698,6 +701,10 @@ nav>div{flex-wrap:wrap;row-gap:.3rem!important} nav a,nav span{white-space:nowra
       <div class="faq-item">
         <p class="faq-q">Which IMEs are supported?</p>
         <p class="faq-a">It supports Microsoft IME and Google Japanese Input. Mozc (the official edition and <a href="#mozc-readable">mozc-readable</a>) is treated as the same family as Google Japanese Input; however, automatic reading of the IME's key settings applies only to Google Japanese Input. For how awase operates the IME, see <a href="#ime">the figure above</a>.</p>
+      </div>
+      <div class="faq-item">
+        <p class="faq-q">What if the IME and thumb-shift states drift apart?</p>
+        <p class="faq-a"><kbd>Ctrl</kbd>+<kbd>Henkan</kbd> sets the IME to ON, hiragana. If it keeps happening, see <a href="mode-drift.en.html">Fixing and reducing mode drift</a>.</p>
       </div>
       <div class="faq-item">
         <p class="faq-q">Can I use it alongside other key remappers (AutoHotKey, etc.)?</p>
