@@ -110,6 +110,17 @@ footer p{margin:0.3rem 0}
 <div class="container">
 <div class="cl-content">
 <h2>[Unreleased]</h2>
+<h3>追加</h3>
+<ul>
+<li><strong>好みが分かれる設定を、設定画面から切り替えられるようにしました。</strong> どの項目も、マウスを載せると選択肢ごとの動作の説明が出て、名前に既定値を書いてあります。既定はどれもこれまでの動作のままです。<ul>
+<li>「全般設定」: <strong>起動時の警告の通知</strong>（<code>general.startup_warning_notify</code>）。内容を通知（既定）／件数だけ通知／通知しない。どれを選んでも、警告はトレイメニューの「起動時の警告を見る」で確認できます。</li>
+<li>「キー設定」: <strong>入力中に ON にそろえるキーを押したとき</strong>（<code>general.recovery_while_composing</code>）。2 回目で書き込む（既定）／1 回目で書き込む／書き込まない。Ctrl+変換・Ctrl+Shift+変換 を、未確定の文字があるかもしれないときに押した場合の動作です。</li>
+<li>「キー設定」: <strong>Caps Lock を OFF にする場面</strong>（<code>general.caps_lock_reset</code>）。そろえるキーと状態をリセット（既定）／そろえるキーだけ／状態をリセットだけ／触れない。</li>
+<li>「上級者向け設定」: <strong>左 Shift 単独タップで半角英数</strong>（<code>general.half_width_alnum_toggle</code>）を、チェックボックスから 3 択にしました。両方の IME で使う（既定）／Microsoft IME だけ／使わない。「Microsoft IME だけ」はこれまで <code>config.toml</code> でしか選べませんでした。</li>
+<li>「IME キー学習」: <strong>学習結果を使う</strong>（<code>general.use_learned_keymap_table</code>、既定 ON）。これまでは <code>config.toml</code> を直接編集するしかありませんでした。</li>
+</ul>
+</li>
+</ul>
 <h2>[2.4.0] - 2026-12-01</h2>
 <blockquote>
 <p>v2.3.0 のあとの追加と変更・修正です。大きな追加は次の 2 つです。<strong>モードずれから必ず戻れる「回復キー」（Ctrl+変換・Ctrl+無変換・ひらがなキー・トレイの「状態をリセット」「再起動」）</strong>。<strong>起動時の警告の中身を見られるようにしたこと</strong>。</p>
