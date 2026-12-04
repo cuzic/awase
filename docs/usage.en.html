@@ -237,70 +237,6 @@ code,.code-block{
   .cat-thumb{background:#431407;color:#fdba74}
 }
 
-/* Keyboard layout diagram */
-.kbd-tabs{display:flex;gap:0.4rem;margin-bottom:1rem;flex-wrap:wrap}
-.kbd-tab{
-  font-size:0.88rem;
-  font-weight:600;
-  padding:0.45rem 0.9rem;
-  border-radius:8px;
-  border:1px solid var(--border);
-  background:var(--bg);
-  color:var(--text-secondary);
-  cursor:pointer;
-  font-family:inherit;
-}
-.kbd-tab:hover{color:var(--text)}
-.kbd-tab.active{background:var(--accent);border-color:var(--accent);color:#fff}
-
-.kbd-legend{display:flex;flex-wrap:wrap;gap:1.1rem;margin-bottom:1.3rem;font-size:0.82rem;color:var(--text-secondary)}
-.kbd-legend-item{display:flex;align-items:center;gap:0.4rem}
-.kbd-swatch{width:14px;height:14px;border-radius:3px;display:inline-block;border:1.5px solid var(--border)}
-.kbd-swatch.k{background:#dbeafe;border-color:#bfdbfe}
-.kbd-swatch.l{background:var(--bg)}
-.kbd-swatch.s{background:var(--bg-alt)}
-.kbd-swatch.e{background:transparent;border-style:dashed}
-@media(prefers-color-scheme:dark){
-  .kbd-swatch.k{background:#1e3a5f;border-color:#1e40af}
-}
-
-.kbd-wrap{overflow-x:auto;padding-bottom:0.5rem}
-.kbd-grid{display:flex;flex-direction:column;gap:6px;width:max-content;padding:0.2rem 0.1rem}
-.kbd-row{display:flex;gap:6px}
-.kbd-row.r1{margin-left:23px}
-.kbd-row.r2{margin-left:36px}
-.kbd-row.r3{margin-left:54px}
-.kbd-key{
-  width:46px;
-  height:46px;
-  border-radius:8px;
-  border:1.5px solid var(--border);
-  display:flex;
-  align-items:center;
-  justify-content:center;
-  font-size:1.05rem;
-  font-weight:600;
-  color:var(--text);
-  background:var(--bg);
-  box-shadow:0 1px 0 var(--border);
-  user-select:none;
-  flex:none;
-}
-.kbd-key.k{background:#dbeafe;border-color:#bfdbfe;color:#1d4ed8}
-.kbd-key.s{background:var(--bg-alt);font-size:0.7rem;color:var(--text-secondary)}
-.kbd-key.e{background:transparent;border-style:dashed;box-shadow:none}
-@media(prefers-color-scheme:dark){
-  .kbd-key.k{background:#1e3a5f;border-color:#1e40af;color:#93c5fd}
-  .kbd-key.s{color:var(--text-secondary)}
-}
-@media(max-width:640px){
-  .kbd-key{width:36px;height:36px;font-size:0.85rem}
-  .kbd-key.s{font-size:0.62rem}
-  .kbd-row.r1{margin-left:18px}
-  .kbd-row.r2{margin-left:28px}
-  .kbd-row.r3{margin-left:42px}
-}
-
 /* Footer */
 footer{
   text-align:center;
@@ -319,6 +255,22 @@ footer p{margin-bottom:0.3rem}
   section{padding:2.5rem 0}
   .sc-table thead th:last-child,.sc-table tbody td:last-child{display:none}
 }
+
+/* Figures and screenshots */
+:root{--bad:#B91C1C;--good:#15803D;--soft:#DBEAFE;--line:#64748B}
+@media(prefers-color-scheme:dark){:root{--bad:#FCA5A5;--good:#86EFAC;--soft:#1E3A5F;--line:#94A3B8;--accent:#60A5FA}}
+.site-nav,.site-nav>div{flex-wrap:wrap}.site-nav a,.site-nav span{white-space:nowrap}
+figure{margin:1.2rem 0}
+figcaption{font-size:.85rem;color:var(--text-secondary);margin-top:.5rem}
+.shot img{display:block;width:100%;max-width:640px;height:auto;border:1px solid var(--border);border-radius:6px}
+.dia svg{display:block;width:100%;max-width:520px;height:auto}
+.dia text{font-family:system-ui,-apple-system,"Noto Sans JP",sans-serif;font-size:15px;fill:var(--text)}
+.dia .m{text-anchor:middle} .dia .s{font-size:13px;fill:var(--text-secondary)} .dia .b{font-weight:700}
+.dia .box{fill:var(--bg);stroke:var(--line);stroke-width:1.5} .dia .hot{fill:var(--soft);stroke:var(--accent);stroke-width:2}
+.dia .good{fill:none;stroke:var(--good);stroke-width:2.5} .dia .ln{fill:none;stroke:var(--line);stroke-width:2} .dia .ah{fill:var(--line)}
+.toc{display:flex;flex-wrap:wrap;gap:.5rem .6rem;justify-content:center;margin-top:1.4rem}
+.toc a{border:1px solid var(--border);background:var(--bg);border-radius:999px;padding:.3rem .9rem;font-size:.88rem}
+section[id],.card[id]{scroll-margin-top:4rem}
 </style>
 </head>
 <body>
@@ -329,6 +281,7 @@ footer p{margin-bottom:0.3rem}
     <span class="brand">awase (合わせ)</span>
     <a href="index.en.html">Home</a>
     <a href="usage.en.html" class="active">Usage</a>
+    <a href="layouts.en.html">Layouts</a>
     <a href="internals.en.html">Internals</a>
     <a href="changelog.en.html">Changelog</a>
     <a href="https://github.com/cuzic/awase">GitHub</a>
@@ -340,7 +293,24 @@ footer p{margin-bottom:0.3rem}
 <div class="page-header">
   <h1>Usage</h1>
   <p>Reference for keyboard shortcuts, tray operations, layout switching, the configuration file, and logs</p>
+<div class="toc"><a href="#setup">Getting started</a><a href="#trouble">Troubleshooting</a><a href="#shortcuts">Shortcuts</a><a href="#tray">Tray</a><a href="#settings">Settings</a><a href="#config">config.toml</a><a href="#layouts">Layouts</a><a href="#faq">FAQ</a></div>
 </div>
+
+<!-- Troubleshooting -->
+<section id="trouble">
+  <div class="container">
+    <h2 class="section-title">Troubleshooting</h2>
+    <p class="section-lead">Find the first thing to try from the symptom.</p>
+    <div class="card">
+      <h3>Start from the symptom</h3>
+      <figure class="dia"><svg viewBox="0 0 440 400" role="img" aria-labelledby="t1t t1d"><title id="t1t">First thing to try for each symptom</title><desc id="t1d">Romaji appears: Ctrl+Henkan. と becomes から: switch back to romaji input. Chords missed: raise the threshold. Everything is off: reset state from the tray. One app only: disable awase there.</desc><defs><marker id="t1a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="ah" d="M0,0L10,5L0,10z"/></marker></defs><text class="b" x="10" y="22">Symptom</text><text class="b" x="226" y="22">Try first</text><rect class="box" x="10" y="40" width="184" height="60" rx="8"/><text x="20" y="66">Romaji comes out</text><text class="s" x="20" y="87">ON/OFF is out of sync</text><path class="ln" d="M194,70H224" marker-end="url(#t1a)"/><rect class="hot" x="226" y="40" width="204" height="60" rx="8"/><text class="b" x="236" y="66">Ctrl+Henkan</text><text class="s" x="236" y="87">Sets the IME to ON, kana</text><rect class="box" x="10" y="112" width="184" height="60" rx="8"/><text x="20" y="138">と becomes から</text><text class="s" x="20" y="159">Consistent garbling</text><path class="ln" d="M194,142H224" marker-end="url(#t1a)"/><rect class="hot" x="226" y="112" width="204" height="60" rx="8"/><text class="b" x="236" y="138">Use romaji input</text><text class="s" x="236" y="159">Check the IME settings</text><rect class="box" x="10" y="184" width="184" height="60" rx="8"/><text x="20" y="210">Chords are missed</text><text class="s" x="20" y="231">れ etc. are hard to type</text><path class="ln" d="M194,214H224" marker-end="url(#t1a)"/><rect class="hot" x="226" y="184" width="204" height="60" rx="8"/><text class="b" x="236" y="210">Raise the threshold</text><text class="s" x="236" y="231">General Settings tab</text><rect class="box" x="10" y="256" width="184" height="60" rx="8"/><text x="20" y="282">Everything is off</text><text class="s" x="20" y="303">e.g. Shift seems stuck</text><path class="ln" d="M194,286H224" marker-end="url(#t1a)"/><rect class="hot" x="226" y="256" width="204" height="60" rx="8"/><text class="b" x="236" y="282">Reset state</text><text class="s" x="236" y="303">Tray right-click menu</text><rect class="box" x="10" y="328" width="184" height="60" rx="8"/><text x="20" y="354">Only one app fails</text><text class="s" x="20" y="375">Others are fine</text><path class="ln" d="M194,358H224" marker-end="url(#t1a)"/><rect class="hot" x="226" y="328" width="204" height="60" rx="8"/><text class="b" x="236" y="354">Disable awase there</text><text class="s" x="236" y="375">Disabled Apps tab</text></svg><figcaption>For details, see the <a href="#faq">FAQ</a> and the <a href="#disable-apps">Disabled Apps tab</a>.</figcaption></figure>
+    </div>
+    <div class="card">
+      <h3>If it still does not recover</h3>
+      <figure class="dia"><svg viewBox="0 0 440 328" role="img" aria-labelledby="t2t t2d"><title id="t2t">Steps to recover input</title><desc id="t2d">Press Ctrl+Henkan, then use Reset state in the tray, then Restart, and finally Report a bug.</desc><defs><marker id="t2a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="ah" d="M0,0L10,5L0,10z"/></marker></defs><rect class="hot" x="10" y="8" width="420" height="60" rx="8"/><text class="b" x="26" y="34">1. Press Ctrl+Henkan</text><text class="s" x="26" y="55">Twice in a row if there is uncommitted text</text><path class="ln" d="M220,68V90" marker-end="url(#t2a)"/><rect class="box" x="10" y="92" width="420" height="60" rx="8"/><text class="b" x="26" y="118">2. Tray: Reset state</text><text class="s" x="26" y="139">Uncommitted text is discarded</text><path class="ln" d="M220,152V174" marker-end="url(#t2a)"/><rect class="box" x="10" y="176" width="420" height="60" rx="8"/><text class="b" x="26" y="202">3. Tray: Restart</text><text class="s" x="26" y="223">Starts awase again</text><path class="ln" d="M220,236V258" marker-end="url(#t2a)"/><rect class="box" x="10" y="260" width="420" height="60" rx="8"/><text class="b" x="26" y="286">4. Tray: Report a bug...</text><text class="s" x="26" y="307">You can review and edit what is sent</text></svg><figcaption>Step 1 is normally enough. To set the IME to OFF instead, press Ctrl+Muhenkan. It does not work in <a href="#faq-sync">some cases</a>, such as MS-IME with Chrome.</figcaption></figure>
+    </div>
+  </div>
+</section>
 
 <!-- How input modes work -->
 <section>
@@ -382,25 +352,11 @@ footer p{margin-bottom:0.3rem}
 </section>
 
 <!-- Layout diagram -->
-<section>
+<section id="layouts">
   <div class="container">
-    <h2 class="section-title">NICOLA standard layout diagram</h2>
-    <p class="section-lead">This lists which character each key outputs in the bundled default layouts (JIS <code>layout/nicola.yab</code> / US <code>layout/nicola_us.yab</code>). The normal plane is produced by a single keystroke; the other three planes are produced by chording (a simultaneous keystroke) with the Muhenkan/Henkan key (thumb shift) or the pinky-shift key.</p>
-
-    <div class="kbd-tabs" id="kbd-model-tabs" role="tablist"></div>
-    <div class="kbd-tabs" id="kbd-tabs" role="tablist"></div>
-
-    <div class="kbd-legend">
-      <span class="kbd-legend-item"><span class="kbd-swatch k"></span>Roman-kana</span>
-      <span class="kbd-legend-item"><span class="kbd-swatch l"></span>Literal (symbols/digits)</span>
-      <span class="kbd-legend-item"><span class="kbd-swatch s"></span>Special key</span>
-      <span class="kbd-legend-item"><span class="kbd-swatch e"></span>Unassigned</span>
-    </div>
-
-    <div class="kbd-wrap">
-      <div id="kbd-grid" class="kbd-grid"></div>
-    </div>
-
+    <h2 class="section-title">Bundled layouts</h2>
+    <p class="section-lead">awase comes with six NICOLA (thumb-shift) layouts. The default for new installs is <code>nicola_keytop</code>.</p>
+    <p><a href="layouts.en.html">See the diagrams and how to choose</a></p>
     <p class="note" style="margin-top:1rem">
       The layout is fully customizable. You can edit it directly in the "Layout Editor" tab of the Settings window, or create your own <code>.yab</code> file and switch to it (see <a href="#layout-switch">Switching layouts</a>).
     </p>
@@ -408,7 +364,7 @@ footer p{margin-bottom:0.3rem}
 </section>
 
 <!-- Keyboard shortcuts -->
-<section>
+<section id="shortcuts">
   <div class="container">
     <h2 class="section-title">Keyboard shortcuts</h2>
     <p class="section-lead">These are the shortcuts in the default configuration. They can be changed in <code>config.toml</code>.</p>
@@ -425,12 +381,12 @@ footer p{margin-bottom:0.3rem}
         <tr>
           <td><span class="cat cat-ime">IME</span></td>
           <td><kbd>Ctrl</kbd> + <kbd>Henkan</kbd></td>
-          <td>Turn the IME ON. If it is already ON, reset it to hiragana / romaji / CapsLock OFF</td>
+          <td>Set the IME to ON and kana, and repair awase's internal state too (recovery key). If there is uncommitted text, press it twice in a row to write to the IME</td>
         </tr>
         <tr>
           <td><span class="cat cat-ime">IME</span></td>
           <td><kbd>Ctrl</kbd> + <kbd>Muhenkan</kbd></td>
-          <td>Turn the IME OFF (idempotent — nothing happens if it is already OFF)</td>
+          <td>Set the IME to OFF (recovery key). Closes it in one press even while composing</td>
         </tr>
         <tr>
           <td><span class="cat cat-ime">IME</span></td>
@@ -474,7 +430,7 @@ footer p{margin-bottom:0.3rem}
         </tr>
         <tr>
           <td><span class="cat cat-system">Emergency</span></td>
-          <td><kbd>Muhenkan</kbd> × 3 (within 400 ms)</td>
+          <td><kbd>Insert</kbd> × 5 (each within 400 ms of the last)</td>
           <td>Force the NICOLA engine OFF (for when a stuck Ctrl or similar keeps the shortcuts from working)</td>
         </tr>
         <tr>
@@ -487,8 +443,8 @@ footer p{margin-bottom:0.3rem}
 
     <p class="note" style="margin-top:1.2rem">
       <strong>About idempotent IME control:</strong>
-      <kbd>Ctrl</kbd>+<kbd>Henkan</kbd> is the operation "turn the IME ON." Unlike the traditional toggle approach, it always produces the intended result even if the current state has drifted.
-      It operates independently of the engine ON/OFF state. If the IME is already ON, it aligns any in-progress state (katakana, half-width alphanumeric, etc.) to hiragana / romaji / CapsLock OFF and re-commits it.
+      <kbd>Ctrl</kbd>+<kbd>Henkan</kbd> is the operation "turn the IME ON." Unlike the traditional toggle approach, it moves the IME in the same direction even if the current state has drifted (there are <a href="#faq-sync">known exceptions</a>).
+      It operates independently of the engine ON/OFF state. If there is uncommitted text, the first press does not write to the IME; pressing twice in a row does. If Google Japanese Input was closed while remembering alphanumeric mode, awase only opens it and leaves it alphanumeric.
     </p>
     <p class="note" style="margin-top:0.6rem">
       <strong>About the "IME-ON half-width alphanumeric" toggle:</strong>
@@ -499,7 +455,7 @@ footer p{margin-bottom:0.3rem}
 </section>
 
 <!-- Tray icon -->
-<section>
+<section id="tray">
   <div class="container">
     <h2 class="section-title">Tray-icon operations</h2>
     <p class="section-lead">The awase icon lives in the system tray at the far right of the taskbar.</p>
@@ -510,11 +466,13 @@ footer p{margin-bottom:0.3rem}
         <li><strong>Select layout</strong> — Lists the .yab files in <code>layouts_dir</code>. Selecting one switches the layout immediately</li>
         <li><strong>Settings...</strong> — Opens the Settings window</li>
         <li><strong>Clear IME-control learning cache</strong> — Deletes the per-app record of whether IMM32 can control the IME (<code>[imm_capability]</code> in <code>cache.toml</code>). Use it to recover from a mislearned entry. The keymap learning table (<code>keymap-learn-table.json</code>) is not deleted</li>
-        <li><strong>Restart process</strong> — Fully restarts the process when input misbehaves (see <a href="#panic-reset">"Emergency operations & reset"</a> for details)</li>
-        <li><strong>Auto-start</strong> — Enables/disables auto-start at logon (checked = enabled)</li>
+        <li><strong>Reset state</strong> (状態をリセット) — The last resort for recovering from any state. Uncommitted text is discarded</li>
+        <li><strong>Restart</strong> (再起動) — Starts awase again when input misbehaves (see <a href="#panic-reset">"Emergency operations & reset"</a> for details)</li>
+        <li><strong>View startup warnings</strong> — Shown only when there were warnings at startup. Opens the list</li>
+        <li><strong>Auto-start at logon</strong> — Enables/disables auto-start at logon (checked = enabled)</li>
         <li><strong>Restart as administrator</strong> — Restarts awase elevated via UAC. This lets it work even with apps that require administrator privileges (some games, for example)</li>
         <li><strong>Report a bug...</strong> — Sends symptoms and logs to the developer privately (see <a href="#bug-report">"Reporting Bugs"</a> for details)</li>
-        <li><strong>Enable/disable toggle</strong> — Toggles the engine ON/OFF (the same operation as <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F12</kbd>)</li>
+        <li><strong>Thumb-shift input / romaji input toggle</strong> — Toggles the engine ON/OFF (the same operation as <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F12</kbd>)</li>
         <li><strong>Exit</strong> — Quits awase</li>
       </ul>
     </div>
@@ -530,20 +488,23 @@ footer p{margin-bottom:0.3rem}
 </section>
 
 <!-- Settings window -->
-<section>
+<section id="settings">
   <div class="container">
     <h2 class="section-title">Settings window (awase-settings)</h2>
-    <p class="section-lead">Open it by right-clicking the tray icon → "Settings...". After making changes, use the "Apply" button to save them and apply them immediately.</p>
+    <p class="section-lead">Open it by right-clicking the tray icon → "Settings...". After making changes, use the "Apply" button to save them and apply them immediately. The settings window is in Japanese. The screenshots are from v2.4.0; click one to open it at full size. Fonts may look different on your Windows.</p>
 
     <div class="card">
       <h3>General Settings tab</h3>
+      <figure class="shot"><a href="img/settings/basic.png"><img src="img/settings/basic.png" width="748" height="411" loading="lazy" alt="General Settings tab (全般設定). Start with the simultaneous-keystroke threshold and the layout"></a><figcaption>General Settings tab (全般設定). Start with the simultaneous-keystroke threshold and the layout</figcaption></figure>
       <table class="tab-table">
         <tr><th>Item</th><th>Description</th></tr>
-        <tr><td>Keyboard model</td><td>Choose JIS (Japanese layout) or US (English layout)</td></tr>
+        <tr><td>Keyboard layout</td><td>Choose JIS (Japanese) or US (English). Switching also swaps the default thumb keys and hotkeys</td></tr>
         <tr><td>Simultaneous-keystroke threshold</td><td>The time window (ms) within which two keystrokes count as simultaneous. The NICOLA standard default is 100 ms</td></tr>
         <tr><td>Auto-start</td><td>Whether to start automatically at Windows logon</td></tr>
+        <tr><td>Check for updates</td><td>Asks for the latest version when you right-click the tray icon, and shows it in the menu if there is a newer one</td></tr>
         <tr><td>Layout</td><td>Selects the .yab layout file to use. "Rescan" refreshes the list</td></tr>
       </table>
+      <figure class="shot"><a href="img/settings/basic-layout-list.png"><img src="img/settings/basic-layout-list.png" width="748" height="411" loading="lazy" alt="The layout list. You can choose from the bundled layouts"></a><figcaption>The layout list. You can choose from the bundled layouts</figcaption></figure>
       <p class="note">The confirm mode (<code>confirm_mode</code>) and the speculative-output wait (<code>speculative_delay_ms</code>) have been removed from the settings screen. Most users kept the default <code>wait</code>, and offering other modes there added more complexity than benefit. The n-gram tie-break (3-key branching and insufficient-overlap decisions) is always active regardless of <code>confirm_mode</code>. To change it, edit <code>config.toml</code> directly as described under "Confirm-mode options" below. The margins for 3-key branching and insufficient-overlap decisions (<code>timing_margin_percent</code> / <code>min_overlap_margin_percent</code>) can be adjusted with the sliders on the "Advanced Settings" tab.</p>
     </div>
 
@@ -562,13 +523,17 @@ footer p{margin-bottom:0.3rem}
 
     <div class="card">
       <h3>Key Settings tab</h3>
+      <figure class="shot"><a href="img/settings/keys.png"><img src="img/settings/keys.png" width="748" height="611" loading="lazy" alt="Key Settings tab (キー設定). Sets the thumb keys and the keys that set the IME to ON or OFF"></a><figcaption>Key Settings tab (キー設定). Sets the thumb keys and the keys that set the IME to ON or OFF</figcaption></figure>
       <table class="tab-table">
         <tr><th>Item</th><th>Description</th></tr>
         <tr><td>Left thumb key</td><td>The key used for the left thumb-shift key (default: VK_NONCONVERT = Muhenkan)</td></tr>
         <tr><td>Right thumb key</td><td>The key used for the right thumb-shift key (default: VK_CONVERT = Henkan)</td></tr>
-        <tr><td>IME ON/OFF keys</td><td>The keys awase actively sends to turn the IME ON/OFF (idempotent). Multiple entries allowed</td></tr>
+        <tr><td>Muhenkan solo tap<br>Henkan solo tap</td><td>What happens when the key is pressed alone. "Disable (default)" does nothing. "Leave to the IME (pass-through)" lets you use the function assigned in the IME's key settings</td></tr>
+        <tr><td>Warn when a state-dependent key is detected</td><td>Tells you when awase finds a key whose effect depends on the IME state</td></tr>
+        <tr><td>Keys that force the IME to ON / OFF</td><td>Keys for fixing mode drift. Defaults: Ctrl+Henkan for ON, Ctrl+Muhenkan for OFF. Multiple entries allowed</td></tr>
         <tr><td>IME ON/OFF toggle</td><td>Key that flips ON⇔OFF based on the IME state at the moment it's pressed. Default: empty (follows the IME's own settings). Multiple entries allowed</td></tr>
       </table>
+      <figure class="shot"><a href="img/settings/keys-solo-tap-list.png"><img src="img/settings/keys-solo-tap-list.png" width="748" height="611" loading="lazy" alt="Choices for a Muhenkan solo tap: disable (default), or leave to the IME"></a><figcaption>Choices for a Muhenkan solo tap: disable (default), or leave to the IME</figcaption></figure>
       <p class="note">The keys that switch between thumb-shift input and romaji input (formerly called the "Thumb Shift ON/OFF keys") have moved to the "Advanced Settings" tab. See "Advanced Settings tab" below for details.</p>
       <p class="note">If you use GJI (Google Japanese Input) and have Muhenkan set as a thumb key, awase.exe reads config1.db at startup and whenever GJI is detected, and automatically decides whether to send a dedicated Fn key (default candidate: F21) instead of the raw Muhenkan key on a Muhenkan solo tap ("dedicated Fn-key conversion", ADR-091 §D3.2). This is for advanced users who want to toggle the character type (hiragana/katakana etc.) via a Muhenkan solo tap, and who also want to avoid "mode drift" (awase's assumption about GJI's state diverging from GJI's actual state). If GJI's config1.db doesn't yet have the "kana type switch" binding for that Fn key, awase.exe offers to add it via a popup (with your consent, backed up). There's currently no manual control for this in the settings screen. To pin a specific Fn key, edit <code>config.toml</code> directly, as shown in "Manually configuring GJI dedicated Fn-key conversion" below.</p>
       <p class="note">The "IME &rarr; awase" direction (keys awase interprets as external IME state changes, e.g. Hankaku/Zenkaku) has been removed from the GUI. It defaults to empty and is rarely needed, and the other candidates (IME-ON/IME-OFF keys) aren't physical keys, so exposing them in the GUI wasn't worth the clutter. You can still configure it by editing <code>config.toml</code> directly, as shown in "Manually setting IME-detection keys" below — but don't assign it the same key as "IME ON/OFF toggle" above, or that key will be double-processed and stop working correctly.</p>
@@ -598,15 +563,30 @@ footer p{margin-bottom:0.3rem}
     </div>
 
     <div class="card">
+      <h3>Layout Editor tab</h3>
+      <p style="color:var(--text-secondary);font-size:0.93rem;margin-bottom:0.6rem">Edit the layout (.yab) you are using on a picture of the keyboard. Click a key to open the edit panel below it.</p>
+      <figure class="shot"><a href="img/settings/layout-cell-selected.png"><img src="img/settings/layout-cell-selected.png" width="748" height="631" loading="lazy" alt="The か key selected. Its type is keystrokes, sending the romaji ka"></a><figcaption>The か key selected. Its type is keystrokes, sending the romaji ka</figcaption></figure>
+      <table class="tab-table">
+        <tr><th>Operation</th><th>What it does</th></tr>
+        <tr><td>Switch face</td><td>Four faces: plain, left thumb shift, right thumb shift and little-finger shift</td></tr>
+        <tr><td>Type</td><td>Keystrokes, literal, special key, VK code or none</td></tr>
+        <tr><td>Open / Export as</td><td>Loads another .yab / writes the current content to another file (the open file does not change)</td></tr>
+        <tr><td>Reload</td><td>Reads the file again. Unsaved edits are lost</td></tr>
+        <tr><td>Apply</td><td>Saves the edited layout and applies it to awase</td></tr>
+      </table>
+      <figure class="shot"><a href="img/settings/layout-2.png"><img src="img/settings/layout-2.png" width="748" height="631" loading="lazy" alt="The left thumb shift face"></a><figcaption>The left thumb shift face</figcaption></figure>
+      <figure class="shot"><a href="img/settings/layout-special-key-list.png"><img src="img/settings/layout-special-key-list.png" width="748" height="631" loading="lazy" alt="With the type set to special key, you choose the key to send from a list"></a><figcaption>With the type set to special key, you choose the key to send from a list</figcaption></figure>
+    </div>
+
+    <div class="card" id="disable-apps">
       <h3>Disabled Apps tab</h3>
+      <figure class="shot"><a href="img/settings/disable-apps.png"><img src="img/settings/disable-apps.png" width="748" height="371" loading="lazy" alt="Disabled Apps tab (アプリ無効化). Remote Desktop Connection is listed from the start"></a><figcaption>Disabled Apps tab (アプリ無効化). Remote Desktop Connection is listed from the start</figcaption></figure>
       <p style="color:var(--text-secondary);font-size:0.93rem;margin-bottom:0.7rem">While one of the listed apps has focus, awase is disabled entirely (it does no key conversion and no IME control; raw keys go straight to the app). Apps are specified by process name only; case and the presence or absence of <code>.exe</code> are ignored. Remote Desktop Connection (<code>mstsc.exe</code>) is listed by default. In the settings file this is <code>disable_apps</code> under <code>[app_overrides]</code>.</p>
-      <p style="color:var(--text-secondary);font-size:0.93rem;margin-bottom:0.7rem">The following settings, which override behavior per app using the combination of process name and window class name, are not in the settings screen. Set them by editing <code>[app_overrides]</code> in <code>config.toml</code> directly (see "Overriding behavior for specific windows" and "Per-app output-mode override" below).</p>
+      <p style="color:var(--text-secondary);font-size:0.93rem;margin-bottom:0.7rem">The following settings, which override behavior per app using the combination of process name and window class name, are not in the settings screen. Set them by editing <code>[app_overrides]</code> in <code>config.toml</code> directly (see "Overriding behavior for specific windows" below).</p>
       <table class="tab-table">
         <tr><th>Setting type</th><th>Description</th><th>Example use</th></tr>
         <tr><td>Force as text input</td><td>Always enable NICOLA input regardless of the automatic classification</td><td>Apps that are mistakenly bypassed</td></tr>
         <tr><td>Force as bypass</td><td>Always disable the engine</td><td>Start menu, password managers</td></tr>
-        <tr><td>Force as VK output mode</td><td>Send romaji as VK keystrokes</td><td>Chrome, Edge, Electron-based apps</td></tr>
-        <tr><td>Force as TSF output mode</td><td>Send in TSF native mode</td><td>TSF-direct apps such as Windows Terminal</td></tr>
       </table>
       <p class="note" style="margin-top:0.7rem">You can find process names and class names in the log when you start with <code>awase.exe --debug</code>.</p>
     </div>
@@ -614,11 +594,12 @@ footer p{margin-bottom:0.3rem}
     <div class="card">
       <h3>Advanced Settings tab</h3>
       <p style="color:var(--text-secondary);font-size:0.93rem;margin-bottom:0.6rem">This tab collects settings you won't touch day to day.</p>
+      <figure class="shot"><a href="img/settings/advanced.png"><img src="img/settings/advanced.png" width="748" height="1001" loading="lazy" alt="The whole Advanced Settings tab (上級者向け設定)"></a><figcaption>The whole Advanced Settings tab (上級者向け設定)</figcaption></figure>
       <table class="tab-table">
         <tr><th>Item</th><th>Description</th></tr>
         <tr><td>Switch to thumb-shift input</td><td>Keys that switch to thumb-shift input (NICOLA conversion) (formerly the "Thumb Shift ON key"). Multiple entries allowed</td></tr>
         <tr><td>Switch to romaji input</td><td>Keys that switch to romaji input (passed through without conversion) (formerly the "Thumb Shift OFF key"). Multiple entries allowed</td></tr>
-        <tr><td>Switch to romaji input on five solo taps</td><td>Switches to romaji input when the specified key is tapped alone five times in a row within 400 ms. An emergency escape for a stuck Ctrl and similar situations</td></tr>
+        <tr><td>Switch to romaji input on five solo taps</td><td>Switches to romaji input when the specified key (default: Insert) is tapped alone five times in a row, each within 400 ms of the last. An emergency escape for a stuck Ctrl and similar situations</td></tr>
         <tr><td>Thumb-shift input / romaji input toggle</td><td>A global hotkey that toggles between thumb-shift input and romaji input (formerly the "Thumb Shift-toggle hotkey"; default: Ctrl+Shift+F12)</td></tr>
         <tr><td>3-key branching margin</td><td>When three keys arrive as character → thumb → character, the boundary (%) between committing on timing alone and deciding with n-gram</td></tr>
         <tr><td>Insufficient-overlap margin</td><td>The boundary (%) below which the physical overlap time of a character key and a thumb key counts as "insufficient overlap"</td></tr>
@@ -640,12 +621,16 @@ footer p{margin-bottom:0.3rem}
             <li>In all windows, switch to hiragana if Japanese and to half-width alphanumeric if alphanumeric (works only when the half-width alphanumeric toggle is enabled)</li>
           </ul>
           For the three "switch to hiragana" options, the settings screen itself warns that the feature "has not yet been verified on real machines." If you run into problems, switch back to "Record only." The numbers and target apps can be adjusted under the collapsible "Details (numbers and target apps)." In the settings file these are <code>mode</code> (<code>"off"</code>/<code>"observe"</code>/<code>"ime_on"</code>/<code>"ime_on_eisu"</code>, default <code>"observe"</code>) and <code>scope</code> (<code>"unobserved"</code>/<code>"all"</code>, default <code>"unobserved"</code>) under <code>[auto_detect]</code></td></tr>
+        <tr><td>Reading the input indicator</td><td>In windows whose IME state cannot be read, awase reads the glyph of the taskbar input indicator as an aid. It writes nothing to the IME. Because it reads part of the screen, antivirus software may consider it suspicious, so the default is "don't use." Takes effect after restarting awase</td></tr>
       </table>
+      <figure class="shot"><a href="img/settings/advanced-detect-list.png"><img src="img/settings/advanced-detect-list.png" width="748" height="1001" loading="lazy" alt="The behaviors available for input-language estimation"></a><figcaption>The behaviors available for input-language estimation</figcaption></figure>
+      <figure class="shot"><a href="img/settings/advanced-detect-detail.png"><img src="img/settings/advanced-detect-detail.png" width="748" height="1001" loading="lazy" alt="With "Details (numbers and target apps)" expanded"></a><figcaption>With "Details (numbers and target apps)" expanded</figcaption></figure>
       <p class="note">"Input-language estimation from keystrokes" records the result of its judgement in the journal even in the default "Record only" mode. The journal is sent when you attach logs to a bug report, so if that concerns you, set it to "Disabled" or check the pre-send preview.</p>
     </div>
 
     <div class="card">
       <h3>Key Swap tab</h3>
+      <figure class="shot"><a href="img/settings/key-swap-edited.png"><img src="img/settings/key-swap-edited.png" width="748" height="721" loading="lazy" alt="Key Swap tab (キーの入れ替え) with Henkan ⇄ Space selected. Nothing has been applied yet"></a><figcaption>Key Swap tab (キーの入れ替え) with Henkan ⇄ Space selected. Nothing has been applied yet</figcaption></figure>
       <p style="color:var(--text-secondary);font-size:0.93rem;margin-bottom:0.6rem">Swaps the positions of the keys you choose. Because it rewrites the Windows registry (Scancode Map), it works regardless of keyboard type or app. On the keyboard diagram, drag the function of the key you want to swap and drop it on the destination key (or click the two keys in turn). Besides swapping two keys, you can also create a swap that rotates three or more keys in turn (for example A→B→C→A).</p>
       <table class="tab-table">
         <tr><th>Operation</th><th>What it does</th></tr>
@@ -656,10 +641,12 @@ footer p{margin-bottom:0.3rem}
         <tr><td>Clear all</td><td>To undo the swaps, press "Clear all" → "Apply swaps" → restart, in that order. To undo just one swap, press "Revert" under the key ("Clear (N keys)" for a rotation of three or more)</td></tr>
       </table>
       <p class="note">A thumb key that also serves as the IME ON/OFF key cannot be swapped. A confirmation is shown before applying in cases such as when another tool's settings would be lost. Applying shows one administrator-privilege (UAC) prompt, and a restart is needed for the change to take effect (signing out alone is not enough; with Fast Startup enabled, shutting down may not apply it either). This setting affects the whole PC (all users) and does not work inside a Remote Desktop session. Swaps set by other tools are listed read-only, and awase does not change them.</p>
+      <figure class="shot"><a href="img/settings/key-swap-help.png"><img src="img/settings/key-swap-help.png" width="748" height="791" loading="lazy" alt="With the on-screen help and detailed notes expanded"></a><figcaption>With the on-screen help and detailed notes expanded</figcaption></figure>
     </div>
 
     <div class="card">
       <h3>Shortcuts tab — Muhenkan/Henkan as Space only while the IME is OFF</h3>
+      <figure class="shot"><a href="img/settings/keymap-space-rules.png"><img src="img/settings/keymap-space-rules.png" width="748" height="691" loading="lazy" alt="After adding the two rules with the button (not saved until you press Apply)"></a><figcaption>After adding the two rules with the button (not saved until you press Apply)</figcaption></figure>
       <p style="color:var(--text-secondary);font-size:0.93rem;margin-bottom:0.6rem">On the "Shortcuts" tab (shortcut remapping), you can register rules that replace a key input with another key. If you set a rule's "IME state" to "when OFF," a solo press of the Muhenkan or Henkan key can be turned into another key only while the IME is OFF (when thumb shift is not active). Pressing the "Make Muhenkan/Henkan Space while the IME is OFF" button adds two rules that turn Muhenkan and Henkan into Space. While the IME is ON, they keep working as thumb-shift keys as before. This is an opt-in feature for those who want it, and nothing is registered by default.</p>
       <div class="code-block">[[keymaps]]
 from = "VK_NONCONVERT"
@@ -675,6 +662,7 @@ ime = "off"</div>
 
     <div class="card">
       <h3>IME Key Learning tab</h3>
+      <figure class="shot"><a href="img/settings/calibration.png"><img src="img/settings/calibration.png" width="748" height="371" loading="lazy" alt="IME Key Learning tab (IMEキー学習). Before learning, the built-in prediction table is used"></a><figcaption>IME Key Learning tab (IMEキー学習). Before learning, the built-in prediction table is used</figcaption></figure>
       <p style="color:var(--text-secondary);font-size:0.93rem;margin-bottom:0.6rem">For the IME you use, automatically goes through every supported key × state and measures how pressing each key changes the IME state. Run it if the IME-state display or the opening/closing of NICOLA input sometimes drifts from what you actually type.</p>
       <table class="tab-table">
         <tr><th>Operation</th><th>What it does</th></tr>
@@ -688,7 +676,7 @@ ime = "off"</div>
 </section>
 
 <!-- config.toml -->
-<section>
+<section id="config">
   <div class="container">
     <h2 class="section-title">Key config.toml settings</h2>
     <p class="section-lead">awase's behavior can be tuned in detail in <code>config.toml</code>.</p>
@@ -712,10 +700,10 @@ ime_off = ["Ctrl+無変換"]
 # IME ON/OFF toggle (flips based on the IME state at the moment it's pressed. Default: empty = follow the IME's own settings)
 ime_toggle = []
 
-# Emergency: pressing Muhenkan alone three times within 400 ms turns the engine OFF.
+# Emergency: pressing Insert alone five times (each within 400 ms) turns the engine OFF.
 # A last resort for when Ctrl gets stuck and the shortcuts stop working.
-# Disable it with an empty string "" or by deleting the line.
-engine_off_solo_triple = "VK_NONCONVERT"</div>
+# Disable it with an empty string "".
+engine_off_solo_repeat = "VK_INSERT"</div>
       <p class="note" style="margin-top:0.7rem"><code>engine_on_ime_key</code>/<code>engine_off_ime_key</code> (which sent an IME mode key when the engine turned ON/OFF) have been removed. They are ignored if still present in <code>config.toml</code> (a notice is shown at startup — delete those lines). There is no replacement (use <code>ime_on</code>/<code>ime_off</code> above to open/close the IME).</p>
       <p class="note" style="margin-top:0.7rem">To assign multiple keys, add them to the array: <code>["Ctrl+Shift+変換", "Ctrl+F8"]</code></p>
       <p class="note">A global hotkey (which works regardless of app focus) is set with <code>engine_toggle_hotkey = "Ctrl+Shift+F12"</code> under <code>[general]</code>.</p>
@@ -849,8 +837,8 @@ steps = ["'（'", "CV4D", "'）'", "CV4D", "左"]</div>
 
       <p style="color:var(--text-secondary);font-size:0.93rem;margin-bottom:0.4rem"><strong>Method 1 — tray icon (when the mouse is usable; more reliable)</strong></p>
       <p style="color:var(--text-secondary);font-size:0.93rem;margin-bottom:0.7rem">
-        Right-click the awase icon in the taskbar → "<strong>Restart process</strong>"<br>
-        <span style="font-size:0.88rem">Fully restarts the awase process. This reliably clears any stuck state.</span>
+        Right-click the awase icon in the taskbar → "<strong>Reset state</strong>" (状態をリセット). If that does not help, "<strong>Restart</strong>" (再起動)<br>
+        <span style="font-size:0.88rem">After restarting, "Restart" performs the same cleanup as "Reset state."</span>
       </p>
 
       <p style="color:var(--text-secondary);font-size:0.93rem;margin-bottom:0.4rem"><strong>Method 2 — keyboard shortcut (panic reset)</strong></p>
@@ -876,22 +864,22 @@ steps = ["'（'", "CV4D", "'）'", "CV4D", "左"]</div>
     </div>
 
     <div class="card">
-      <h3>Force the engine OFF — triple-tap the Muhenkan key</h3>
+      <h3>Force the engine OFF — tap the Insert key five times</h3>
       <p style="color:var(--text-secondary);font-size:0.93rem;margin-bottom:0.8rem">
         A last resort for forcing the NICOLA engine to stop when even the normal shortcuts do not work — for example, when the Ctrl key is stuck.
-        It is <strong>enabled by default</strong> (already assigned to the Muhenkan key).
+        It is <strong>enabled by default</strong> (already assigned to the Insert key).
       </p>
       <div class="code-block" data-example="usage-en-12" data-mode="asis" data-default="keys">[keys]
-# Key that turns the engine OFF when tapped alone three times within 400 ms (default: Muhenkan)
-engine_off_solo_triple = "VK_NONCONVERT"
+# Key that turns the engine OFF when tapped alone five times, each within 400 ms (default: Insert)
+engine_off_solo_repeat = "VK_INSERT"
 
 # Specify an empty string to disable it
-# engine_off_solo_triple = ""</div>
+# engine_off_solo_repeat = ""</div>
       <p style="color:var(--text-secondary);font-size:0.93rem;margin-top:0.8rem;margin-bottom:0.4rem">
-        <strong>Operation:</strong> tap <kbd>Muhenkan</kbd> alone, without pressing it together with another key, <strong>three times within 400 ms</strong>
+        <strong>Operation:</strong> tap <kbd>Insert</kbd> alone <strong>five times</strong>, each within 400 ms of the last
       </p>
       <p style="color:var(--text-secondary);font-size:0.88rem">
-        * During normal thumb-shift input, this is counted as a "thumb-key solo timeout," so the design makes it unlikely to fire accidentally during the flow of typing.
+        * The old name <code>engine_off_solo_triple</code> still works.
       </p>
     </div>
   </div>
@@ -915,7 +903,7 @@ engine_off_solo_triple = "VK_NONCONVERT"
     <div class="card">
       <h3>Adding a custom layout</h3>
       <ol style="padding-left:1.4em;color:var(--text-secondary)">
-        <li style="margin-bottom:0.4rem">Place a new <code>.yab</code> file in the folder specified by <code>layouts_dir</code> in <code>config.toml</code> (the default is <code>config/</code>)</li>
+        <li style="margin-bottom:0.4rem">Place a new <code>.yab</code> file in the folder specified by <code>layouts_dir</code> in <code>config.toml</code> (<code>layout</code> in the distributed <code>config.toml</code>)</li>
         <li style="margin-bottom:0.4rem">Press the "Rescan" button on the "General Settings" tab of the Settings window</li>
         <li>The new layout appears in the dropdown; select it and press "Apply"</li>
       </ol>
@@ -1012,10 +1000,14 @@ engine_off_solo_triple = "VK_NONCONVERT"
 </section>
 
 <!-- Initial setup steps -->
-<section>
+<section id="setup">
   <div class="container">
     <h2 class="section-title">Initial setup steps</h2>
     <p class="section-lead">Recommended steps for using awase for the first time.</p>
+    <div class="card">
+      <h3>Overview</h3>
+      <figure class="dia"><svg viewBox="0 0 440 412" role="img" aria-labelledby="s1t s1d"><title id="s1t">Getting started</title><desc id="s1d">Quit other thumb-shift software, install awase, set the IME to romaji input, turn it on with Ctrl+Henkan and try typing.</desc><defs><marker id="s1a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="ah" d="M0,0L10,5L0,10z"/></marker></defs><rect class="hot" x="10" y="8" width="420" height="60" rx="8"/><text class="b" x="26" y="34">1. Quit other thumb-shift software</text><text class="s" x="26" y="55">Yamabuki R, Japanist, etc. Running both is unstable</text><path class="ln" d="M220,68V90" marker-end="url(#s1a)"/><rect class="box" x="10" y="92" width="420" height="60" rx="8"/><text class="b" x="26" y="118">2. Install and start awase</text><text class="s" x="26" y="139">Run the MSI. An icon appears in the tray</text><path class="ln" d="M220,152V174" marker-end="url(#s1a)"/><rect class="box" x="10" y="176" width="420" height="60" rx="8"/><text class="b" x="26" y="202">3. Set the IME to romaji input</text><text class="s" x="26" y="223">With kana input, characters come out garbled</text><path class="ln" d="M220,236V258" marker-end="url(#s1a)"/><rect class="box" x="10" y="260" width="420" height="60" rx="8"/><text class="b" x="26" y="286">4. Press Ctrl+Henkan to turn the IME on</text><text class="s" x="26" y="307">Open Notepad or similar first</text><path class="ln" d="M220,320V342" marker-end="url(#s1a)"/><rect class="good" x="10" y="344" width="420" height="60" rx="8"/><text class="b" x="26" y="370">5. Try typing</text><text class="s" x="26" y="391">If kana appears, you are done</text></svg><figcaption>By default the left thumb key is Muhenkan and the right one is Henkan.</figcaption></figure>
+    </div>
 
     <div class="card">
       <h3>1. Confirm it is running</h3>
@@ -1040,30 +1032,19 @@ engine_off_solo_triple = "VK_NONCONVERT"
       <ul>
         <li>Confirm you are using Google Japanese Input or Microsoft IME (awase supports both IMEs)</li>
         <li>Turn the IME ON with <kbd>Ctrl</kbd>+<kbd>Henkan</kbd> before you start typing</li>
-        <li>If only the first character comes out as an alphabetic letter, awase corrects it automatically (TSF cold-start handling)</li>
+        <li>If awase judges that the first character came out as a plain letter, it deletes it and types it again</li>
       </ul>
-      <p style="color:var(--text-secondary);font-size:0.93rem;margin-top:0.8rem;margin-bottom:0.2rem">
-        <strong>You may catch a momentary glimpse of "あ" (the throwaway-keystroke feature)</strong>
-      </p>
-      <p style="color:var(--text-secondary);font-size:0.93rem;margin-bottom:0.2rem">
-        In Chrome and Windows Terminal, when you type for the first time right after the IME turns ON, "あ" may appear momentarily and immediately disappear.
-        This is a sign that the <strong>throwaway-keystroke feature</strong> is working correctly.
-      </p>
-      <p style="color:var(--text-secondary);font-size:0.93rem">
-        In TSF apps such as Chrome, there is no official way to confirm from the outside whether the IME is ready to accept input.
-        So awase briefly performs the operation "press the <kbd>A</kbd> key and delete it with <kbd>BS</kbd>" before the screen is drawn,
-        and confirms that input is ready by observing whether the IME was able to convert it to "あ".
-        Based on the information gained from this throwaway keystroke, it sends the character you actually want to type at exactly the right moment.
-        Normally nothing appears on screen, but depending on timing, "あ" may be visible for just an instant.
+      <p style="color:var(--text-secondary);font-size:0.93rem;margin-top:0.8rem">
+        A plain letter may be visible for an instant while it is retyped. See <a href="internals.en.html#coldstart">How It Works</a> for details.
       </p>
     </div>
 
     <div class="card">
-      <h3>5. Resetting when the engine misbehaves</h3>
+      <h3>4. Resetting when the engine misbehaves</h3>
       <ul>
         <li>Explicitly turn the engine ON with <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Henkan</kbd></li>
         <li>Explicitly turn the IME ON with <kbd>Ctrl</kbd>+<kbd>Henkan</kbd></li>
-        <li>If that still does not resolve it, right-click the tray icon → toggle with "Enable/disable toggle"</li>
+        <li>If that still does not resolve it, right-click the tray icon → "Reset state" (see <a href="#trouble">Troubleshooting</a>)</li>
       </ul>
     </div>
   </div>
@@ -1106,23 +1087,21 @@ engine_off_solo_triple = "VK_NONCONVERT"
       <h3>I can only pick conversion candidates with the Space key (the thumb keys don't move to the next candidate)</h3>
       <p style="color:var(--text-secondary);font-size:0.93rem;margin-bottom:0.6rem">
         By default, solo taps of the thumb keys (Henkan / Muhenkan) are always ignored to prevent IME misbehavior
-        (both "Always ignore a solo tap of the Henkan key" and "Always ignore a solo tap of the Muhenkan key"
-        on the "Key Settings" tab of the settings screen are enabled by default).
+        (both "Muhenkan solo tap" and "Henkan solo tap" on the "Key Settings" tab are set to "Disable" by default).
       </p>
       <p class="note">
-        If you want to use thumb-key solo taps to step through conversion candidates, uncheck the option for the key you actually
-        use as a thumb key ("Always ignore a solo tap of the Muhenkan key" if your left thumb key is Muhenkan, and
-        "Always ignore a solo tap of the Henkan key" if your right thumb key is Henkan).
+        If you want to use thumb-key solo taps to step through conversion candidates, set the option for the key you actually
+        use as a thumb key ("Muhenkan solo tap" or "Henkan solo tap") to "Leave to the IME (pass-through)."
       </p>
       <p class="note">
-        For a solo tap you have unchecked, if the IME assigns that key to IME on/off/toggle
+        For a solo tap set to "Leave to the IME," if the IME assigns that key to IME on/off/toggle
         (including when you wrote it in <code>keys.ime_on</code>/<code>ime_off</code>), awase does not pass the raw key to the OS;
         instead it sends IME on/off <strong>just once</strong> according to the current state.
-        While the option is checked (the default), awase never moves the IME on a solo tap.
+        While it is set to "Disable" (the default), awase never moves the IME on a solo tap.
       </p>
     </div>
 
-    <div class="card">
+    <div class="card" id="faq-sync">
       <h3>Pressing an IME on/off key leaves the IME and NICOLA states out of sync</h3>
       <p style="color:var(--text-secondary);font-size:0.93rem;margin-bottom:0.6rem">
         When you press an IME key such as Ctrl+Henkan, Ctrl+Muhenkan, Hankaku/Zenkaku, Kana, or Kanji, awase makes sure — whatever its internal state —
@@ -1141,11 +1120,11 @@ engine_off_solo_triple = "VK_NONCONVERT"
       <h3>The Muhenkan key misfires in the middle of a word (the kana type switches unintentionally, etc.)</h3>
       <p style="color:var(--text-secondary);font-size:0.93rem;margin-bottom:0.6rem">
         Another key you meant to press simultaneously may, depending on timing, be detected as a solo tap
-        of the Muhenkan key. If you have unchecked the option in the item above, that solo tap is
+        of the Muhenkan key. If you chose "Leave to the IME" in the item above, that solo tap is
         sent straight to the OS / IME and causes an unintended mode switch.
       </p>
       <p class="note">
-        Checking "Always ignore a solo tap of the Muhenkan key" (enabled by default) stops solo taps from
+        Setting "Muhenkan solo tap" to "Disable" (the default) stops solo taps from
         being sent at all and prevents the misfire. Note, however, that with this setting enabled, the
         "step through candidates with the thumb keys" behavior in the item above is not available — the two cannot be used together.
       </p>
@@ -1161,19 +1140,16 @@ engine_off_solo_triple = "VK_NONCONVERT"
     </div>
 
     <div class="card">
-      <h3>In Chrome / Edge / Brave and similar, a different character such as "あ" flashes and disappears when typing the first character</h3>
+      <h3>In Chrome / Edge / Brave and similar, a plain letter flashes and disappears when typing the first character</h3>
       <p style="color:var(--text-secondary);font-size:0.93rem">
-        This is normal. As a cold-start countermeasure, the "throwaway-keystroke feature" briefly sends a dummy character
-        to check whether the IME is ready to accept input. For details, see "If input does not work well in Chrome / Edge"
-        under "Initial setup steps." In some apps, such as text editors, the warm state is kept,
-        so this may not happen at all.
+        awase has judged that the character came out as a plain letter and is deleting and retyping it. It is fine as long as the correct kana remains. See <a href="internals.en.html#coldstart">How It Works</a> for details.
       </p>
     </div>
 
     <div class="card">
       <h3>I want to know which key symbols such as ： and ＠ are assigned to</h3>
       <p style="color:var(--text-secondary);font-size:0.93rem">
-        The "NICOLA standard layout diagram" near the top of this page shows the assignment of every key. If you want your own
+        The <a href="layouts.en.html">Bundled layouts</a> page shows the assignment of every key. If you want your own
         arrangement, you can change it in the "Layout Editor" tab of the settings screen or by editing the <code>.yab</code> file directly.
       </p>
     </div>
@@ -1196,117 +1172,6 @@ engine_off_solo_triple = "VK_NONCONVERT"
   <p>Created by <a href="https://github.com/cuzic">cuzic</a></p>
 </footer>
 
-<script>
-// A direct diagram of the contents of layout/nicola.yab (the NICOLA standard layout, JIS).
-// Each cell is [display char, type], where the type is k=Roman-kana / l=literal / s=special key / e=unassigned.
-const KBD_PLANES = [
-  { title: 'Normal', rows: [
-    [['１','l'],['２','l'],['３','l'],['４','l'],['５','l'],['６','l'],['７','l'],['８','l'],['９','l'],['０','l'],['－','l'],['','e'],['','e']],
-    [['。','l'],['か','k'],['た','k'],['こ','k'],['さ','k'],['ら','k'],['ち','k'],['く','k'],['つ','k'],['，','l'],['、','l'],['','e']],
-    [['う','k'],['し','k'],['て','k'],['け','k'],['せ','k'],['は','k'],['と','k'],['き','k'],['い','k'],['ん','k'],['BS','s'],['Esc','s']],
-    [['．','l'],['ひ','k'],['す','k'],['ふ','k'],['へ','k'],['め','k'],['そ','k'],['ね','k'],['ほ','k'],['／','l'],['','e']],
-  ]},
-  { title: 'Left thumb shift', rows: [
-    [['？','l'],['／','l'],['～','l'],['「','l'],['」','l'],['［','l'],['］','l'],['（','l'],['）','l'],['｛','l'],['｝','l'],['','e'],['','e']],
-    [['ぁ','k'],['え','k'],['り','k'],['ゃ','k'],['れ','k'],['ぱ','k'],['ぢ','k'],['ぐ','k'],['づ','k'],['ぴ','k'],['','e'],['','e']],
-    [['を','k'],['あ','k'],['な','k'],['ゅ','k'],['も','k'],['ば','k'],['ど','k'],['ぎ','k'],['ぽ','k'],['よ','k'],['BS','s'],['Esc','s']],
-    [['ぅ','k'],['ー','l'],['ろ','k'],['や','k'],['ぃ','k'],['ぷ','k'],['ぞ','k'],['ぺ','k'],['ぼ','k'],['゛','l'],['','e']],
-  ]},
-  { title: 'Right thumb shift', rows: [
-    [['？','l'],['／','l'],['～','l'],['「','l'],['」','l'],['［','l'],['］','l'],['（','l'],['）','l'],['｛','l'],['｝','l'],['','e'],['','e']],
-    [['゜','l'],['が','k'],['だ','k'],['ご','k'],['ざ','k'],['よ','k'],['に','k'],['る','k'],['ま','k'],['ぇ','k'],['','e'],['','e']],
-    [['ゔ','k'],['じ','k'],['で','k'],['げ','k'],['ぜ','k'],['み','k'],['お','k'],['の','k'],['ょ','k'],['っ','k'],['BS','s'],['Esc','s']],
-    [['','e'],['び','k'],['ず','k'],['ぶ','k'],['べ','k'],['ぬ','k'],['ゆ','k'],['む','k'],['わ','k'],['ぉ','k'],['','e']],
-  ]},
-  { title: 'Pinky shift', rows: [
-    [['！','l'],['＂','l'],['＃','l'],['＄','l'],['％','l'],['＆','l'],['＇','l'],['（','l'],['）','l'],['：','l'],['＝','l'],['～','l'],['｜','l']],
-    [['Ｑ','l'],['Ｗ','l'],['Ｅ','l'],['Ｒ','l'],['Ｔ','l'],['Ｙ','l'],['Ｕ','l'],['Ｉ','l'],['Ｏ','l'],['Ｐ','l'],['＇','l'],['｛','l']],
-    [['Ａ','l'],['Ｓ','l'],['Ｄ','l'],['Ｆ','l'],['Ｇ','l'],['Ｈ','l'],['Ｊ','l'],['Ｋ','l'],['Ｌ','l'],['＋','l'],['＊','l'],['｝','l']],
-    [['Ｚ','l'],['Ｘ','l'],['Ｃ','l'],['Ｖ','l'],['Ｂ','l'],['Ｎ','l'],['Ｍ','l'],['＜','l'],['＞','l'],['？','l'],['＿','l']],
-  ]},
-];
-
-// layout/nicola_us.yab is generated from layout/nicola.yab (JIS) by dropping
-// the physical keys that don't exist on a US keyboard (the last column of
-// row0, and the last column of row2/row3 on each plane — row1 has the same
-// column count on both). So the US plane data isn't duplicated here; it's
-// derived mechanically from the JIS plane data (KBD_PLANES) below.
-function toUsRows(rows) {
-  return rows.map((row, rowIndex) => (rowIndex === 1 ? row : row.slice(0, -1)));
-}
-
-const KBD_MODELS = [
-  { key: 'jis', label: 'JIS layout (nicola.yab)', planes: KBD_PLANES },
-  {
-    key: 'us',
-    label: 'US layout (nicola_us.yab)',
-    planes: KBD_PLANES.map((plane) => ({ title: plane.title, rows: toUsRows(plane.rows) })),
-  },
-];
-
-(() => {
-  const modelTabsEl = document.getElementById('kbd-model-tabs');
-  const tabsEl = document.getElementById('kbd-tabs');
-  const gridEl = document.getElementById('kbd-grid');
-  if (!modelTabsEl || !tabsEl || !gridEl) return;
-
-  let modelIndex = 0;
-  let planeIndex = 0;
-
-  function renderGrid() {
-    gridEl.innerHTML = '';
-    KBD_MODELS[modelIndex].planes[planeIndex].rows.forEach((row, rowIndex) => {
-      const rowEl = document.createElement('div');
-      rowEl.className = `kbd-row r${rowIndex}`;
-      row.forEach(([label, type]) => {
-        const keyEl = document.createElement('div');
-        keyEl.className = `kbd-key ${type}`;
-        keyEl.textContent = label;
-        rowEl.appendChild(keyEl);
-      });
-      gridEl.appendChild(rowEl);
-    });
-  }
-
-  function renderPlaneTabs() {
-    tabsEl.innerHTML = '';
-    KBD_MODELS[modelIndex].planes.forEach((plane, i) => {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'kbd-tab' + (i === planeIndex ? ' active' : '');
-      btn.textContent = plane.title;
-      btn.addEventListener('click', () => {
-        planeIndex = i;
-        renderPlaneTabs();
-        renderGrid();
-      });
-      tabsEl.appendChild(btn);
-    });
-  }
-
-  function renderModelTabs() {
-    modelTabsEl.innerHTML = '';
-    KBD_MODELS.forEach((model, i) => {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'kbd-tab' + (i === modelIndex ? ' active' : '');
-      btn.textContent = model.label;
-      btn.addEventListener('click', () => {
-        modelIndex = i;
-        planeIndex = 0;
-        renderModelTabs();
-        renderPlaneTabs();
-        renderGrid();
-      });
-      modelTabsEl.appendChild(btn);
-    });
-  }
-
-  renderModelTabs();
-  renderPlaneTabs();
-  renderGrid();
-})();
-</script>
 
 </body>
 </html>

@@ -34,16 +34,8 @@ use crate::vk::{parse_key_combo, VkCodeExt};
 /// 無言で無効になる)、`default_mismatch`(「デフォルト値」と書いた例が
 /// `KeysConfig::default()` と違う)。
 ///
-/// 段階1(`from_name` の寛容化)で `unresolved` の行が消えた。`default_mismatch` は文書の誤りで、
-/// 別途直す。
-const DOC_KNOWN_FAILURES: &[&str] = &[
-    // 文書の「デフォルト値」の例が実際の既定値(`VK_INSERT`)と違う(文書が古い。既定は
-    // ADR-199 以前に無変換から Insert へ変わった)。文書側を直すときに消す。
-    "usage-ja-2|default_mismatch|keys.engine_off_solo_repeat",
-    "usage-ja-12|default_mismatch|keys.engine_off_solo_repeat",
-    "usage-en-2|default_mismatch|keys.engine_off_solo_repeat",
-    "usage-en-12|default_mismatch|keys.engine_off_solo_repeat",
-];
+/// 段階1(`from_name` の寛容化)で `unresolved` の行が、文書の修正で `default_mismatch` の行が消えた。
+const DOC_KNOWN_FAILURES: &[&str] = &[];
 
 /// 合成 config の「既知の失敗」。書式は `"<ファイル名>|<種別>|<詳細>"`(種別は上と同じ)。
 const FIXTURE_KNOWN_FAILURES: &[&str] = &[

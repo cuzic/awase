@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>awase — Thumb-Shift (NICOLA) Keyboard Emulator</title>
-<meta name="description" content="A fast, rock-solid thumb-shift (NICOLA) keyboard emulator written in Rust. Full support even for tricky apps like Chrome, Zoom, and LINE. Runs on Windows.">
+<meta name="description" content="A fast, rock-solid thumb-shift (NICOLA) keyboard emulator written in Rust. Built to handle the first character and fast typing, even in Chrome, Zoom, and LINE. Runs on Windows.">
 <style>
 *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
 :root{
@@ -399,6 +399,38 @@ footer p{margin-bottom:0.3rem}
   section{padding:3rem 0}
   .section-title{font-size:1.3rem}
 }
+
+/* Figures */
+.hero{padding:3.5rem 1.5rem 3rem}
+.hero-catchcopy{font-size:2rem;line-height:1.4;color:var(--text);font-weight:800;margin-top:1rem}
+.pains{display:grid;grid-template-columns:repeat(3,1fr);gap:1rem;margin-top:2.5rem;text-align:left}
+.pain{display:block;background:var(--bg);border:1px solid var(--border);border-radius:12px;padding:1.1rem 1.2rem;color:var(--text)}
+.pain:hover{border-color:var(--accent);text-decoration:none}
+.pain b{display:block;font-size:1rem}
+.pain .ex{display:block;font-size:1.25rem;font-weight:700;margin:.4rem 0}
+.pain .ng{color:var(--bad)}
+.pain small{color:var(--accent);font-weight:600;font-size:.85rem}
+.story{display:grid;grid-template-columns:1fr 1.15fr;gap:2.5rem;align-items:center}
+.story h2{font-size:1.5rem;line-height:1.45;margin-bottom:.8rem}
+.story p{color:var(--text-secondary);font-size:.98rem;margin-bottom:.8rem}
+figure{margin:0}
+figure svg{display:block;width:100%;max-width:520px;height:auto;margin:0 auto}
+figcaption{font-size:.85rem;color:var(--text-secondary);margin-top:.7rem;max-width:520px;margin-inline:auto}
+:root{--bad:#B91C1C;--good:#15803D;--soft:#DBEAFE;--line:#64748B}
+@media(prefers-color-scheme:dark){:root{--bad:#FCA5A5;--good:#86EFAC;--soft:#1E3A5F;--line:#94A3B8;--accent:#60A5FA}
+ .btn-primary,.badge:not(.outline),.compat-tag{color:#0F172A}}
+svg text{font-family:system-ui,-apple-system,"Noto Sans JP",sans-serif;font-size:15px;fill:var(--text)}
+svg .m{text-anchor:middle} svg .s{font-size:13px;fill:var(--text-secondary)} svg .b{font-weight:700}
+svg .big{font-size:22px;font-weight:800} svg .tb{fill:var(--bad)} svg .tg{fill:var(--good)} svg .ta{fill:var(--accent)}
+svg .box{fill:var(--bg);stroke:var(--line);stroke-width:1.5} svg .hot{fill:var(--soft);stroke:var(--accent);stroke-width:2}
+svg .bad{fill:none;stroke:var(--bad);stroke-width:2;stroke-dasharray:5 4} svg .good{fill:none;stroke:var(--good);stroke-width:2.5}
+svg .ln{fill:none;stroke:var(--line);stroke-width:2} svg .ah{fill:var(--line)} svg .g{stroke:var(--line);stroke-width:1;stroke-dasharray:3 4}
+.support{width:100%;border-collapse:collapse;font-size:.93rem}
+.support th,.support td{text-align:left;padding:.75rem .8rem;border-bottom:1px solid var(--border);vertical-align:top}
+.facts{margin:1rem 0 0 1.2rem;font-size:.93rem;color:var(--text-secondary)}
+.support td{color:var(--text-secondary)}
+nav>div{flex-wrap:wrap;row-gap:.3rem!important} nav a,nav span{white-space:nowrap}
+@media(max-width:760px){.story,.pains{grid-template-columns:1fr}.story{gap:1.5rem}.hero-catchcopy{font-size:1.45rem}}
 </style>
 </head>
 <body>
@@ -409,6 +441,7 @@ footer p{margin-bottom:0.3rem}
     <span style="font-weight:700;font-size:1rem;color:var(--text)">awase（合わせ）</span>
     <a style="font-size:0.92rem;color:var(--accent);font-weight:600" href="index.en.html">Home</a>
     <a style="font-size:0.92rem;color:var(--text-secondary)" href="usage.en.html">Usage</a>
+    <a style="font-size:0.92rem;color:var(--text-secondary)" href="layouts.en.html">Layouts</a>
     <a style="font-size:0.92rem;color:var(--text-secondary)" href="internals.en.html">Internals</a>
     <a style="font-size:0.92rem;color:var(--text-secondary)" href="changelog.en.html">Changelog</a>
     <a style="font-size:0.92rem;color:var(--text-secondary)" href="https://github.com/cuzic/awase">GitHub</a>
@@ -425,171 +458,92 @@ footer p{margin-bottom:0.3rem}
 <!-- Hero -->
 <header class="hero">
   <div class="container">
-    <h1 class="hero-title">awase（合わせ）</h1>
-    <p class="hero-subtitle">Thumb-Shift (NICOLA) Keyboard Emulator</p>
-    <p class="hero-catchcopy">Thumb-shift typing, made more comfortable.</p>
-    <p class="hero-desc">A fast, rock-solid thumb-shift emulator written in Rust. It works flawlessly even in apps that traditional tools have struggled with, such as Chrome, Zoom, and LINE.</p>
-    <div class="hero-badges">
-      <span class="badge">Windows support</span>
-      <span class="badge outline">Full Chrome / Edge support</span>
-      <span class="badge outline">Zoom support</span>
-      <span class="badge outline">Optimized for Google Japanese Input</span>
-      <span class="badge outline">MS-IME support</span>
+    <h1 class="hero-title" style="font-size:1.3rem">awase（合わせ）<span style="font-weight:500;color:var(--text-secondary)"> — thumb-shift (NICOLA) emulator for Windows</span></h1>
+    <p class="hero-catchcopy">Your thumb-shift typing,<br>in Chrome and in the terminal.</p>
+    <p class="hero-desc">Does your current thumb-shift software do any of these? awase is built to deal with their causes.</p>
+    <div class="cta-group" style="margin-top:1.6rem">
+      <a class="btn btn-primary" href="#install">Download the MSI</a>
+      <a class="btn btn-secondary" href="usage.en.html">See how to use it</a>
     </div>
-    <div class="cta-group">
-      <a class="btn btn-primary" href="#install">Download (MSI)</a>
-      <a class="btn btn-secondary" href="#install">Download (ZIP)</a>
-      <a class="btn btn-secondary" href="https://github.com/cuzic/awase">GitHub</a>
+    <div class="pains">
+      <a class="pain" href="#first-char"><b>The first character breaks</b><span class="ex">こ → <span class="ng">ko</span></span><small>Check before sending ↓</small></a>
+      <a class="pain" href="#chord"><b>Fast typing shifts the wrong key</b><span class="ex">ながら → <span class="ng">なかよ</span></span><small>Judge by the surrounding text ↓</small></a>
+      <a class="pain" href="#ime"><b>IME ON/OFF ends up reversed</b><span class="ex">ON → <span class="ng">OFF</span></span><small>Don't rely on toggles ↓</small></a>
     </div>
   </div>
 </header>
-
-<!-- Features -->
-<section>
-  <div class="container">
-    <h2 class="section-title">Features</h2>
-    <p class="section-lead">Meticulously built with capabilities that other thumb-shift tools don't offer.</p>
-    <div class="features-grid">
-      <div class="feature-card">
-        <h3>Rock-Solid Operation</h3>
-        <ul>
-          <li>A unique relay mode designed so the OS is unlikely to forcibly uninstall the keyboard hook</li>
-          <li>If it ever is removed, the auto-recovery feature re-registers it instantly</li>
-          <li>Automatically recovers on wake from sleep and on screen unlock</li>
-          <li>Accurately preserves IME state even when switching windows with ALT+TAB</li>
-          <li>No DLL injection — won't trigger false positives in antivirus software</li>
-        </ul>
-      </div>
-      <div class="feature-card">
-        <h3>Fast and Accurate</h3>
-        <ul>
-          <li>Written in Rust with 1–5ms processing time, so you never feel input lag</li>
-          <li>An n-gram statistical model predicts "the reading that fits the context," judging chords intelligently</li>
-          <li>Choose from two confirmation modes to match your typing style</li>
-          <li>Coexists with other hook-based software such as AutoHotKey</li>
-        </ul>
-      </div>
-      <div class="feature-card">
-        <h3>Freely Customizable</h3>
-        <ul>
-          <li>Freely edit layout definitions in the .yab format</li>
-          <li>Supports both JIS and US keyboards</li>
-          <li>Fine-tune thumb-key assignments, chord thresholds, and more</li>
-          <li>Change settings intuitively through the GUI settings screen</li>
-        </ul>
-      </div>
-      <div class="feature-card">
-        <h3>Open Source</h3>
-        <ul>
-          <li>Dual-licensed under MIT / Apache 2.0</li>
-          <li>Source code published on GitHub</li>
-          <li>Easy setup with the MSI installer</li>
-        </ul>
-      </div>
-    </div>
+<section id="first-char">
+  <div class="container story">
+    <div><h2>Check the first key, then send the rest</h2><p>Right after the IME turns on, for example, romaji can arrive before the IME is ready and come out as plain letters.</p><p>awase sends the first romaji one key at a time and checks that it reached the IME. If it judges that a plain letter came out, it deletes it and types it again.</p></div>
+    <figure><svg viewBox="0 0 440 410" role="img" aria-labelledby="f1t f1d"><title id="f1t">Two ways to send the first character</title><desc id="f1d">Sending k and o together can produce the letters ko while the IME is getting ready. awase sends only k and checks: if it arrived, it sends o; if not, it deletes it and retypes.</desc><defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="ah" d="M0,0L10,5L0,10z"/></marker></defs>
+<text class="b" x="10" y="22">Sent all at once</text>
+<rect class="box" x="10" y="36" width="110" height="44" rx="8"/><text class="m b" x="65" y="64">k o</text>
+<path class="ln" d="M120,58H158" marker-end="url(#ah)"/>
+<rect class="bad" x="160" y="36" width="130" height="44" rx="8"/><text class="m" x="225" y="64">IME not ready</text>
+<path class="ln" d="M290,58H328" marker-end="url(#ah)"/><text class="m big tb" x="380" y="66">ko</text>
+<path class="g" d="M10,104H430"/>
+<text class="b ta" x="10" y="134">awase checks key by key</text>
+<rect class="box" x="10" y="150" width="160" height="44" rx="8"/><text class="m" x="90" y="178">Send only <tspan class="b">k</tspan></text>
+<path class="ln" d="M170,172H228" marker-end="url(#ah)"/>
+<rect class="hot" x="230" y="150" width="200" height="44" rx="8"/><text class="m b" x="330" y="178">Did the IME get it?</text>
+<path class="ln" d="M280,194V220H90V246" marker-end="url(#ah)"/><text class="s" x="100" y="238">yes</text>
+<path class="ln" d="M330,194V246" marker-end="url(#ah)"/><text class="s" x="340" y="226">no</text>
+<rect class="box" x="10" y="250" width="160" height="44" rx="8"/><text class="m" x="90" y="278">Send <tspan class="b">o</tspan></text>
+<rect class="box" x="230" y="250" width="200" height="44" rx="8"/><text class="m" x="330" y="278">Delete and retype</text>
+<path class="ln" d="M90,294V340H168" marker-end="url(#ah)"/><path class="ln" d="M330,294V340H272" marker-end="url(#ah)"/>
+<rect class="good" x="172" y="314" width="96" height="54" rx="10"/><text class="m big tg" x="220" y="349">こ</text>
+<text class="m s" x="220" y="396">Keys typed meanwhile wait, in order</text></svg><figcaption>The basic flow with Google Japanese Input. Depending on the situation, the retype cancels with Esc instead of Backspace. With MS-IME, awase waits up to 0.4 s for the conversion mode to be ready before sending.</figcaption></figure>
   </div>
 </section>
-
-<!-- Compatibility -->
-<section>
-  <div class="container">
-    <h2 class="section-title">App Compatibility</h2>
-    <p class="section-lead">Thoroughly supports the apps that traditional thumb-shift tools have struggled with.</p>
-    <div class="compat-grid">
-      <div class="compat-card">
-        <span class="compat-tag hard">Hard for traditional tools</span>
-        <h3>Chrome / Edge</h3>
-        <p>Solves TSF composition timing problems with a unique approach that monitors Google Japanese Input I/O. It works reliably even while the candidate window is showing.</p>
-      </div>
-      <div class="compat-card">
-        <span class="compat-tag hard">Hard for traditional tools</span>
-        <h3>Zoom</h3>
-        <p>Full support for Zoom, which runs as a TSF application. Chat input during video meetings is comfortable too.</p>
-      </div>
-      <div class="compat-card">
-        <span class="compat-tag hard">Hard for traditional tools</span>
-        <h3>TSF apps in general</h3>
-        <p>Even in TSF-native apps like Windows Terminal, it solves the cold-start problem and works accurately.</p>
-      </div>
-      <div class="compat-card">
-        <span class="compat-tag" style="background:#16a34a">Full support</span>
-        <h3>Google Japanese Input</h3>
-        <p>Using a dedicated control method tailored to how Google Japanese Input works internally, it toggles the IME ON/OFF reliably and without side effects. Mozc (the official edition and mozc-readable) is treated as the same family as Google Japanese Input (automatic reading of key settings is for Google Japanese Input only).</p>
-      </div>
-      <div class="compat-card">
-        <span class="compat-tag" style="background:#16a34a">Full support</span>
-        <h3>LINE / Qt apps</h3>
-        <p>It infers the IME state transitions that LINE performs internally, achieving IME ON/OFF switching exactly as intended. Misbehavior when switching apps via ALT+TAB is eliminated as well. It supports Qt-based apps in general.</p>
-      </div>
-      <div class="compat-card">
-        <span class="compat-tag" style="background:#16a34a">Full support</span>
-        <h3>Microsoft IME</h3>
-        <p>Supports the Microsoft IME that ships with Windows.</p>
-      </div>
-    </div>
+<section id="chord">
+  <div class="container story">
+    <div><h2>When timing is unclear, natural Japanese decides</h2><p>In a "character → thumb → character" sequence, timing alone cannot always tell which character the thumb key belongs to.</p><p>If the two gaps clearly differ, awase goes by time; if they are close, by the surrounding characters (n-grams). The default boundary is 30 ms.</p><p>Both the chord time and the margin are configurable.</p></div>
+    <figure><svg viewBox="0 0 440 400" role="img" aria-labelledby="f2t f2d"><title id="f2t">Which character the thumb key pairs with</title><desc id="f2d">W, right thumb and Y pressed 50 ms apart. The gaps are equal, so awase compares how natural each result is after な and picks ながら.</desc>
+<text class="b" x="10" y="22">After な: three keys, 50 ms apart</text>
+<path class="g" d="M150,40V178M220,40V178M290,40V178"/>
+<text x="10" y="65">W (か/が)</text><rect class="box" x="150" y="47" width="120" height="26" rx="6"/>
+<text x="10" y="107" class="b ta">Right thumb</text><rect class="hot" x="220" y="89" width="130" height="26" rx="6"/>
+<text x="10" y="149">Y (ら/よ)</text><rect class="box" x="290" y="131" width="110" height="26" rx="6"/>
+<path class="ln" d="M152,178H218M222,178H288"/><text class="m s" x="185" y="198">d1 50ms</text><text class="m s" x="255" y="198">d2 50ms</text>
+<text class="m b" x="220" y="236">Time can't decide → compare naturalness</text>
+<rect class="good" x="10" y="254" width="200" height="104" rx="10"/><rect class="bad" x="230" y="254" width="200" height="104" rx="10"/>
+<text class="m s" x="110" y="278">pairs with W</text><text class="m s" x="330" y="278">pairs with Y</text>
+<text class="m big tg" x="110" y="310">なが<tspan>ら</tspan></text><text class="m big" x="330" y="310">なかよ</text>
+<text class="m s" x="110" y="340">score −4.6 ○ chosen</text><text class="m s" x="330" y="340">score −8.7</text>
+<text class="m s" x="220" y="388">Closer to 0 = more common sequence</text></svg><figcaption>An example on the NICOLA layout. Scores come from the bundled n-gram data with only な as the preceding character. The judgement is statistical, so it can be wrong.</figcaption></figure>
   </div>
 </section>
-
-<!-- Why awase works -->
-<section>
-  <div class="container">
-    <h2 class="section-title">Why awase Works</h2>
-    <p class="section-lead">The fundamental difference from traditional tools lies in an architecture that "infers internal state from the outside."</p>
-    <div class="install-block">
-
-      <h3>IMM32 applications — no problem (any tool works)</h3>
-      <p style="color:var(--text-secondary);font-size:0.95rem;line-height:1.9;margin-bottom:1.5rem">
-        Apps that use the IMM32 API, such as Sakura Editor and Hidemaru, integrate with the IME in a simple way, and they work correctly just by sending keys. Most thumb-shift software has worked fine here.
-      </p>
-
-      <h3>TSF apps (Zoom, LINE, etc.) — internal state is invisible</h3>
-      <p style="color:var(--text-secondary);font-size:0.95rem;line-height:1.9;margin-bottom:1.5rem">
-        TSF (Text Services Framework) apps such as Zoom, LINE, and Windows Terminal communicate with the IME through a sophisticated internal protocol, and an external program has no way to directly ask "is the IME ready to accept characters right now?"<br><br>
-        awase monitors Google Japanese Input's I/O activity in the background and infers, from when that activity goes quiet, whether "the TSF composition context has finished getting ready." It's an approach that estimates internal state purely through external observation, without invasive techniques like DLL injection.
-      </p>
-
-      <h3>Chrome / Microsoft Edge — cross-process control</h3>
-      <p style="color:var(--text-secondary);font-size:0.95rem;line-height:1.9;margin-bottom:1.5rem">
-        Chrome and Edge coordinate multiple processes, so the usual IMM32 cross-process APIs cannot be used. This is why traditional thumb-shift tools tend to misbehave when toggling the IME ON/OFF.<br><br>
-        awase has a dedicated control strategy for Chrome/Edge. It tracks the IME's actual state internally as a shadow model, and continuously verifies whether "the IME really did switch" from the difference between the keys it sent to the OS and the observed results.
-      </p>
-
-      <h3>Windows Store apps (UWP) — a different input path</h3>
-      <p style="color:var(--text-secondary);font-size:0.95rem;line-height:1.9">
-        UWP apps handle focus differently from Win32 and use their own input path. Every time focus changes, awase automatically detects the type of app and switches to the input strategy best suited to UWP, TSF, or Win32.
-      </p>
-
-      <p style="margin-top:1.8rem;font-size:0.95rem;color:var(--text-secondary)">
-        The detailed mechanics of the keyboard hook, chord detection, n-gram model, and IME control strategies are explained in the
-        <a href="internals.en.html">Internals guide</a>.
-      </p>
-    </div>
+<section id="ime">
+  <div class="container story">
+    <div><h2>Send "ON", not "switch"</h2><p>A toggle goes the wrong way when the current state is misread, and in some apps the IME state cannot be read from outside.</p><p>When awase operates the IME, it basically specifies ON or OFF directly. Normally it observes and follows the IME and does not switch it preemptively (correcting a drift is the one exception).</p></div>
+    <figure><svg viewBox="0 0 440 300" role="img" aria-labelledby="f3t f3d"><title id="f3t">Toggle versus absolute ON</title><desc id="f3d">To turn the IME on, a toggle gives ON from OFF but OFF from ON. A key that specifies ON gives ON from either.</desc>
+<text class="b" x="10" y="22">When you want the IME ON</text>
+<text class="m b" x="195" y="58">Send toggle</text><text class="m b ta" x="350" y="58">Send "ON"</text>
+<rect x="278" y="70" width="152" height="186" rx="10" class="hot"/>
+<text x="10" y="112" class="s">IME is really</text><text x="10" y="134" class="b">OFF</text>
+<text class="m big tg" x="195" y="128">ON ○</text><text class="m big tg" x="354" y="128">ON ○</text>
+<path class="g" d="M10,163H430"/>
+<text x="10" y="200" class="s">IME is really</text><text x="10" y="222" class="b">ON</text>
+<rect class="bad" x="125" y="184" width="140" height="50" rx="8"/>
+<text class="m big tb" x="195" y="217">OFF ×</text><text class="m big tg" x="354" y="217">ON ○</text>
+<text class="m s" x="220" y="284">Same result even if the state was misread</text></svg><figcaption>Some combinations do not work because of the IME itself. See "Good to know first" below.</figcaption></figure>
   </div>
 </section>
-
-<!-- n-gram -->
-<section>
+<section id="apps">
   <div class="container">
-    <h2 class="section-title">Smart Chord Detection with n-grams</h2>
-    <p class="section-lead">A statistical model judges not just timing but "whether it's natural Japanese."</p>
-    <div class="install-block">
-      <p style="color:var(--text-secondary);font-size:0.98rem;line-height:1.9">
-        When typing fast, does the <strong>か</strong> in "よかった" combine with the right thumb to become <strong>が</strong>, or does it stay <strong>か</strong>? Judging by timing alone makes misconversions likely.<br><br>
-        awase includes a built-in statistical model learned from a Japanese n-gram corpus, and judges "which is the natural Japanese" from the surrounding context. Even when you type fast there are few misconversions, and long-form input stays comfortable.
-      </p>
-
-      <h3>Two Confirmation Modes</h3>
-      <div class="modes-grid">
-        <div class="mode-row">
-          <span class="mode-name">ngram_predictive</span>
-          <span class="mode-desc">Context prediction with an n-gram statistical model. Balances speed and accuracy</span>
-        </div>
-        <div class="mode-row">
-          <span class="mode-name">wait</span>
-          <span class="mode-desc">Waits until the timer fires before committing. Most accurate, and suited to those who type at a relaxed pace (default, recommended)</span>
-        </div>
-      </div>
-    </div>
+    <h2 class="section-title">In the apps you use</h2>
+    <p class="section-lead">Supported IMEs: Google Japanese Input, Mozc and Microsoft IME.</p>
+    <div style="overflow-x:auto"><table class="support">
+      <thead><tr><th>App</th><th>What awase does</th><th>Good to know first</th></tr></thead>
+      <tbody>
+        <tr><th>Chrome / Edge</th><td>Checks the first character as it is sent</td><td>With MS-IME, turning the IME off while text is still being composed gives half-width alphanumeric mode. Google Japanese Input is recommended</td></tr>
+        <tr><th>Windows Terminal / WezTerm</th><td>Handles the first key after a window switch with the new window's IME state</td><td>With Windows Terminal and Google Japanese Input, an "@" is occasionally entered. For the rest, see the <a href="https://github.com/cuzic/awase/blob/main/docs/migration-v1-to-v2.md">known limitations in the migration guide</a> (Japanese)</td></tr>
+        <tr><th>Zoom chat</th><td>Sends keys one by one with a short hold</td><td>—</td></tr>
+        <tr><th>LINE / Qt apps</th><td>Also checks the first character after a window switch</td><td>—</td></tr>
+        <tr><th>Hidemaru, Sakura Editor, etc.</th><td>Operates the IME the standard way</td><td>—</td></tr>
+      </tbody></table></div>
+    <p class="install-note" style="margin-top:1.2rem"><strong>When switching over:</strong> Quit or uninstall other thumb-shift software such as YamabukiR or Japanist first; running both makes input unstable. Choose from <a href="layouts.en.html">six bundled layouts</a>, or edit them in the .yab format.</p>
+    <ul class="facts"><li>No DLL injection</li><li>The keyboard hook is monitored and re-registered when a failure is confirmed</li><li>Open source (MIT / Apache 2.0)</li></ul>
   </div>
 </section>
 
@@ -611,8 +565,8 @@ footer p{margin-bottom:0.3rem}
           <span class="mode-desc">Automatic IME key sends on every Enter, on focus change, when Ctrl is released, or when the engine is toggled have been removed. awase observes the IME state and follows it</span>
         </div>
         <div class="mode-row">
-          <span class="mode-name">IME keys always converge</span>
-          <span class="mode-desc">Press Ctrl+Henkan/Muhenkan, Kana, Hankaku/Zenkaku, etc., and whatever awase believes internally, an absolute key takes one press and a toggle at most two for the real IME to match</span>
+          <span class="mode-name">IME keys bring things back in line</span>
+          <span class="mode-desc">Press Ctrl+Henkan/Muhenkan, Kana, Hankaku/Zenkaku, etc., and whatever awase believes internally, it is designed so that an absolute key takes one press and a toggle at most two to match the real IME (there are <a href="#apps">exceptions</a>)</span>
         </div>
         <div class="mode-row">
           <span class="mode-name">Key roles derived from your IME settings</span>
@@ -738,28 +692,20 @@ footer p{margin-bottom:0.3rem}
     <h2 class="section-title">Frequently Asked Questions</h2>
     <div class="faq-list">
       <div class="faq-item">
-        <p class="faq-q">Does it really work in Chrome and Edge?</p>
-        <p class="faq-a">Yes. Chrome and Edge have tricky TSF composition timing, and traditional tools tended to garble characters or introduce delays. awase solves this with a unique method that monitors Google Japanese Input's I/O to detect when composition is ready.</p>
-      </div>
-      <div class="faq-item">
-        <p class="faq-q">Can I use it in Zoom chat?</p>
-        <p class="faq-a">Yes. Zoom runs as a TSF application, but awase optimizes input to TSF-native apps, so it works without issues.</p>
-      </div>
-      <div class="faq-item">
         <p class="faq-q">Won't antivirus software flag it as a false positive?</p>
         <p class="faq-a">Because awase never uses DLL injection, it's designed to be unlikely to trigger false positives in security software. It uses only standard Windows APIs — keyboard hooks and SendInput.</p>
       </div>
       <div class="faq-item">
         <p class="faq-q">Which IMEs are supported?</p>
-        <p class="faq-a">It supports Microsoft IME and Google Japanese Input. Mozc (the official edition and <a href="#mozc-readable">mozc-readable</a>) is treated as the same family as Google Japanese Input; however, automatic reading of the IME's key settings applies only to Google Japanese Input. Many traditional tools switch the IME with a "toggle key," so unless they know the current state precisely, they can end up in the opposite state from what was intended — a fundamental problem. Google Japanese Input in particular does not let external programs correctly read the current IME state, so it was an IME especially prone to this issue. awase controls the IME with idempotent operations — "turn the IME ON" and "turn the IME OFF" (running them any number of times gives the same result) — so even if the state has drifted, you always get the intended result.</p>
+        <p class="faq-a">It supports Microsoft IME and Google Japanese Input. Mozc (the official edition and <a href="#mozc-readable">mozc-readable</a>) is treated as the same family as Google Japanese Input; however, automatic reading of the IME's key settings applies only to Google Japanese Input. For how awase operates the IME, see <a href="#ime">the figure above</a>.</p>
       </div>
       <div class="faq-item">
         <p class="faq-q">Can I use it alongside other key remappers (AutoHotKey, etc.)?</p>
-        <p class="faq-a">Yes. In relay mode all keys are re-injected, so keys reach other hook-based software as well.</p>
+        <p class="faq-a">In most cases, yes. awase re-sends the keys it receives, so they reach other hook-based software too. Software set to ignore keys sent by programs may not respond to them.</p>
       </div>
       <div class="faq-item">
         <p class="faq-q">Won't it stop working after waking from sleep?</p>
-        <p class="faq-a">It automatically re-registers the hook on wake from sleep and on screen unlock. It also detects anomalies with periodic health checks and recovers automatically. It's designed to be resilient after Windows Update, using an implementation that doesn't depend on internal changes to the OS's character-output method.</p>
+        <p class="faq-a">About 3 seconds after waking from sleep or unlocking, awase re-checks the IME and other state. It also monitors the keyboard hook and re-registers it when a failure is confirmed.</p>
       </div>
       <div class="faq-item">
         <p class="faq-q">Won't it misbehave on password entry screens?</p>
@@ -768,30 +714,6 @@ footer p{margin-bottom:0.3rem}
       <div class="faq-item">
         <p class="faq-q">Can I use layouts other than NICOLA?</p>
         <p class="faq-a">By creating a layout definition file in the .yab format, you can define any layout you like.</p>
-      </div>
-      <div class="faq-item">
-        <p class="faq-q">Sometimes when I typed in Chrome, only the first character came out as a Latin letter.</p>
-        <p class="faq-a">This is the TSF cold-start problem. Chrome can take a few hundred milliseconds to initialize the IME's composition context, and if romaji arrives before that finishes, characters get garbled, e.g. "こ → ko" or "か → kあ". awase monitors Google Japanese Input's I/O activity to detect when composition is ready, and automatically times its output to match.</p>
-      </div>
-      <div class="faq-item">
-        <p class="faq-q">When I typed fast, the shift would bleed into the neighboring key and add a dakuten.</p>
-        <p class="faq-a">This is a problem widely reported with traditional tools like YamabukiR and Benisara. If the moment you release the thumb-shift key overlaps with the next keystroke, it's judged as an unintended chord and a voiced sound or a different character comes out — creating a situation where "it only works if you type slowly." awase uses an n-gram statistical model to judge "whether it's natural Japanese," so it can decide correctly even if the timing is slightly off. You can also choose from two confirmation modes to tune it to your own typing speed.</p>
-      </div>
-      <div class="faq-item">
-        <p class="faq-q">During fast typing, the character order sometimes came out wrong.</p>
-        <p class="faq-a">This is a bug where keys pile up while awaiting completion of TSF output processing, then get output in the wrong order once processing resumes. For example, typing "というのは" was known to sometimes come out as "とはいうの". awase solves this by strictly identifying each timer-event instance, so no matter how fast you type, output stays in the correct order.</p>
-      </div>
-      <div class="faq-item">
-        <p class="faq-q">In terminals like Windows Terminal, only the first character sometimes came out as a Latin letter.</p>
-        <p class="faq-a">In TSF-native apps, the composition context is reset right after you press a confirmation key (Enter or Space). awase detects this reset and performs warmup, ensuring TSF is in a ready state before the next character input. Even the first character after a long idle period is entered correctly.</p>
-      </div>
-      <div class="faq-item">
-        <p class="faq-q">Sometimes IME ON/OFF switching stopped working from the second time on.</p>
-        <p class="faq-a">This happens when awase's internal "IME state" drifts from the OS's actual state and it wrongly decides "already switched." awase re-observes the IME's real state on every focus change and app switch, and continuously corrects the drift by reconciling against the shadow model.</p>
-      </div>
-      <div class="faq-item">
-        <p class="faq-q">When I switched to another app with ALT+TAB, the engine sometimes turned OFF in LINE.</p>
-        <p class="faq-a">While the ALT+TAB task switcher is displayed, the OS temporarily moves focus to the switcher's window. If the IME state is read at that instant, it can be wrongly judged as "IME OFF" and the engine stops. awase updates an internal counter (an epoch) on every focus change, automatically invalidating stale observations that occurred during the switch animation. This keeps IME state correct even after ALT+TAB.</p>
       </div>
     </div>
   </div>

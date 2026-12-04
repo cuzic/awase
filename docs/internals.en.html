@@ -198,48 +198,6 @@ h3.sub{
 }
 .cmp-table td{color:var(--text-secondary)}
 
-/* Strategy cards */
-.strategy-stack{display:flex;flex-direction:column;gap:0.6rem;margin:1.2rem 0}
-.strategy-card{
-  display:flex;
-  align-items:flex-start;
-  gap:1rem;
-  border:1px solid var(--border);
-  border-radius:8px;
-  padding:1rem 1.2rem;
-  background:var(--bg);
-}
-.strategy-num{
-  flex-shrink:0;
-  width:2rem;
-  height:2rem;
-  border-radius:50%;
-  background:var(--accent);
-  color:#fff;
-  font-weight:800;
-  font-size:0.9rem;
-  display:flex;
-  align-items:center;
-  justify-content:center;
-}
-.strategy-body h4{
-  font-size:0.97rem;
-  font-weight:700;
-  color:var(--text);
-  margin-bottom:0.25rem;
-}
-.strategy-body p{
-  font-size:0.88rem;
-  color:var(--text-secondary);
-  line-height:1.6;
-}
-.strategy-body .for{
-  font-size:0.8rem;
-  color:var(--accent);
-  font-weight:600;
-  margin-top:0.3rem;
-}
-
 /* Footer */
 footer{
   text-align:center;
@@ -259,6 +217,20 @@ footer p{margin-bottom:0.3rem}
   h2.sec{font-size:1.25rem}
   .diagram{font-size:0.75rem}
 }
+
+/* Figures */
+figure{margin:1.6rem 0}
+figure svg{display:block;width:100%;max-width:520px;height:auto;margin:0 auto}
+figcaption{font-size:.85rem;color:var(--text-secondary);margin-top:.7rem;max-width:520px;margin-inline:auto}
+:root{--bad:#B91C1C;--good:#15803D;--soft:#DBEAFE;--line:#64748B}
+@media(prefers-color-scheme:dark){:root{--bad:#FCA5A5;--good:#86EFAC;--soft:#1E3A5F;--line:#94A3B8;--accent:#60A5FA}}
+svg text{font-family:system-ui,-apple-system,"Noto Sans JP",sans-serif;font-size:15px;fill:var(--text)}
+svg .m{text-anchor:middle} svg .s{font-size:13px;fill:var(--text-secondary)} svg .b{font-weight:700}
+svg .big{font-size:22px;font-weight:800} svg .tb{fill:var(--bad)} svg .tg{fill:var(--good)} svg .ta{fill:var(--accent)}
+svg .box{fill:var(--bg);stroke:var(--line);stroke-width:1.5} svg .hot{fill:var(--soft);stroke:var(--accent);stroke-width:2}
+svg .bad{fill:none;stroke:var(--bad);stroke-width:2;stroke-dasharray:5 4} svg .good{fill:none;stroke:var(--good);stroke-width:2.5}
+svg .ln{fill:none;stroke:var(--line);stroke-width:2} svg .ah{fill:var(--line)} svg .g{stroke:var(--line);stroke-width:1;stroke-dasharray:3 4}
+nav>div{flex-wrap:wrap;row-gap:.3rem!important} nav a,nav span{white-space:nowrap}
 </style>
 </head>
 <body>
@@ -269,6 +241,7 @@ footer p{margin-bottom:0.3rem}
     <span class="brand">awase</span>
     <a href="index.en.html">Home</a>
     <a href="usage.en.html">Usage</a>
+    <a href="layouts.en.html">Layouts</a>
     <a href="internals.en.html" class="active">Internals</a>
     <a href="changelog.en.html">Changelog</a>
     <a href="https://github.com/cuzic/awase">GitHub</a>
@@ -290,908 +263,306 @@ footer p{margin-bottom:0.3rem}
   <div class="toc">
     <h2>Contents</h2>
     <ol>
-      <li><a href="#hook">Intercepting keys — the keyboard hook</a></li>
-      <li><a href="#relay">Re-injecting every key — relay mode</a></li>
-      <li><a href="#fsm">How to detect a "simultaneous press" — state machines and timers</a></li>
-      <li><a href="#ngram">Using Japanese statistics to prevent misjudgments — the n-gram model</a></li>
-      <li><a href="#shadow">Tracking the invisible IME state — the shadow model</a></li>
+      <li><a href="#hook">Receiving keys — the keyboard hook</a></li>
+      <li><a href="#relay">Where each key goes — re-sending in order</a></li>
+      <li><a href="#fsm">Detecting a chord — pending keys and timers</a></li>
+      <li><a href="#ngram">Using Japanese statistics — the n-gram model</a></li>
+      <li><a href="#shadow">Following the IME — observation and prediction</a></li>
       <li><a href="#strategy">Why the control method differs per application</a></li>
-      <li><a href="#line">Why LINE / Qt apps are especially tricky</a></li>
-      <li><a href="#msime">Why the control method changes between Google Japanese Input and MS-IME</a></li>
-      <li><a href="#injection">Choosing how to deliver keys automatically — InjectionMode</a></li>
-      <li><a href="#chrome">Why Chrome / Edge are especially difficult</a></li>
-      <li><a href="#coldstart">The first character comes out garbled — the TSF cold-start problem</a></li>
-      <li><a href="#wezterm">Characters vanish after a long idle — the WezTerm long-idle problem</a></li>
-      <li><a href="#kana">Working correctly beyond hiragana — katakana and JIS kana support</a></li>
-      <li><a href="#sleep">Automatic recovery after sleep or unlock</a></li>
+      <li><a href="#msime">Google Japanese Input and MS-IME — learning what each key does</a></li>
+      <li><a href="#injection">Delivering characters — romaji keys</a></li>
+      <li><a href="#chrome">Why Chrome, Edge and terminals are difficult</a></li>
+      <li><a href="#coldstart">Checking the first character</a></li>
+      <li><a href="#wezterm">Holding keys right after a window switch</a></li>
+      <li><a href="#kana">Katakana, alphanumeric and JIS kana</a></li>
+      <li><a href="#recovery">Getting back in sync — recovery keys</a></li>
+      <li><a href="#sleep">After sleep or unlock, and hook self-repair</a></li>
     </ol>
   </div>
 
-  <!-- Section 1 -->
   <span class="sec-num" id="hook">01</span>
-  <h2 class="sec">Intercepting keys — the keyboard hook</h2>
-  <p class="sec-lead">awase inserts itself "between" the keyboard driver and the application.</p>
+  <h2 class="sec">Receiving keys — the keyboard hook</h2>
+  <p class="sec-lead">awase receives each key before the application does.</p>
 
-  <p class="body">
-    Windows provides a mechanism to receive keyboard input ahead of every application.
-    It is called the <strong>low-level keyboard hook (WH_KEYBOARD_LL)</strong>, and
-    every time a physical key is pressed, awase is the first to be notified.
-  </p>
+  <p class="body">Windows offers the <strong>low-level keyboard hook (WH_KEYBOARD_LL)</strong>, which lets a program receive key input before it reaches an application. awase uses it, puts each key into a queue, and makes its decisions on a separate thread.</p>
 
-  <div class="diagram">
-Physical keyboard
-    │  key press
-    ▼
-【 awase's hook 】  ← every key is received here first
-    │
-    ├─ keys relevant to thumb shift → awase takes over processing
-    │
-    └─ irrelevant keys → passed through unchanged
-    │
-    ▼
-Windows / Application</div>
+  <figure><svg viewBox="0 0 440 372" role="img" aria-labelledby="i1t i1d"><title id="i1t">The path a key takes through awase</title><desc id="i1d">A physical key is received by the hook, queued, and judged. Keys that become kana are sent as romaji, other keys are sent again as they were. Sent keys carry a marker and pass straight through the hook.</desc><defs><marker id="iah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="ah" d="M0,0L10,5L0,10z"/></marker></defs>
+  <rect class="box" x="120" y="6" width="200" height="40" rx="8"/><text class="m" x="220" y="31">Physical key press</text>
+  <path class="ln" d="M220,46V70" marker-end="url(#iah)"/>
+  <rect class="hot" x="60" y="74" width="320" height="130" rx="10"/><text class="b ta" x="76" y="98">awase</text>
+  <rect class="box" x="76" y="112" width="130" height="76" rx="8"/><text class="m b" x="141" y="144">Hook</text><text class="m s" x="141" y="168">receive, queue</text>
+  <path class="ln" d="M206,150H232" marker-end="url(#iah)"/>
+  <rect class="box" x="236" y="112" width="130" height="76" rx="8"/><text class="m b" x="301" y="144">Decision</text><text class="m s" x="301" y="168">on another thread</text>
+  <path class="ln" d="M130,204V242" marker-end="url(#iah)"/><path class="ln" d="M310,204V242" marker-end="url(#iah)"/>
+  <text class="s" x="140" y="228">becomes kana</text><text class="s" x="320" y="228">anything else</text>
+  <rect class="box" x="30" y="246" width="180" height="44" rx="8"/><text class="m" x="120" y="274">Send romaji</text>
+  <rect class="box" x="230" y="246" width="180" height="44" rx="8"/><text class="m" x="320" y="274">Re-send the key</text>
+  <path class="ln" d="M120,290V322" marker-end="url(#iah)"/><path class="ln" d="M320,290V322" marker-end="url(#iah)"/>
+  <rect class="good" x="30" y="326" width="380" height="40" rx="8"/><text class="m b" x="220" y="351">IME and application</text></svg><figcaption>Keys sent by awase carry a marker, and the hook lets them through, so awase does not process its own output again.</figcaption></figure>
 
-  <p class="body">
-    However, "interception" has a limitation: if processing takes too long, Windows forcibly
-    unhooks the hook. awase copes with this limitation by finishing every decision as quickly
-    as possible and handing heavy work off to a separate thread. If it is unhooked anyway,
-    it re-registers itself automatically.
-  </p>
+  <p class="body">If a hook is too slow, Windows drops it. That is why the hook only receives and roughly classifies keys. Queries to applications that may not respond run on separate threads and are abandoned after 300 ms.</p>
 
-  <div class="callout">
-    <strong>Difference from DLL injection:</strong>
-    Some other thumb-shift tools use "DLL injection," embedding code directly into the
-    application's process. This lets them reach deeper, but it is more likely to be
-    flagged as a false positive by antivirus software.
-    awase does not use this approach and operates using only standard Windows APIs.
-  </div>
+  <div class="callout"><strong>No DLL injection: </strong>awase does not place code inside other applications' processes. It works from outside, with Windows APIs such as hooks and SendInput.</div>
 
-  <!-- Section 2 -->
   <span class="sec-num" id="relay" style="margin-top:3rem;display:block">02</span>
-  <h2 class="sec">Re-injecting every key — relay mode</h2>
-  <p class="sec-lead">awase swallows every key first, then re-sends it after processing.</p>
+  <h2 class="sec">Where each key goes — re-sending in order</h2>
+  <p class="sec-lead">awase holds each physical key and, when needed, sends the original key again.</p>
 
-  <p class="body">
-    A normal keyboard hook has two operating modes.
-  </p>
+  <p class="body">Even keys unrelated to thumb shift are held by the hook and then re-sent. Otherwise an Enter or arrow key typed later could reach the application before a character that is still waiting for output. Keys that arrive before awase's output finishes, or within 50 ms after it, wait their turn.</p>
+
+  <figure><svg viewBox="0 0 440 341" role="img" aria-labelledby="sd-relay-t sd-relay-d"><title id="sd-relay-t">Pressing Enter while output is in progress</title><desc id="sd-relay-d">awase keeps Enter until K and A have been sent, then resends it.</desc><defs><marker id="sd-relay-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--line)"/></marker></defs><path d="M87,65 L87,321" stroke-dasharray="6,6" style="fill:none;stroke:var(--line);stroke-width:2"/><path d="M220,65 L220,321" stroke-dasharray="6,6" style="fill:none;stroke:var(--line);stroke-width:2"/><path d="M353,65 L353,321" stroke-dasharray="6,6" style="fill:none;stroke:var(--line);stroke-width:2"/><rect x="28" y="20" width="116" height="44" rx="8" style="fill:var(--bg);stroke:var(--line);stroke-width:1.5"/><text x="87" y="47" text-anchor="middle" style="fill:var(--text);font-size:15px;font-weight:700">You</text><rect x="160" y="20" width="116" height="44" rx="8" style="fill:var(--soft);stroke:var(--accent);stroke-width:1.5"/><text x="220" y="47" text-anchor="middle" style="fill:var(--text);font-size:15px;font-weight:700">awase</text><rect x="296" y="20" width="116" height="44" rx="8" style="fill:var(--bg);stroke:var(--line);stroke-width:1.5"/><text x="353" y="47" text-anchor="middle" style="fill:var(--text);font-size:15px;font-weight:700">App</text><path d="M87,102 L220,102" marker-end="url(#sd-relay-a)" style="fill:none;stroke:var(--line);stroke-width:2"/><text x="153" y="86" text-anchor="middle" style="fill:var(--text);font-size:14px">1. Type か</text><path d="M220,152 L353,152" marker-end="url(#sd-relay-a)" style="fill:none;stroke:var(--line);stroke-width:2"/><text x="287" y="137" text-anchor="middle" style="fill:var(--text);font-size:14px">2. Send K, A</text><path d="M87,203 L220,203" marker-end="url(#sd-relay-a)" style="fill:none;stroke:var(--line);stroke-width:2"/><text x="153" y="187" text-anchor="middle" style="fill:var(--text);font-size:14px">3. Press Enter</text><rect x="160" y="224" width="252" height="36" rx="8" style="fill:var(--bg-alt);stroke:var(--line);stroke-width:1.5"/><text x="172" y="246" style="fill:var(--text);font-size:14px">Hold Enter for now</text><path d="M220,303 L353,303" marker-end="url(#sd-relay-a)" style="fill:none;stroke:var(--accent);stroke-width:2"/><text x="287" y="287" text-anchor="middle" style="fill:var(--accent);font-size:14px">4. Resend Enter</text></svg><figcaption>awase keeps the order, so a key typed later cannot overtake the output.</figcaption></figure>
+
+  <p class="body">There are exceptions. When an application for which you disabled awase is in front, keys are passed through without being held.</p>
+
+  <div class="callout"><strong>Other keyboard software: </strong>To Windows, re-sent keys look like keys sent by a program. Software that ignores such keys may not behave as you expect. Do not run another thumb-shift program at the same time.</div>
+
+  <span class="sec-num" id="fsm" style="margin-top:3rem;display:block">03</span>
+  <h2 class="sec">Detecting a chord — pending keys and timers</h2>
+  <p class="sec-lead">One key always arrives first. awase holds it briefly and waits for its partner.</p>
+
+  <p class="body">The waiting time (the chord threshold) is 100 ms by default and can be changed. With n-gram data it shifts by up to about 20 ms by default, depending on context.</p>
 
   <table class="cmp-table">
-    <tr>
-      <th></th>
-      <th>Filter mode</th>
-      <th>Relay mode (awase's default)</th>
-    </tr>
-    <tr>
-      <td>Behavior</td>
-      <td>Intercept only the relevant keys, pass the rest through</td>
-      <td>Swallow every key first, then re-send it after processing</td>
-    </tr>
-    <tr>
-      <td>Coexistence with other hooks</td>
-      <td>May conflict depending on ordering</td>
-      <td>Because keys are re-injected, they reach other hooks too</td>
-    </tr>
-    <tr>
-      <td>Stability</td>
-      <td>Prone to timing dependence</td>
-      <td>Ordering is guaranteed by a FIFO queue</td>
-    </tr>
+  <tr><th>Order of arrival</th><th>What awase does</th></tr>
+  <tr><td>Character only</td><td>Outputs the plain character when the time runs out</td></tr>
+  <tr><td>Character, then thumb</td><td>A chord candidate if in time. It waits a little longer in case another character follows</td></tr>
+  <tr><td>Thumb, then character</td><td>A chord if in time</td></tr>
+  <tr><td>Character, thumb, character</td><td>Decides which character the thumb key belongs to (second figure below)</td></tr>
   </table>
 
-  <p class="body">
-    In relay mode, awase must always re-send any key it receives itself.
-    To avoid an infinite loop in which "the key I sent is received by me again,"
-    re-injected keys are tagged with a marker so the hook passes them through.
-  </p>
+  <figure><svg viewBox="0 0 440 464" role="img" aria-labelledby="sd-fsm-t sd-fsm-d"><title id="sd-fsm-t">States of the simultaneous-press check</title><desc id="sd-fsm-d">From idle the engine holds a character, a thumb key, or both, and returns to idle once decided.</desc><path d="M208,56 L208,128" style="fill:none;stroke:var(--line);stroke-width:2"/><path d="M208,136 L204,124 L216,124 z" style="fill:var(--line)"/><path d="M292,56 L292,128" style="fill:none;stroke:var(--line);stroke-width:2"/><path d="M292,136 L288,124 L296,124 z" style="fill:var(--line)"/><path d="M136,192 L136,272" style="fill:none;stroke:var(--line);stroke-width:2"/><path d="M136,284 L132,272 L140,272 z" style="fill:var(--line)"/><path d="M216,192 L216,264" style="fill:none;stroke:var(--line);stroke-width:2"/><path d="M216,272 L212,260 L220,260 z" style="fill:var(--line)"/><path d="M292,192 L292,264" style="fill:none;stroke:var(--line);stroke-width:2"/><path d="M292,272 L288,260 L296,260 z" style="fill:var(--line)"/><path d="M332,192 L332,248 L376,248 L376,356 L264,356 L264,400" style="fill:none;stroke:var(--line);stroke-width:2"/><path d="M264,408 L260,396 L268,396 z" style="fill:var(--line)"/><path d="M104,320 L104,348 L252,348 L252,400" style="fill:none;stroke:var(--line);stroke-width:2"/><path d="M252,408 L244,396 L256,396 z" style="fill:var(--line)"/><rect x="204" y="20" width="96" height="36" rx="18" style="fill:var(--bg);stroke:var(--line);stroke-width:1.5"/><rect x="112" y="136" width="124" height="56" rx="8" style="fill:var(--bg);stroke:var(--line);stroke-width:1.5"/><rect x="264" y="136" width="124" height="56" rx="8" style="fill:var(--bg);stroke:var(--line);stroke-width:1.5"/><rect x="52" y="284" width="100" height="36" rx="8" style="fill:var(--soft);stroke:var(--accent);stroke-width:1.5"/><rect x="180" y="272" width="140" height="56" rx="28" style="fill:var(--bg);stroke:var(--line);stroke-width:1.5"/><rect x="184" y="408" width="132" height="36" rx="18" style="fill:var(--soft);stroke:var(--accent);stroke-width:1.5"/><text x="251" y="42" text-anchor="middle" style="fill:var(--text);font-size:14px;font-weight:700">Idle</text><text x="175" y="158" text-anchor="middle" style="fill:var(--text);font-size:14px;font-weight:700">Hold char</text><text x="175" y="178" text-anchor="middle" style="fill:var(--text-secondary);font-size:14px">wait for thumb</text><text x="326" y="158" text-anchor="middle" style="fill:var(--text);font-size:14px;font-weight:700">Hold thumb</text><text x="326" y="178" text-anchor="middle" style="fill:var(--text-secondary);font-size:14px">wait for a char</text><text x="102" y="304" text-anchor="middle" style="fill:var(--accent);font-size:14px;font-weight:700">Hold both</text><text x="251" y="294" text-anchor="middle" style="fill:var(--text);font-size:14px;font-weight:700">Single press</text><text x="251" y="314" text-anchor="middle" style="fill:var(--text-secondary);font-size:14px">on timeout</text><text x="251" y="430" text-anchor="middle" style="fill:var(--accent);font-size:14px;font-weight:700">Simultaneous</text><rect x="216" y="80" width="40" height="22" style="fill:var(--bg)"/><text x="236" y="96" text-anchor="middle" style="fill:var(--text);font-size:14px">char</text><rect x="296" y="80" width="56" height="22" style="fill:var(--bg)"/><text x="326" y="96" text-anchor="middle" style="fill:var(--text);font-size:14px">thumb</text><rect x="140" y="220" width="56" height="22" style="fill:var(--bg)"/><text x="169" y="236" text-anchor="middle" style="fill:var(--text);font-size:14px">thumb</text><rect x="272" y="364" width="40" height="22" style="fill:var(--bg)"/><text x="291" y="380" text-anchor="middle" style="fill:var(--text);font-size:14px">char</text><rect x="188" y="360" width="56" height="22" style="fill:var(--bg)"/><text x="217" y="376" text-anchor="middle" style="fill:var(--text);font-size:14px">decide</text></svg><figcaption>A simplified view of the default <code>wait</code> mode. Releasing a key while waiting also settles the decision. If the two keys overlap only very briefly, they count as separate presses.</figcaption></figure>
 
-  <!-- Section 3 -->
-  <span class="sec-num" id="fsm" style="margin-top:3rem;display:block">03</span>
-  <h2 class="sec">How to detect a "simultaneous press" — state machines and timers</h2>
-  <p class="sec-lead">The heart of thumb shift is the part that decides "two keys were pressed simultaneously."</p>
+  <figure><svg viewBox="0 0 440 330" role="img" aria-labelledby="i2t i2d"><title id="i2t">How the thumb key's partner is chosen</title><desc id="i2d">Compare d1, from character 1 to the thumb, with d2, from the thumb to character 2. If they differ by more than 30 ms the closer character wins; otherwise the n-gram model picks the more natural reading.</desc>
+  <rect class="box" x="10" y="10" width="110" height="40" rx="8"/><text class="m" x="65" y="35">Char 1</text>
+  <rect class="hot" x="165" y="10" width="110" height="40" rx="8"/><text class="m b" x="220" y="35">Thumb</text>
+  <rect class="box" x="320" y="10" width="110" height="40" rx="8"/><text class="m" x="375" y="35">Char 2</text>
+  <path class="ln" d="M65,62H218M222,62H375"/><text class="m s" x="142" y="82">d1</text><text class="m s" x="298" y="82">d2</text>
+  <path class="ln" d="M220,88V108" marker-end="url(#iah)"/>
+  <rect class="hot" x="70" y="112" width="300" height="46" rx="8"/><text class="m b" x="220" y="141">Do d1 and d2 differ by > 30 ms?</text>
+  <path class="ln" d="M120,158V206" marker-end="url(#iah)"/><path class="ln" d="M320,158V206" marker-end="url(#iah)"/>
+  <text class="s" x="130" y="187">Yes</text><text class="s" x="330" y="187">No</text>
+  <rect class="box" x="10" y="210" width="200" height="66" rx="8"/><text class="m b" x="110" y="238">Decide by time</text><text class="m s" x="110" y="260">pair with the closer one</text>
+  <rect class="box" x="230" y="210" width="200" height="66" rx="8"/><text class="m b" x="330" y="238">Decide by context</text><text class="m s" x="330" y="260">pick the natural Japanese</text>
+  <text class="m s" x="220" y="310">30 ms is 30% of the 100 ms threshold (defaults)</text></svg><figcaption>If the n-gram scores are equal, the closer key wins.</figcaption></figure>
 
-  <p class="body">
-    In NICOLA thumb shift, a character key and a thumb key that overlap within 100ms are judged
-    a "chord." But a computer has no concept of "simultaneous"—one of them always arrives first.
-    Furthermore, in fast typing the next character key can arrive before the previous thumb key
-    is released.
-  </p>
+  <div class="callout"><strong>Confirm mode: </strong>The default, <code>wait</code>, outputs once the decision is made. <code>ngram_predictive</code> outputs early when a plain character is likely, and replaces it if that was wrong. The three-key decision above applies in both modes.</div>
 
-  <div class="diagram">
-Example: entering "が" (character key: A + right thumb key)
-
-Case 1 (character first):
-  A↓ ─── A↑
-          right thumb↓ ─ right thumb↑
-  ↑ within 100ms here → "が"
-
-Case 2 (thumb first):
-  right thumb↓ ─── right thumb↑
-     A↓ ─── A↑
-     ↑ within 100ms here → "が"
-
-Case 3 (three-key problem):
-  か↓ ─────────── か↑
-      right thumb↓ ──────────── right thumb↑
-              ら↓ ─ ら↑
-  ↑ which one pairs up? → "が＋ら" or "か＋ら"?</div>
-
-  <p class="body">
-    This is solved by combining a <strong>state machine (FSM: Finite State Machine)</strong> with
-    <strong>timers</strong>.
-    Every time a key arrives, awase transitions to the next state based on "the current state"
-    and "the kind of key," and at some point commits to "this is a chord" or "this is a single
-    keystroke."
-  </p>
-
-  <div class="diagram">
-State machine sketch (simplified):
-
-  Idle
-    │ character key↓
-    ▼
-  Character key pending ─── timeout (100ms) → emit as a standalone character
-    │ thumb key↓ (within 100ms)
-    ▼
-  Both pressed ─── thumb key↑ → emit as a shifted character
-    │ character key↑
-    ▼
-  Thumb key only pressed → wait for the next character key</div>
-
-  <p class="body">
-    In the "three-key problem" of Case 3, the state machine compares the time gaps d1 (character 1 → thumb)
-    and d2 (thumb → character 2).
-    If d1 &lt; d2, character 1 is closer to the thumb, so it judges "character 1 + thumb is a chord";
-    if d1 ≥ d2, character 2 is closer to the thumb, so it judges "character 2 + thumb is a chord."
-    But when d1 and d2 are close, timing alone cannot decide.
-  </p>
-
-  <div class="callout">
-    <strong>What confirm mode is:</strong>
-    It is the strategy for "when to commit output." There are two kinds: waiting until the
-    timeout (<code>wait</code>), or switching dynamically between speculative output and waiting using
-    n-gram statistics (<code>ngram_predictive</code>).
-  </div>
-
-  <!-- Section 4 -->
   <span class="sec-num" id="ngram" style="margin-top:3rem;display:block">04</span>
-  <h2 class="sec">Using Japanese statistics to prevent misjudgments — the n-gram model</h2>
-  <p class="sec-lead">When timing is close in the three-key problem, "is it natural as Japanese?" breaks the tie.</p>
+  <h2 class="sec">Using Japanese statistics — the n-gram model</h2>
+  <p class="sec-lead">When timing cannot decide, awase picks the kana sequence that follows more naturally.</p>
 
-  <p class="body">
-    In fast typing, the "three-key problem" arises when a character key, a thumb key, and the next
-    character key all overlap. d1 and d2 are nearly identical, and timing alone cannot decide
-    whether "the earlier character pairs with the thumb (a shifted character)" or
-    "the later character pairs with the thumb (a shifted character)."
-  </p>
+  <p class="body">Example: on the NICOLA layout, after な, you press W, right thumb and Y, 50 ms apart. d1 equals d2, so timing cannot decide.</p>
 
-  <p class="body">
-    awase's <code>ngram_predictive</code> mode resolves this ambiguity with Japanese statistics.
-    When the timing is close, it checks the "sequence of hiragana" for each of the two interpretations
-    against an n-gram corpus and <strong>chooses whichever makes more natural Japanese</strong>.
-  </p>
+  <table class="cmp-table">
+  <tr><th>Reading</th><th>Sequence compared</th><th>Score</th></tr>
+  <tr><td>Thumb pairs with W</td><td>な → が</td><td><strong>−4.6 (chosen)</strong></td></tr>
+  <tr><td>Thumb pairs with Y</td><td>なか → よ</td><td>−8.7</td></tr>
+  </table>
 
-  <div class="callout green">
-    <strong>Example:</strong> when three keys overlap, the n-gram compares the occurrence probability
-    of the bigram "preceding kana → candidate kana" for the two interpretations.<br><br>
-    Interpretation A (か + right thumb = が) score: probability of the preceding character "ら" → "が" = "<strong>らが</strong>"<br>
-    Interpretation B (emit か standalone) score: probability of the preceding character "よ" → "か" = "<strong>よか</strong>"<br><br>
-    In a Japanese corpus, words containing "よか" (like "よかった" or "よかれ") are abundant, whereas
-    a sequence of "らが" as in "らがった" is rare.
-    So "よか" wins the score, and "よかった" is chosen.<br><br>
-    Conversely, if the context changes so that "らが" scores higher, "らがった" is chosen.
-    Rather than judging by timing figures alone, using the preceding character as context improves accuracy.
-  </div>
+  <figure><svg viewBox="0 0 440 256" role="img" aria-labelledby="sd-ngram-t sd-ngram-d"><title id="sd-ngram-t">Two readings of three keys after な</title><desc id="sd-ngram-d">Pairing the thumb with W gives ながら at −4.6; pairing it with Y gives なかよ at −8.7. The first wins.</desc><path d="M220,56 L220,80 L160,80 L160,100" style="fill:none;stroke:var(--line);stroke-width:2"/><path d="M160,136 L160,160 L160,160 L160,180" style="fill:none;stroke:var(--line);stroke-width:2"/><path d="M220,56 L220,80 L288,80 L288,100" style="fill:none;stroke:var(--line);stroke-width:2"/><path d="M288,136 L288,160 L288,160 L288,180" style="fill:none;stroke:var(--line);stroke-width:2"/><rect x="152" y="20" width="136" height="36" rx="8" style="fill:var(--bg);stroke:var(--line);stroke-width:1.5"/><rect x="104" y="100" width="108" height="36" rx="8" style="fill:var(--bg);stroke:var(--line);stroke-width:1.5"/><rect x="100" y="180" width="116" height="56" rx="8" style="fill:var(--soft);stroke:var(--accent);stroke-width:1.5"/><rect x="240" y="100" width="100" height="36" rx="8" style="fill:var(--bg);stroke:var(--line);stroke-width:1.5"/><rect x="244" y="180" width="88" height="56" rx="8" style="fill:var(--bg-alt);stroke:var(--line);stroke-width:1.5"/><text x="220" y="42" text-anchor="middle" style="fill:var(--text);font-size:14px;font-weight:700">な + W, thumb, Y</text><text x="158" y="122" text-anchor="middle" style="fill:var(--text);font-size:14px;font-weight:700">Thumb + W</text><text x="158" y="202" text-anchor="middle" style="fill:var(--accent);font-size:14px;font-weight:700">ながら</text><text x="158" y="222" text-anchor="middle" style="fill:var(--text);font-size:14px">−4.6 (chosen)</text><text x="290" y="122" text-anchor="middle" style="fill:var(--text);font-size:14px;font-weight:700">Thumb + Y</text><text x="290" y="202" text-anchor="middle" style="fill:var(--text-secondary);font-size:14px;font-weight:700">なかよ</text><text x="290" y="222" text-anchor="middle" style="fill:var(--text-secondary);font-size:14px">−8.7</text></svg><figcaption>The same three keys give different text depending on the thumb key’s partner.</figcaption></figure>
 
-  <p class="body">
-    This corpus is statistical data learned from a large amount of Japanese text.
-    It quantifies "how frequently a given two-hiragana combination appears" and
-    is bundled with awase.
-  </p>
+  <p class="body">A score closer to 0 means a more common sequence, so the result is ながら. Three-kana data is used first, with two-kana data as the fallback.</p>
 
-  <!-- Section 5 -->
+  <p class="body">The data is built from Japanese Wikipedia text and ships with awase. It is a statistical judgement, so it can be wrong, for example with proper nouns.</p>
+
   <span class="sec-num" id="shadow" style="margin-top:3rem;display:block">05</span>
-  <h2 class="sec">Tracking the invisible IME state — the shadow model</h2>
-  <p class="sec-lead">How does awase know "is the IME ON or OFF right now"?</p>
+  <h2 class="sec">Following the IME — observation and prediction</h2>
+  <p class="sec-lead">The IME itself holds the true state. awase follows it.</p>
 
-  <p class="body">
-    To enable thumb-shift input, the IME must be in the "ON" state.
-    But the Windows IME state cannot always be reliably obtained from an external program.
-    With Google Japanese Input in particular, there is no public API to read the internal state accurately.
-  </p>
+  <p class="body">Thumb shift should work only while the IME is ON and accepting kana. But in some applications the IME state cannot be read from outside. awase estimates it from the following clues.</p>
 
-  <h3 class="sub">Managing three distinct "states" separately</h3>
+  <figure><svg viewBox="0 0 440 344" role="img" aria-labelledby="i3t i3d"><title id="i3t">Clues used to determine the IME state</title><desc id="i3d">Your IME key presses apply at once. Observations started after them correct the state. A window with neither is treated as ON.</desc>
+  <rect class="hot" x="10" y="10" width="420" height="70" rx="10"/><text class="b" x="26" y="38">1. Your IME key presses</text><text class="s" x="26" y="62">applied at once when the key's effect is known</text>
+  <path class="ln" d="M220,80V108" marker-end="url(#iah)"/>
+  <rect class="box" x="10" y="112" width="420" height="70" rx="10"/><text class="b" x="26" y="140">2. State read from the IME (observation)</text><text class="s" x="26" y="164">confirms or corrects, if read after things settle</text>
+  <path class="ln" d="M220,182V210" marker-end="url(#iah)"/>
+  <rect class="box" x="10" y="214" width="420" height="50" rx="10"/><text class="b" x="26" y="245">3. With neither, assume ON and kana</text>
+  <path class="ln" d="M220,264V288" marker-end="url(#iah)"/>
+  <rect class="good" x="60" y="292" width="320" height="44" rx="10"/><text class="m b" x="220" y="320">Decide whether thumb shift runs</text></svg><figcaption>Observation runs every 0.5 seconds by default, and also when you switch windows. Relay windows (<a href="#strategy">section 6</a>) are the exception to 3 and are assumed OFF.</figcaption></figure>
 
-  <p class="body">
-    Rather than a single IME state, awase manages <strong>three distinct "states."</strong>
-  </p>
+  <h3 class="sub">Remembered per window</h3>
+  <p class="body">The estimated state is remembered per application window (strictly, per process and thread). It is kept when you move to another window and used again when you return.</p>
 
-  <div class="diagram">
-┌─────────────────────────────────────────────────┐
-│ desired (the user's intent)                      │
-│   Ctrl+Henkan → want it ON                       │
-│   Ctrl+Muhenkan → want it OFF                    │
-└─────────────────────────┬───────────────────────┘
-                          │ instruct
-                          ▼
-┌─────────────────────────────────────────────────┐
-│ applied (the last result we applied)             │
-│   "sent the ON command, and got confirmation"    │
-└─────────────────────────┬───────────────────────┘
-                          │ reconcile via observation
-                          ▼
-┌─────────────────────────────────────────────────┐
-│ observed (the state actually observed from OS/IME)│
-│   the reality obtained from polling/observation  │
-└─────────────────────────────────────────────────┘</div>
+  <figure><svg viewBox="0 0 440 226" role="img" aria-labelledby="i4t i4d"><title id="i4t">Remembering the IME state across windows</title><desc id="i4d">ON is remembered for the editor and OFF for the terminal. On returning to the editor, the remembered ON is used.</desc>
+  <rect class="hot" x="10" y="34" width="120" height="90" rx="10"/><text class="m b" x="70" y="66">Editor</text><text class="m big tg" x="70" y="102">ON</text>
+  <rect class="box" x="160" y="34" width="120" height="90" rx="10"/><text class="m b" x="220" y="66">Terminal</text><text class="m big" x="220" y="102">OFF</text>
+  <rect class="hot" x="310" y="34" width="120" height="90" rx="10"/><text class="m b" x="370" y="66">Editor</text><text class="m big tg" x="370" y="102">ON</text>
+  <path class="ln" d="M130,79H156" marker-end="url(#iah)"/><path class="ln" d="M280,79H306" marker-end="url(#iah)"/>
+  <text class="m s" x="143" y="22">switch</text><text class="m s" x="293" y="22">return</text>
+  <path class="ln" d="M70,124V164H370V130" marker-end="url(#iah)"/><text class="m" x="220" y="188">the remembered ON is used</text>
+  <text class="m s" x="220" y="214">a later observation corrects it if needed</text></svg><figcaption>What is remembered is awase's own estimate. Switching windows alone does not make awase turn the IME ON or OFF.</figcaption></figure>
 
-  <p class="body">
-    The "intent" and the "reality" can diverge. For example, when switching applications the
-    application itself may turn the IME OFF on its own.
-    awase detects this divergence through periodic observation (polling), and
-    if there is a divergence it corrects it automatically.
-  </p>
+  <h3 class="sub">Outdated observations are discarded</h3>
+  <p class="body">Reading takes time. If awase starts reading window A and you move to B before the result arrives, A's value could be mistaken for B's. Each read is tagged with the window it started in, and dropped if the window has changed.</p>
 
-  <h3 class="sub">What idempotent control means</h3>
+  <figure><svg viewBox="0 0 440 441" role="img" aria-labelledby="sd-stale-t sd-stale-d"><title id="sd-stale-t">Discarding a stale reading</title><desc id="sd-stale-d">If you move to window B after a read of A starts, the result for A is discarded and B is read.</desc><defs><marker id="sd-stale-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--line)"/></marker></defs><path d="M87,65 L87,421" stroke-dasharray="6,6" style="fill:none;stroke:var(--line);stroke-width:2"/><path d="M220,65 L220,421" stroke-dasharray="6,6" style="fill:none;stroke:var(--line);stroke-width:2"/><path d="M353,65 L353,421" stroke-dasharray="6,6" style="fill:none;stroke:var(--line);stroke-width:2"/><rect x="28" y="20" width="116" height="44" rx="8" style="fill:var(--bg);stroke:var(--line);stroke-width:1.5"/><text x="87" y="47" text-anchor="middle" style="fill:var(--text);font-size:15px;font-weight:700">You</text><rect x="160" y="20" width="116" height="44" rx="8" style="fill:var(--soft);stroke:var(--accent);stroke-width:1.5"/><text x="220" y="47" text-anchor="middle" style="fill:var(--text);font-size:15px;font-weight:700">awase</text><rect x="296" y="20" width="116" height="44" rx="8" style="fill:var(--bg);stroke:var(--line);stroke-width:1.5"/><text x="353" y="47" text-anchor="middle" style="fill:var(--text);font-size:15px;font-weight:700">Reader</text><path d="M220,102 L353,102" marker-end="url(#sd-stale-a)" style="fill:none;stroke:var(--line);stroke-width:2"/><text x="287" y="86" text-anchor="middle" style="fill:var(--text);font-size:14px">1. Read A</text><path d="M87,152 L220,152" marker-end="url(#sd-stale-a)" style="fill:none;stroke:var(--line);stroke-width:2"/><text x="153" y="137" text-anchor="middle" style="fill:var(--text);font-size:14px">2. Go to B</text><path d="M353,203 L220,203" stroke-dasharray="6,4" marker-end="url(#sd-stale-a)" style="fill:none;stroke:var(--line);stroke-width:2"/><text x="287" y="187" text-anchor="middle" style="fill:var(--text);font-size:14px">3. A is ON</text><rect x="160" y="224" width="252" height="36" rx="8" stroke-dasharray="6,4" style="fill:var(--bg);stroke:var(--bad);stroke-width:1.5"/><text x="172" y="246" style="fill:var(--text);font-size:14px">Now in B: discard it</text><path d="M220,303 L353,303" marker-end="url(#sd-stale-a)" style="fill:none;stroke:var(--line);stroke-width:2"/><text x="287" y="287" text-anchor="middle" style="fill:var(--text);font-size:14px">4. Read B</text><path d="M353,354 L220,354" stroke-dasharray="6,4" marker-end="url(#sd-stale-a)" style="fill:none;stroke:var(--line);stroke-width:2"/><text x="287" y="338" text-anchor="middle" style="fill:var(--text);font-size:14px">5. B is OFF</text><rect x="160" y="376" width="252" height="36" rx="8" style="fill:var(--soft);stroke:var(--accent);stroke-width:1.5"/><text x="172" y="397" style="fill:var(--text);font-size:14px">Same window: use it</text></svg><figcaption>Reads run on another thread, so the window can change before a result arrives.</figcaption></figure>
 
-  <p class="body">
-    Many traditional thumb-shift tools used a "toggle the IME" approach:
-    "if it's ON now, turn it OFF; if it's OFF, turn it ON."
-    The weakness of this approach is that unless you know the current state accurately, you end up
-    with the opposite of what you intended.
-  </p>
+  <h3 class="sub">Sending "ON" and "OFF", not a toggle</h3>
+  <p class="body">awase turns the IME ON or OFF when you use a key that switches it, or the tray menu. It specifies "turn ON" or "turn OFF" rather than flipping, so a wrong estimate does not reverse the result. It may retry when it cannot confirm the effect, but only a limited number of times.</p>
 
-  <p class="body">
-    awase uses <strong>idempotent operations</strong>—"<strong>turn the IME ON</strong>" and
-    "<strong>turn the IME OFF</strong>."
-    These are operations whose result does not change no matter how many times you run them.
-    Even if the state has diverged, running "turn it ON" always results in ON.
-  </p>
-
-  <div class="callout">
-    <strong>What idempotent means:</strong> using a light switch as an analogy, "each press flips
-    between ON and OFF" is a toggle (the traditional approach). "Pressing this button always turns
-    it ON" is idempotent (awase's approach). Because you do not need to know the state, even if a
-    divergence occurs the result always matches your intent.
-  </div>
-
-  <h3 class="sub">Centrally managing whether an observation "can be trusted" — ObservationAdmission</h3>
-
-  <p class="body">
-    awase runs multiple "probes" asynchronously in the background.
-    When a probe returns a result, is that observation really about "the window that is focused right now"?
-  </p>
-
-  <p class="body">
-    For example, when switching apps with ALT+TAB, the OS briefly moves focus to the task
-    switcher's window.
-    If a probe launched during this tiny interval returns "IME OFF," the engine ends up stopped
-    even after returning to the original app.
-  </p>
-
-  <div class="diagram">
-ALT+TAB timeline:
-
-LINE is focused
-  │ press ALT+TAB → task switcher appears
-  │ OS: focus = switcher window
-  │  └─ ImmCrossProbe launches → returns "IME OFF"  ← stale observation
-  │ release ALT+TAB → back to LINE
-  │  └─ probe result arrives → engine stops! (bug)
-  ▼
-awase's countermeasure: focus had changed → reject this observation</div>
-
-  <p class="body">
-    awase solves this with an "epoch."
-    Every time focus changes, it increments an internal counter (FocusEpoch) by 1.
-    A probe records the epoch number at start time, and when its result arrives it reconciles that
-    against the current epoch number.
-    If the numbers differ, it judges "focus changed in the meantime = stale" and discards the result.
-  </p>
-
-  <div class="callout green">
-    <strong>Guaranteed by the type system:</strong>
-    "Only an observation that passed epoch reconciliation can be written into the shadow model"—this
-    is <strong>enforced by the compiler</strong>.
-    When an observation passes epoch reconciliation, a token called <code>AcceptedObservation</code>
-    is issued, and without this token the <code>write_*</code> functions cannot be called.
-    When a probe is added in the future, forgetting the reconciliation results in a
-    <strong>compile error</strong>.
-  </div>
-
-  <!-- Section 6 -->
   <span class="sec-num" id="strategy" style="margin-top:3rem;display:block">06</span>
   <h2 class="sec">Why the control method differs per application</h2>
-  <p class="sec-lead">The way the instruction "please turn the IME ON" is delivered differs by application.</p>
+  <p class="sec-lead">Some windows let you control the IME from outside. Others do not.</p>
 
-  <p class="body">
-    There are broadly two ways Windows applications communicate with the IME:
-    the old <strong>IMM32</strong> mechanism and the newer <strong>TSF (Text Services Framework)</strong>.
-    On top of that, Google Japanese Input has its own internal structure.
-    awase automatically determines the kind of application and tries a three-tier control method.
-  </p>
+  <figure><svg viewBox="0 0 440 372" role="img" aria-labelledby="i5t i5d"><title id="i5t">How the IME is operated for each kind of window</title><desc id="i5d">Standard windows use IMM32 and fall back to the IME ON/OFF keys. Chrome and terminals use only those keys. Registered relay applications are not operated.</desc>
+  <rect class="box" x="10" y="10" width="190" height="96" rx="10"/><text class="b" x="24" y="38">Standard windows</text><text class="s" x="24" y="62">Notepad, Hidemaru,</text><text class="s" x="24" y="82">LINE and many others</text>
+  <rect class="box" x="10" y="130" width="190" height="96" rx="10"/><text class="b" x="24" y="158">Unreadable ones</text><text class="s" x="24" y="182">Chrome, Edge,</text><text class="s" x="24" y="202">terminals, UWP</text>
+  <rect class="box" x="10" y="250" width="190" height="96" rx="10"/><text class="b" x="24" y="278">Relay windows</text><text class="s" x="24" y="302">Remote desktop etc.</text><text class="s" x="24" y="322">(that you registered)</text>
+  <path class="ln" d="M200,298H234" marker-end="url(#iah)"/><path class="ln" d="M200,58H234" marker-end="url(#iah)"/><path class="ln" d="M200,178H234" marker-end="url(#iah)"/>
+  <rect class="hot" x="238" y="10" width="192" height="96" rx="10"/><text class="b" x="250" y="38">Set through IMM32</text><text class="s" x="250" y="62">if that fails, send the</text><text class="s" x="250" y="82">IME ON / OFF keys</text>
+  <rect class="hot" x="238" y="130" width="192" height="96" rx="10"/><text class="b" x="250" y="158">IME ON / OFF keys</text><text class="s" x="250" y="182">IMM32 is not used</text>
+  <rect class="bad" x="238" y="250" width="192" height="96" rx="10"/><text class="b" x="250" y="278">Not operated</text><text class="s" x="250" y="302">left to the remote side</text></svg><figcaption>IMM32 is the Windows API for reading and setting an application's IME from outside. Where it cannot read, it cannot be relied on to write either.</figcaption></figure>
 
-  <div class="strategy-stack">
-    <div class="strategy-card">
-      <div class="strategy-num">1</div>
-      <div class="strategy-body">
-        <h4>IMM32 cross-process control</h4>
-        <p>Send a "please turn it ON" message directly to the application's IME window.
-        This is the most reliable method, and on success you can immediately confirm that the state changed.</p>
-        <p class="for">Target: common applications such as Notepad and Word</p>
-      </div>
-    </div>
-    <div class="strategy-card">
-      <div class="strategy-num">2</div>
-      <div class="strategy-body">
-        <h4>Google Japanese Input direct control (VK_IME_ON / VK_IME_OFF)</h4>
-        <p>Send the Windows virtual keys VK_IME_ON (to hiragana mode) and VK_IME_OFF (to direct input).
-        Because they are idempotent operations, they match your intent no matter how many times they are sent.</p>
-        <p class="for">Target: every application where Google Japanese Input is running</p>
-      </div>
-    </div>
-    <div class="strategy-card">
-      <div class="strategy-num">3</div>
-      <div class="strategy-body">
-        <h4>KANJI key toggle (last resort)</h4>
-        <p>Send the hankaku/zenkaku key (VK_KANJI) to switch the IME.
-        Because it is a toggle operation, there is a risk of ending up with the opposite of what you
-        intended unless the current state is known accurately.
-        awase confirms the state via the shadow model before sending it.</p>
-        <p class="for">Target: a fallback for when the above two methods cannot be used</p>
-      </div>
-    </div>
-  </div>
+  <p class="body">The kind is first decided from the window class name. If IMM32 repeatedly proves unusable in a window classified as standard, awase remembers this in <code>cache.toml</code> and treats it as unreadable from then on.</p>
 
-  <p class="body">
-    If strategy 1 succeeds, strategies 2 and 3 are not attempted. If strategy 1 fails, strategy 2 is attempted.
-    In this way, control works reliably regardless of the kind of application.
-  </p>
+  <h3 class="sub" id="line">LINE and other Qt applications</h3>
+  <p class="body">LINE is handled as a standard window, with no special method. Qt applications may have an inner window for text input, so after a window switch awase reads the IME of the window that actually receives input.</p>
 
-  <div class="callout purple">
-    <strong>v2 policy: observe instead of writing.</strong>
-    Preventive or corrective writes that were not triggered by a user action (a <code>VK_IME_ON</code> on every Enter,
-    a resend when Ctrl is released, opening or closing the IME along with the engine's ON/OFF, and so on) have been removed;
-    awase now observes the IME state and follows it (ADR-212/213). In return, when you press an explicit IME key
-    (Ctrl+Henkan/Muhenkan, Kana, Hankaku/Zenkaku, Kanji, etc.), awase never skips it because of stale internal state:
-    an absolute key takes one press and a toggle at most two for the real IME to match (ADR-208).
-  </div>
+  <span class="sec-num" id="msime" style="margin-top:3rem;display:block">07</span>
+  <h2 class="sec">Google Japanese Input and MS-IME — learning what each key does</h2>
+  <p class="sec-lead">The same Henkan key can do different things depending on the IME and its settings.</p>
 
-  <div class="callout purple">
-    <strong>The special case of LINE / Qt apps:</strong>
-    Qt-based apps such as LINE start their own IME state transition when they receive IME-related keys
-    (such as hankaku/zenkaku).
-    For LINE, awase adopts the policy of "never letting any physical IME key through" and operates the
-    IME using only IMM32 cross-process control.
-  </div>
-
-  <!-- Section 7: LINE -->
-  <span class="sec-num" id="line" style="margin-top:3rem;display:block">07</span>
-  <h2 class="sec">Why LINE / Qt apps are especially tricky</h2>
-  <p class="sec-lead">When LINE receives an IME key, it starts its own state transition.</p>
-
-  <p class="body">
-    Apps built with the Qt framework, such as LINE, start
-    <strong>their own IME state transition</strong> when they receive IME-related keys like the
-    hankaku/zenkaku key (VK_KANJI).
-    LINE interprets the key awase sends to "turn the IME ON" with a different meaning, ending up in
-    the opposite state from what was intended.
-  </p>
-
-  <div class="diagram">
-A normal app (such as Notepad):
-  awase → sends VK_KANJI → the OS's IME receives it → IME ON
-
-LINE (a Qt app):
-  awase → sends VK_KANJI → LINE intercepts it
-                           → LINE's own IME state transition begins
-                           → can end up the opposite of what was intended</div>
-
-  <p class="body">
-    To solve this problem, awase adopts the policy of
-    <strong>never letting any physical IME key through</strong> for LINE.
-    It removes the very opportunity for LINE to see an IME key and operates the IME using only
-    IMM32 cross-process control (strategy 1).
-  </p>
-
-  <h3 class="sub">Combined with ALT+TAB</h3>
-
-  <p class="body">
-    For LINE, "not letting IME keys through" alone was not enough.
-    When switching windows with ALT+TAB, the OS briefly moves focus to the task switcher's window.
-    If the IME state is read at this instant, it is mistakenly judged "IME OFF," and the engine
-    stops when returning to LINE.
-  </p>
-
-  <p class="body">
-    awase solves this with the mechanism "increment a counter (epoch) every time focus changes, and
-    reject observations with an old counter"
-    (see ObservationAdmission in Section 5).
-    The ALT+TAB problem in LINE is also resolved structurally by this epoch reconciliation.
-  </p>
-
-  <!-- Section 8: MS-IME -->
-  <span class="sec-num" id="msime" style="margin-top:3rem;display:block">08</span>
-  <h2 class="sec">Why the control method changes between Google Japanese Input and MS-IME</h2>
-  <p class="sec-lead">Even for the same "turn the IME ON," the command differs by IME software.</p>
-
-  <p class="body">
-    Windows lets you freely choose "which IME software to use."
-    The representative ones are the Windows-standard <strong>MS-IME</strong> and the separately
-    installed <strong>Google Japanese Input</strong>.
-    Even for the same operation "please switch to hiragana mode," the command each one accepts differs.
-  </p>
+  <p class="body">For both IMEs, when awase uses keys it sends the standard Windows "IME ON" and "IME OFF" keys. What differs is the meaning of the keys you press and how the first character is checked (<a href="#coldstart">section 10</a>).</p>
 
   <table class="cmp-table">
-    <tr>
-      <th>Operation</th>
-      <th>Google Japanese Input</th>
-      <th>MS-IME</th>
-    </tr>
-    <tr>
-      <td>To hiragana mode</td>
-      <td><code>VK_IME_ON</code> (0x16)</td>
-      <td><code>VK_DBE_HIRAGANA</code> (0xF2)</td>
-    </tr>
-    <tr>
-      <td>To direct input (alphanumeric)</td>
-      <td><code>VK_IME_OFF</code> (0x1A)</td>
-      <td><code>VK_DBE_ALPHANUMERIC</code> (0xF0)</td>
-    </tr>
-    <tr>
-      <td>Are both idempotent?</td>
-      <td>Yes (the result does not change no matter how many times it is sent)</td>
-      <td>Yes (likewise)</td>
-    </tr>
+  <tr><th>Source</th><th>What it tells awase</th></tr>
+  <tr><td>The IME's key settings</td><td>Which keys you assigned to ON, OFF or toggle in Google Japanese Input or MS-IME</td></tr>
+  <tr><td>The bundled table</td><td>What a key does in a given state under standard settings, built from measurements</td></tr>
+  <tr><td>The learning tool</td><td>Measures the effect of keys under your own settings by actually sending them</td></tr>
   </table>
 
-  <p class="body">
-    awase automatically determines which IME is in use via the
-    <strong>TSF (Text Services Framework) API</strong>.
-    Specifically, it dynamically obtains the unique identifier (CLSID) for each IME and
-    saves the IME kind it identified for the first time after startup to <code>cache.toml</code>.
-    On the next startup it uses this cache, so there is no identification cost.
-  </p>
+  <p class="body">When awase writes ON or OFF for a key, it does not also pass the original key to the IME, because the two together would switch twice. Keys left to the IME, such as Hiragana, are passed on, and awase predicts their effect.</p>
 
-  <div class="callout">
-    <strong>Why identify by CLSID:</strong>
-    It used to determine the IME by process name—"is the Google Japanese Input process
-    (GoogleIMEJaConverter.exe) running?"
-    But process names can vary by environment.
-    Obtaining the CLSID via TSF's <code>EnumProfiles</code> uses an official OS-level API, so it is
-    reliable and stable.
-  </div>
+  <figure><svg viewBox="0 0 440 396" role="img" aria-labelledby="sd-keyrole-t sd-keyrole-d"><title id="sd-keyrole-t">What happens to an IME key</title><desc id="sd-keyrole-d">Keys for which awase writes ON/OFF are not passed to the IME; others are passed and their effect predicted.</desc><path d="M216,56 L216,120" style="fill:none;stroke:var(--line);stroke-width:2"/><path d="M216,128 L212,116 L220,116 z" style="fill:var(--line)"/><path d="M124,188 L124,312" style="fill:none;stroke:var(--line);stroke-width:2"/><path d="M124,320 L120,308 L128,308 z" style="fill:var(--line)"/><path d="M308,188 L308,312" style="fill:none;stroke:var(--line);stroke-width:2"/><path d="M308,320 L304,308 L312,308 z" style="fill:var(--line)"/><rect x="140" y="20" width="152" height="36" rx="18" style="fill:var(--bg);stroke:var(--line);stroke-width:1.5"/><path d="M216,128 L308,188 L216,248 L124,188 Z" stroke-linejoin="round" style="fill:var(--bg);stroke:var(--line);stroke-width:1.5"/><rect x="24" y="320" width="176" height="56" rx="8" style="fill:var(--soft);stroke:var(--accent);stroke-width:1.5"/><rect x="228" y="320" width="188" height="56" rx="8" style="fill:var(--bg);stroke:var(--line);stroke-width:1.5"/><text x="216" y="42" text-anchor="middle" style="fill:var(--text);font-size:14px;font-weight:700">Press an IME key</text><text x="216" y="182" text-anchor="middle" style="fill:var(--text);font-size:14px;font-weight:700">Does awase</text><text x="216" y="202" text-anchor="middle" style="fill:var(--text);font-size:14px;font-weight:700">write it?</text><text x="111" y="342" text-anchor="middle" style="fill:var(--accent);font-size:14px;font-weight:700">Key is not passed on</text><text x="111" y="362" text-anchor="middle" style="fill:var(--text);font-size:14px">awase writes ON / OFF</text><text x="321" y="342" text-anchor="middle" style="fill:var(--text);font-size:14px;font-weight:700">Key goes to the IME</text><text x="321" y="362" text-anchor="middle" style="fill:var(--text-secondary);font-size:14px">awase predicts the effect</text><rect x="84" y="252" width="36" height="22" style="fill:var(--bg)"/><text x="101" y="268" text-anchor="middle" style="fill:var(--text);font-size:14px">Yes</text><rect x="316" y="252" width="32" height="22" style="fill:var(--bg)"/><text x="330" y="268" text-anchor="middle" style="fill:var(--text);font-size:14px">No</text></svg><figcaption>This keeps the original key and awase’s own write from both reaching the IME and switching it twice.</figcaption></figure>
 
-  <p class="body">
-    When the IME is switched (for example, when you uninstall Google Japanese Input and revert to
-    MS-IME), awase is notified via the <code>WM_IME_KIND_CHANGED</code> message.
-    Upon receiving this message, awase switches its control method in real time.
-    No restart is required.
-  </p>
+  <p class="body">awase asks Windows regularly which IME is active, so you can switch IMEs without restarting awase.</p>
 
-  <!-- Section 9: InjectionMode -->
-  <span class="sec-num" id="injection" style="margin-top:3rem;display:block">09</span>
-  <h2 class="sec">Choosing how to deliver keys automatically — InjectionMode</h2>
-  <p class="sec-lead">Even for the same key, a different "delivery method" changes how the IME behaves.</p>
+  <span class="sec-num" id="injection" style="margin-top:3rem;display:block">08</span>
+  <h2 class="sec">Delivering characters — romaji keys</h2>
+  <p class="sec-lead">In every application, kana is sent as romaji key presses and the IME converts it.</p>
 
-  <p class="body">
-    When awase re-sends a key (relay mode), there are actually choices for
-    "in what form to send it."
-  </p>
+  <p class="body">For example, か is sent as the K and A keys. The earlier mechanism that chose a delivery method per application is gone. Only some symbols without a corresponding key are sent directly as Unicode characters.</p>
+
+  <figure><svg viewBox="0 0 440 289" role="img" aria-labelledby="sd-romaji-t sd-romaji-d"><title id="sd-romaji-t">How か reaches the app</title><desc id="sd-romaji-d">awase sends K and A, and the IME turns them into kana for the app.</desc><defs><marker id="sd-romaji-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--line)"/></marker></defs><path d="M87,65 L87,269" stroke-dasharray="6,6" style="fill:none;stroke:var(--line);stroke-width:2"/><path d="M220,65 L220,269" stroke-dasharray="6,6" style="fill:none;stroke:var(--line);stroke-width:2"/><path d="M353,65 L353,269" stroke-dasharray="6,6" style="fill:none;stroke:var(--line);stroke-width:2"/><rect x="28" y="20" width="116" height="44" rx="8" style="fill:var(--soft);stroke:var(--accent);stroke-width:1.5"/><text x="87" y="47" text-anchor="middle" style="fill:var(--text);font-size:15px;font-weight:700">awase</text><rect x="160" y="20" width="116" height="44" rx="8" style="fill:var(--bg);stroke:var(--line);stroke-width:1.5"/><text x="220" y="47" text-anchor="middle" style="fill:var(--text);font-size:15px;font-weight:700">IME</text><rect x="296" y="20" width="116" height="44" rx="8" style="fill:var(--bg);stroke:var(--line);stroke-width:1.5"/><text x="353" y="47" text-anchor="middle" style="fill:var(--text);font-size:15px;font-weight:700">App</text><path d="M87,78 L123,78 L123,100 L87,100" marker-end="url(#sd-romaji-a)" style="fill:none;stroke:var(--line);stroke-width:2"/><text x="131" y="86" style="fill:var(--text);font-size:14px">1. か</text><path d="M87,150 L220,150" marker-end="url(#sd-romaji-a)" style="fill:none;stroke:var(--line);stroke-width:2"/><text x="153" y="134" text-anchor="middle" style="fill:var(--text);font-size:14px">2. K</text><path d="M87,200 L220,200" marker-end="url(#sd-romaji-a)" style="fill:none;stroke:var(--line);stroke-width:2"/><text x="153" y="185" text-anchor="middle" style="fill:var(--text);font-size:14px">3. A</text><path d="M220,251 L353,251" marker-end="url(#sd-romaji-a)" style="fill:none;stroke:var(--accent);stroke-width:2"/><text x="287" y="235" text-anchor="middle" style="fill:var(--accent);font-size:14px">4. か</text></svg><figcaption>To the IME this looks the same as typing romaji.</figcaption></figure>
+
+  <h3 class="sub">A special case for Zoom chat</h3>
+  <p class="body">In Zoom chat, keys sent in one burst did not come out correctly. In Zoom chat windows awase therefore sends keys one at a time, with at least 10 ms between press and release. On the development machine this changed the result from 0 of 8 to 8 of 8.</p>
+
+  <span class="sec-num" id="chrome" style="margin-top:3rem;display:block">09</span>
+  <h2 class="sec">Why Chrome, Edge and terminals are difficult</h2>
+  <p class="sec-lead">In these applications, the IME state read through IMM32 does not match reality.</p>
+
+  <p class="body">So awase does not use IMM32 values in these windows. It follows the IME with other clues.</p>
 
   <table class="cmp-table">
-    <tr>
-      <th>Mode</th>
-      <th>Description</th>
-      <th>Best-suited case</th>
-    </tr>
-    <tr>
-      <td><strong>Unicode mode</strong></td>
-      <td>Send the key as a character code. Simple, but may bypass the IME</td>
-      <td>Apps that do not need to go through the IME</td>
-    </tr>
-    <tr>
-      <td><strong>TSF mode</strong></td>
-      <td>Send in a form equivalent to a physical key. The IME reliably receives it</td>
-      <td>Google Japanese Input / TSF apps</td>
-    </tr>
+  <tr><th>Situation</th><th>What awase does</th></tr>
+  <tr><td>You press an IME key</td><td>Predicts the effect from its table and applies it</td></tr>
+  <tr><td>Other software sends an IME key</td><td>Watches briefly for the real change and follows it. It does not switch the IME back</td></tr>
+  <tr><td>You use mozc-readable</td><td>Reads the state published by the IME</td></tr>
   </table>
 
-  <p class="body">
-    In environments where Google Japanese Input is running, TSF mode is required.
-    But rather than checking on every startup whether Google Japanese Input is running, awase uses a
-    mechanism called <strong>automatic promotion</strong>.
-  </p>
+  <figure><svg viewBox="0 0 440 328" role="img" aria-labelledby="sd-cues-t sd-cues-d"><title id="sd-cues-t">Cues used in Chrome and similar apps</title><desc id="sd-cues-d">The IMM32 value is not used. The estimate comes from predicted key effects, watching keys sent by other software, and mozc-readable.</desc><path d="M188,40 L204,40 L204,108 L256,108" style="fill:none;stroke:var(--line);stroke-width:2"/><path d="M268,108 L256,112 L256,104 z" style="fill:var(--line)"/><path d="M172,124 L256,124" style="fill:none;stroke:var(--line);stroke-width:2"/><path d="M268,124 L256,128 L256,116 z" style="fill:var(--line)"/><path d="M184,196 L232,196 L232,136 L256,136" style="fill:none;stroke:var(--line);stroke-width:2"/><path d="M268,136 L256,140 L256,132 z" style="fill:var(--line)"/><rect x="48" y="20" width="140" height="36" rx="8" style="fill:var(--bg);stroke:var(--line);stroke-width:1.5"/><rect x="60" y="84" width="112" height="56" rx="8" style="fill:var(--bg);stroke:var(--line);stroke-width:1.5"/><rect x="52" y="168" width="132" height="56" rx="8" style="fill:var(--bg);stroke:var(--line);stroke-width:1.5"/><rect x="60" y="252" width="116" height="56" rx="8" stroke-dasharray="6,4" style="fill:var(--bg-alt);stroke:var(--line);stroke-width:1.5"/><rect x="268" y="88" width="124" height="56" rx="8" style="fill:var(--soft);stroke:var(--accent);stroke-width:1.5"/><text x="117" y="42" text-anchor="middle" style="fill:var(--text);font-size:14px;font-weight:700">Predicted effect</text><text x="117" y="106" text-anchor="middle" style="fill:var(--text);font-size:14px;font-weight:700">Watch other</text><text x="117" y="126" text-anchor="middle" style="fill:var(--text);font-size:14px;font-weight:700">software</text><text x="117" y="190" text-anchor="middle" style="fill:var(--text);font-size:14px;font-weight:700">mozc-readable</text><text x="117" y="210" text-anchor="middle" style="fill:var(--text);font-size:14px;font-weight:700">state</text><text x="117" y="274" text-anchor="middle" style="fill:var(--text-secondary);font-size:14px;font-weight:700">IMM32 value</text><text x="117" y="294" text-anchor="middle" style="fill:var(--text-secondary);font-size:14px">not used</text><text x="329" y="109" text-anchor="middle" style="fill:var(--accent);font-size:14px;font-weight:700">Estimated IME</text><text x="329" y="129" text-anchor="middle" style="fill:var(--accent);font-size:14px;font-weight:700">state</text></svg><figcaption>Which cue is available depends on the situation. The mozc-readable state exists only when you use that IME.</figcaption></figure>
 
-  <div class="diagram">
-Flow of InjectionMode automatic promotion:
+  <div class="callout red"><strong>Remaining limits: </strong>With MS-IME in Chrome, turning the IME OFF while text is still being composed leaves it in half-width alphanumeric mode instead of closing it. With Google Japanese Input in Windows Terminal, an "@" may occasionally be typed.</div>
 
-Right after startup: Unicode mode
-  │
-  │ focus change → send keys in Unicode mode
-  │
-  ├─ observe Google Japanese Input's WriteTransferCount
-  │   ├─ increased (+350B or more)
-  │   │    → judge "Google Japanese Input processed the key"
-  │   │    → automatically promote to TSF mode
-  │   │    → save to cache.toml (persists across restarts)
-  │   │
-  │   └─ no increase → continue in Unicode mode</div>
+  <span class="sec-num" id="coldstart" style="margin-top:3rem;display:block">10</span>
+  <h2 class="sec">Checking the first character</h2>
+  <p class="sec-lead">If keys arrive before the IME is ready, こ can come out as a literal "ko".</p>
 
-  <p class="body">
-    <code>WriteTransferCount</code> is the number of I/O write bytes of the Google Japanese Input process.
-    When Google Japanese Input receives a key, writes occur for things like dictionary lookups.
-    By monitoring this figure, you can confirm from the outside "whether Google Japanese Input
-    actually processed the key."
-  </p>
+  <p class="body">The IME may not be ready just after you switch windows, turn the IME ON, commit a conversion, or pause for a while. In those cases awase sends romaji one key at a time and checks that each arrived. It does not send dummy characters beforehand.</p>
 
-  <div class="callout green">
-    <strong>Why the user needs no configuration:</strong>
-    Thanks to automatic promotion, in environments where Google Japanese Input is installed, it
-    automatically switches to TSF mode at the timing of the first focus change.
-    In MS-IME environments or environments without Google Japanese Input, it keeps operating in
-    Unicode mode.
-    There is no need to choose the IME kind in the settings screen.
-  </div>
+  <figure><svg viewBox="0 0 440 466" role="img" aria-labelledby="i6t i6d"><title id="i6t">Undoing and re-sending when a key did not arrive</title><desc id="i6d">Send one key and check for up to 300 ms. If it arrived, send the next. Without evidence, undo with Backspace for the first key or Esc for later keys, then re-send. If it is doubtful again, send only the rest without undoing.</desc>
+  <rect class="box" x="120" y="8" width="200" height="40" rx="8"/><text class="m b" x="220" y="33">Send one key</text>
+  <path class="ln" d="M220,48V72" marker-end="url(#iah)"/>
+  <rect class="hot" x="80" y="76" width="280" height="62" rx="8"/><text class="m b" x="220" y="102">Evidence that it arrived?</text><text class="m s" x="220" y="124">wait up to 300 ms</text>
+  <path class="ln" d="M360,107H400V28H324" marker-end="url(#iah)"/><text class="s" x="336" y="64" style="text-anchor:start">yes</text><text class="s" x="330" y="20">next key</text>
+  <path class="ln" d="M220,138V164H110V190" marker-end="url(#iah)"/><path class="ln" d="M220,164H330V190" marker-end="url(#iah)"/><text class="s" x="230" y="156">no</text>
+  <rect class="box" x="10" y="194" width="200" height="76" rx="8"/><text class="m s" x="110" y="218">if it was the first key</text><text class="m b" x="110" y="248">Backspace</text>
+  <rect class="box" x="230" y="194" width="200" height="76" rx="8"/><text class="m s" x="330" y="218">if it was a later key</text><text class="m b" x="330" y="248">Esc</text>
+  <path class="ln" d="M110,270V312" marker-end="url(#iah)"/><path class="ln" d="M330,270V312" marker-end="url(#iah)"/>
+  <rect class="hot" x="10" y="316" width="420" height="44" rx="8"/><text class="m b" x="220" y="344">Re-send the romaji and check again</text>
+  <path class="ln" d="M220,360V398" marker-end="url(#iah)"/><text class="s" x="230" y="384">doubtful again</text>
+  <rect class="bad" x="10" y="402" width="420" height="56" rx="8"/><text class="m b" x="220" y="426">Send only the unsent rest</text><text class="m s" x="220" y="447">so that correct text is not erased</text></svg><figcaption>This is the flow with Google Japanese Input. If the evidence may predate the key, then for the first key neither Backspace nor Esc is sent and only the romaji is re-sent. Recovery stops if the window changes. Keys typed during the check wait in order.</figcaption></figure>
 
-  <!-- Section 10: Chrome -->
-  <span class="sec-num" id="chrome" style="margin-top:3rem;display:block">10</span>
-  <h2 class="sec">Why Chrome / Edge are especially difficult</h2>
-  <p class="sec-lead">Chrome uses multiple cooperating processes, so the usual method does not work.</p>
+  <h3 class="sub">The check differs by IME</h3>
+  <table class="cmp-table">
+  <tr><th>IME</th><th>Check</th></tr>
+  <tr><td>Google Japanese Input</td><td>After each key, looks for growth in data written by the converter process, or for the candidate window</td></tr>
+  <tr><td>MS-IME</td><td>Before sending, waits up to 400 ms until the IME accepts kana. Sends anyway on timeout</td></tr>
+  <tr><td>mozc-readable</td><td>Sends the first key and checks for up to 300 ms that composing text appeared. If not, erases and re-sends</td></tr>
+  <tr><td>Official Mozc</td><td>No evidence is readable from outside, so keys are sent without a check</td></tr>
+  </table>
 
-  <p class="body">
-    Chrome and Edge adopt a "multi-process" architecture.
-    The process responsible for display, the process responsible for networking, and the process
-    responsible for input run separately.
-  </p>
+  <div class="callout"><strong>About the delay: </strong>awase moves on as soon as it finds evidence, so it does not wait the full 300 or 400 ms every time. The check is skipped while you keep typing and the IME is known to be ready.</div>
 
-  <p class="body">
-    The IMM32 method of "sending a message directly to the application's IME window" assumes that
-    the sender and the receiver are in the same process.
-    In Chrome this does not hold, and method 1 (IMM32 control) cannot be used.
-  </p>
+  <span class="sec-num" id="wezterm" style="margin-top:3rem;display:block">11</span>
+  <h2 class="sec">Holding keys right after a window switch</h2>
+  <p class="sec-lead">This lets awase process keys typed right after Alt+Tab with the new window's state.</p>
 
-  <div class="diagram">
-Chrome's process layout (simplified):
+  <p class="body">It takes a moment after a switch for awase to finish examining the new window. Processing keys with the previous window's state in the meantime would garble the first character, for example in a terminal. So the keys wait until the examination is done.</p>
 
-┌──────────────────────────────────────┐
-│ Browser process (frame / UI)         │
-│   ↕ cannot communicate via IMM32     │
-│ Renderer process (page display)      │← the IME communicates here
-│   ↕ IPC                             │
-│ Network process ...                  │
-└──────────────────────────────────────┘
-  awase cannot deliver directly
-  to the IME window</div>
+  <figure><svg viewBox="0 0 440 226" role="img" aria-labelledby="i7t i7d"><title id="i7t">Holding keys after a window switch</title><desc id="i7d">After switching to window B, keys typed while B is being examined are held. When done, they are processed in order with B's state. The hold lasts at most 250 ms.</desc>
+  <path class="g" d="M110,28V190M300,28V190"/>
+  <text class="m s" x="110" y="20">switch to B</text><text class="m s" x="300" y="20">examined</text>
+  <text class="b" x="10" y="64">awase</text><rect class="hot" x="110" y="42" width="190" height="34" rx="6"/><text class="m" x="205" y="65">Examining B</text>
+  <text class="b" x="10" y="122">Keys</text>
+  <rect class="box" x="150" y="100" width="36" height="34" rx="6"/><text class="m b" x="168" y="122">1</text><rect class="box" x="216" y="100" width="36" height="34" rx="6"/><text class="m b" x="234" y="122">2</text>
+  <path class="ln" d="M252,117H326" marker-end="url(#iah)"/>
+  <rect class="good" x="330" y="100" width="36" height="34" rx="6"/><text class="m b" x="348" y="122">1</text><rect class="good" x="374" y="100" width="36" height="34" rx="6"/><text class="m b" x="392" y="122">2</text>
+  <text class="m s" x="205" y="160">held</text><text class="m s" x="370" y="160">processed for B</text>
+  <text class="m s" x="220" y="216">held for at most 250 ms</text></svg><figcaption>Holding starts with character, thumb and IME keys, not with the Tab of Alt+Tab or shortcuts. In automated tests the examination took 67 ms at the median.</figcaption></figure>
 
-  <p class="body">
-    So awase sends VK_IME_ON (hiragana mode) / VK_IME_OFF (direct input) to Google Japanese Input.
-    Because they reach Google Japanese Input's internal process directly, they work regardless of
-    Chrome's process layout.
-  </p>
-
-  <h3 class="sub">Aligning timing with Google Japanese Input I/O monitoring</h3>
-
-  <p class="body">
-    Chrome has yet another hard problem.
-    It can take several hundred milliseconds until the IME is in a state where it can receive keys
-    (the TSF composition context). If a character key arrives before this preparation is done,
-    garbling occurs.
-  </p>
-
-  <p class="body">
-    awase monitors Google Japanese Input's disk access (I/O) in the background.
-    It treats the moment Google Japanese Input "goes quiet" as a "ready" sign, and sends characters
-    from there.
-  </p>
-
-  <p class="body">
-    However, when a Mozc-family IME (the official Mozc or mozc-readable) is in use, awase does not use
-    Google Japanese Input's I/O as evidence when judging "whether the romaji it sent was left as plain
-    letters instead of becoming composing text." Looking at the still-quiet I/O of a Google Japanese
-    Input running alongside Mozc led to misjudgments that deleted correctly typed characters
-    (ADR-269, BUG-207).
-  </p>
-
-  <div class="callout green">
-    <strong>Why I/O monitoring is effective:</strong>
-    Google Japanese Input performs file reads and writes for things like dictionary lookups.
-    Once the IME's composition context is established, internal processing settles down and the I/O
-    goes quiet.
-    This is a way to infer the "internal readiness state" from the outside without using invasive
-    techniques like DLL injection.
-  </div>
-
-  <!-- Section 8 -->
-  <span class="sec-num" id="coldstart" style="margin-top:3rem;display:block">11</span>
-  <h2 class="sec">The first character comes out garbled — the TSF cold-start problem</h2>
-  <p class="sec-lead">In TSF apps, "getting ready to accept input" takes time.</p>
-
-  <p class="body">
-    In TSF-native apps such as Windows Terminal, or in Chrome, a phenomenon can occur where you
-    meant to type "こ" but "ko" comes out.
-    This is called the "TSF cold-start problem."
-  </p>
-
-  <h3 class="sub">Why it happens</h3>
-
-  <p class="body">
-    A TSF app has an input buffer called the "composition context."
-    Right after launching the app, or right after switching the IME ON, initializing this buffer
-    takes several hundred milliseconds.
-    If romaji keys ("k", "o") arrive before initialization is complete, the IME cannot convert them
-    and outputs them as raw letters.
-  </p>
-
-  <div class="diagram">
-Timeline of a cold-start occurrence:
-
-0ms    switch the IME ON
-       start typing "こ": K↓ K↑
-50ms   O↓ O↑
-100ms  (composition context initialization complete) ← keys that arrived before this are not converted
-
-Result: "ko" is output as raw letters</div>
-
-  <h3 class="sub">awase's solution</h3>
-
-  <p class="body">
-    awase performs warmup processing "right after a confirm key (Enter or Space) is pressed" or
-    "after a long period with no input."
-    It is a "pre-warming" that activates the composition context ahead of time.
-    Using the idle time before the next character arrives, it finishes preparation and prevents the
-    cold-start before it happens.
-  </p>
-
-  <p class="body">
-    Even if a cold-start occurs at an unpredictable time, awase detects the "ready" moment via
-    Google Japanese Input I/O monitoring before sending characters, so garbling is unlikely to occur.
-  </p>
-
-  <h3 class="sub">The sacrificial keystroke feature (reliable warmup for Chrome / Windows Terminal)</h3>
-
-  <p class="body">
-    In TSF-native apps such as Chrome and Windows Terminal, there are cases where the pre-warming
-    above cannot determine whether the composition context was reliably activated.
-    To solve this, awase provides a <strong>sacrificial keystroke feature</strong>.
-  </p>
-
-  <p class="body">
-    A sacrificial keystroke is the action of sending the <kbd>A</kbd> key as a "sacrificial pawn"
-    together with a backspace, right before the character you actually want to type.
-    Because <kbd>A</kbd> and <kbd>BS</kbd> are sent in the same batch, Chrome processes both before
-    it draws the screen, so "あ" is never displayed even for an instant.
-  </p>
-
-  <div class="diagram">
-Flow of the sacrificial keystroke feature:
-
-[cold-start detected]
-   │
-   ├─ send VK_A + BS in the same batch (sacrificial keystroke)
-   │     ← nothing is displayed on screen
-   │
-   ├─ observe Google Japanese Input's I/O write bytes (WriteTransferCount)
-   │   ├─ +350B or more → confirm composition established → send the real romaji
-   │   └─ timeout → force-reset Google Japanese Input with VK_IME_OFF→VK_IME_ON → retry
-   │
-   └─ re-send the real romaji (no extra BS needed: the sacrificial keystroke already erased one character)</div>
-
-  <p class="body">
-    The sacrificial keystroke has two roles.
-    First, <strong>forced warmup</strong>: the <kbd>A</kbd> key makes Google Japanese Input start a
-    composition, so the context can be reliably activated.
-    Second, <strong>state observation</strong>: when Google Japanese Input processes <kbd>A</kbd>,
-    the I/O write bytes inside the process increase (to send the conversion-candidate data for "あ").
-    By measuring this increase with <code>WriteTransferCount</code>, you can directly confirm
-    "whether the composition was really established."
-    It is a content-based confirmation method that is not swayed by timing races.
-  </p>
-
-  <div class="callout">
-    <strong>A note about Windows Terminal:</strong>
-    The VK_IME_ON (0x16) / VK_IME_OFF (0x1A) that awase sends to Google Japanese Input are
-    standard Windows virtual key codes, but they do not exist on a physical keyboard.
-    They also do not generate VT escape sequences, so no additional setup is needed in Windows Terminal.
-  </div>
-
-  <!-- Section 12: WezTerm long-idle -->
-  <span class="sec-num" id="wezterm" style="margin-top:3rem;display:block">12</span>
-  <h2 class="sec">Characters vanish after a long idle — the WezTerm long-idle problem</h2>
-  <p class="sec-lead">If WezTerm is left unused for a long time, the TSF context "cools down."</p>
-
-  <p class="body">
-    In WezTerm (a terminal written in Rust), the first character could vanish after a long period
-    without input.
-    For example, if you leave it for 10 minutes and then type "な," the phenomenon is that "な" does
-    not appear and nothing happens.
-  </p>
-
-  <h3 class="sub">Why it happens</h3>
-
-  <p class="body">
-    WezTerm is a TSF-native app.
-    In TSF, the "composition context" that communicates with the IME is
-    <strong>internally reset if it is not used for a long time</strong>.
-    By the time the next key arrives, the context has already been lost, and
-    the first key is not delivered to the IME and vanishes.
-  </p>
-
-  <div class="diagram">
-Timeline of a WezTerm long-idle occurrence:
-
-0 min    typing with the IME ON
-     ↓ left for 10–15 min
-15 min   TSF composition context is reset (internally)
-     ↓ the user presses a key
-15 min   first "な" → not delivered to the IME, vanishes
-       next "に" → the IME initializes the context → delivered normally
-
-Result: you meant to type "なにほ" but it becomes "にほ"</div>
-
-  <h3 class="sub">awase's solution — detect and re-send</h3>
-
-  <p class="body">
-    A fixed-timeout approach of "warm up every N minutes" was also tried, but the timing at which
-    WezTerm resets the context varies by environment, and fixing a threshold only moved the race
-    condition to a different timing.
-  </p>
-
-  <p class="body">
-    Rather than "preventing via a timeout," awase adopts the pattern of
-    <strong>"detecting that it vanished and repairing it."</strong>
-    It observes that the first key was not delivered to the IME and re-sends the same key once more.
-  </p>
-
-  <div class="diagram">
-Flow of LiteralDetect (detect and repair):
-
-a key arrives
-  │
-  ├─ confirm whether the IME received it (observe TSF-mode write bytes)
-  │   │
-  │   ├─ received → process as normal input
-  │   │
-  │   └─ not received (literal-ization detected)
-  │       │
-  │       ├─ erase the "raw character (e.g. k)" that WezTerm displayed, with BS
-  │       └─ re-send the same key → this time the context is initialized, so it is delivered</div>
-
-  <div class="callout green">
-    <strong>"Detect and repair" over "prevent":</strong>
-    If you try to prevent by extending a timeout, a race condition of "OK at this timing but fails at
-    that timing" always remains.
-    In WezTerm's case, because "you can tell that it failed," detecting and repairing eliminates the
-    race condition fundamentally.
-    awase calls this pattern <code>LiteralDetect</code>.
-  </div>
-
-  <!-- Section 13: katakana / JIS kana -->
-  <span class="sec-num" id="kana" style="margin-top:3rem;display:block">13</span>
-  <h2 class="sec">Working correctly beyond hiragana — katakana and JIS kana support</h2>
-  <p class="sec-lead">How to handle thumb shift when the IME is in a mode other than hiragana is complex.</p>
-
-  <p class="body">
-    The IME has multiple input modes beyond "hiragana," such as "katakana," "JIS kana," and
-    "half-width katakana."
-    Because awase's thumb-shift engine is designed on the premise of hiragana, an additional
-    mechanism was needed to handle these modes appropriately.
-  </p>
-
-  <h3 class="sub">The central principle "katakana = ObservedRomaji"</h3>
-
-  <p class="body">
-    In katakana mode, romaji input remains active while the IME converts the output to katakana.
-    awase treats katakana mode as equivalent to "romaji input in progress."
-    This keeps the thumb-shift engine from being mistakenly deactivated.
-  </p>
+  <span class="sec-num" id="kana" style="margin-top:3rem;display:block">12</span>
+  <h2 class="sec">Katakana, alphanumeric and JIS kana</h2>
+  <p class="sec-lead">Thumb shift works when the IME is ON and accepts romaji for kana.</p>
 
   <table class="cmp-table">
-    <tr>
-      <th>Input mode</th>
-      <th>awase's handling</th>
-      <th>Engine state</th>
-    </tr>
-    <tr>
-      <td>Hiragana (romaji)</td>
-      <td>Normal thumb-shift input</td>
-      <td>Active</td>
-    </tr>
-    <tr>
-      <td>Katakana (full-width)</td>
-      <td>Equivalent to romaji input in progress</td>
-      <td>Active</td>
-    </tr>
-    <tr>
-      <td>Half-width katakana</td>
-      <td>Equivalent to romaji input in progress</td>
-      <td>Active</td>
-    </tr>
-    <tr>
-      <td>Alphanumeric (direct input)</td>
-      <td>Thumb shift not needed</td>
-      <td>Inactive</td>
-    </tr>
-    <tr>
-      <td>JIS kana</td>
-      <td>Input that does not use romaji. The engine is kept on</td>
-      <td>Active (passive standby)</td>
-    </tr>
+  <tr><th>IME state</th><th>Thumb shift</th><th>Reason</th></tr>
+  <tr><td>Hiragana (romaji input)</td><td>Works</td><td>—</td></tr>
+  <tr><td>Katakana (full or half width)</td><td>Works</td><td>Still romaji input; the IME outputs katakana</td></tr>
+  <tr><td>Alphanumeric (half or full width)</td><td>Stops</td><td>You want to type letters</td></tr>
+  <tr><td>JIS kana input</td><td>Stops</td><td>Romaji would not produce the right kana</td></tr>
+  <tr><td>IME OFF</td><td>Stops</td><td>—</td></tr>
   </table>
 
-  <h3 class="sub">ObservedEisu — automatic detection of alphanumeric direct input</h3>
+  <p class="body">When awase observes alphanumeric mode, it does not switch the IME back to hiragana. It stops converting and passes keys through, so the mode you chose stays usable.</p>
 
-  <p class="body">
-    The IME can switch to "alphanumeric input mode" while remaining ON.
-    This state causes a mismatch of "shadow = ON" but "reality = alphanumeric direct input."
-  </p>
+  <p class="body">Tapping left Shift alone switches between half-width alphanumeric and kana while the IME stays ON (you can turn this off). If you leave for another application in alphanumeric mode, awase restores kana when you first type after returning.</p>
 
-  <p class="body">
-    awase manages this as an independent mode called <code>ObservedEisu</code> (observed alphanumeric).
-    When <code>ObservedEisu</code> is detected, awase sends nothing to the IME.
-    Half-width alphanumeric is a state in which the IME stays ON, so awase does not switch to IME OFF
-    (direct input); it only updates its understanding of the input mode to alphanumeric, and stops the
-    engine (thumb-shift conversion) so keys pass through as they are (ADR-185).
-    Pressing an IME ON key resets the alphanumeric understanding and re-enables the engine.
-  </p>
+  <figure><svg viewBox="0 0 440 528" role="img" aria-labelledby="sd-alnum-t sd-alnum-d"><title id="sd-alnum-t">The left-Shift half-width toggle</title><desc id="sd-alnum-d">Tapping left Shift alone in kana switches to half-width; tapping Shift alone switches back. After moving to another window, kana is restored at the first key when you return.</desc><path d="M264,56 L264,120" style="fill:none;stroke:var(--line);stroke-width:2"/><path d="M264,128 L260,116 L268,116 z" style="fill:var(--line)"/><path d="M272,184 L272,228 L324,228 L324,428 L276,428 L276,464" style="fill:none;stroke:var(--line);stroke-width:2"/><path d="M276,472 L272,460 L284,460 z" style="fill:var(--line)"/><path d="M232,184 L232,248" style="fill:none;stroke:var(--line);stroke-width:2"/><path d="M232,256 L224,244 L236,244 z" style="fill:var(--line)"/><path d="M204,292 L204,356" style="fill:none;stroke:var(--line);stroke-width:2"/><path d="M204,364 L200,352 L208,352 z" style="fill:var(--line)"/><path d="M236,400 L236,464" style="fill:none;stroke:var(--line);stroke-width:2"/><path d="M236,472 L228,460 L240,460 z" style="fill:var(--line)"/><rect x="216" y="20" width="96" height="36" rx="18" style="fill:var(--bg);stroke:var(--line);stroke-width:1.5"/><rect x="208" y="128" width="112" height="56" rx="8" style="fill:var(--soft);stroke:var(--accent);stroke-width:1.5"/><rect x="112" y="256" width="184" height="36" rx="8" style="fill:var(--bg);stroke:var(--line);stroke-width:1.5"/><rect x="136" y="364" width="136" height="36" rx="8" style="fill:var(--bg);stroke:var(--line);stroke-width:1.5"/><rect x="200" y="472" width="128" height="36" rx="18" style="fill:var(--bg);stroke:var(--line);stroke-width:1.5"/><text x="264" y="42" text-anchor="middle" style="fill:var(--text);font-size:14px;font-weight:700">Kana</text><text x="264" y="150" text-anchor="middle" style="fill:var(--accent);font-size:14px;font-weight:700">Half-width</text><text x="264" y="170" text-anchor="middle" style="fill:var(--text);font-size:14px">IME stays ON</text><text x="204" y="278" text-anchor="middle" style="fill:var(--text);font-size:14px;font-weight:700">Go to another window</text><text x="204" y="386" text-anchor="middle" style="fill:var(--text);font-size:14px;font-weight:700">Return and type</text><text x="264" y="494" text-anchor="middle" style="fill:var(--text);font-size:14px;font-weight:700">Back to kana</text><rect x="268" y="76" width="92" height="22" style="fill:var(--bg)"/><text x="316" y="92" text-anchor="middle" style="fill:var(--text);font-size:14px">tap left Shift</text><rect x="284" y="432" width="68" height="22" style="fill:var(--bg)"/><text x="318" y="448" text-anchor="middle" style="fill:var(--text);font-size:14px">tap Shift</text></svg><figcaption>Holding Shift while typing another key, for example for a capital letter, does not switch. With some IME key settings the window stays in half-width mode on return and only awase’s own state is reset.</figcaption></figure>
 
-  <div class="callout">
-    <strong>Why alphanumeric mode is treated as a separate mode:</strong>
-    If alphanumeric mode continues while the shadow model thinks "IME ON," an inconsistency persists
-    in which awase tries to convert keys expecting hiragana input while letters are actually output.
-    By treating <code>ObservedEisu</code> as an explicit mode, awase can stop only the conversion
-    without rewriting the IME state, so the alphanumeric input the user chose can be used as is.
-  </div>
+  <span class="sec-num" id="recovery" style="margin-top:3rem;display:block">13</span>
+  <h2 class="sec">Getting back in sync — recovery keys</h2>
+  <p class="sec-lead">Observation and prediction cannot prevent every mismatch. Some keys bring things back in line.</p>
 
-  <!-- Section 14: sleep / unlock -->
+  <table class="cmp-table">
+  <tr><th>Action (default)</th><th>Effect</th></tr>
+  <tr><td>Ctrl+Henkan</td><td>Opens the IME in kana mode and resets awase's own state to match. While text is being composed, press it twice in a row to write to the IME</td></tr>
+  <tr><td>Ctrl+Muhenkan</td><td>Closes the IME even during composition and resets awase's own state to match</td></tr>
+  <tr><td>Hiragana key</td><td>Passed to the IME, while awase's own state is set to ON and kana</td></tr>
+  <tr><td>Tray: reset state</td><td>The last resort. Cancels uncommitted text and resets</td></tr>
+  </table>
+
+  <figure><svg viewBox="0 0 440 408" role="img" aria-labelledby="sd-recover-t sd-recover-d"><title id="sd-recover-t">Which recovery key to press</title><desc id="sd-recover-d">For kana press Ctrl+Henkan; for direct input press Ctrl+Muhenkan. If that fails, use Reset state in the tray.</desc><path d="M140,76 L140,196" style="fill:none;stroke:var(--line);stroke-width:2"/><path d="M140,204 L136,192 L144,192 z" style="fill:var(--line)"/><path d="M316,76 L316,196" style="fill:none;stroke:var(--line);stroke-width:2"/><path d="M316,204 L312,192 L320,192 z" style="fill:var(--line)"/><path d="M184,260 L184,324" stroke-dasharray="6,4" style="fill:none;stroke:var(--line);stroke-width:2"/><path d="M184,332 L180,320 L188,320 z" style="fill:var(--line)"/><path d="M280,260 L280,324" stroke-dasharray="6,4" style="fill:none;stroke:var(--line);stroke-width:2"/><path d="M280,332 L276,320 L284,320 z" style="fill:var(--line)"/><path d="M228,20 L316,76 L228,132 L140,76 Z" stroke-linejoin="round" style="fill:var(--bg);stroke:var(--line);stroke-width:1.5"/><rect x="56" y="204" width="168" height="56" rx="8" style="fill:var(--soft);stroke:var(--accent);stroke-width:1.5"/><rect x="252" y="204" width="132" height="56" rx="8" style="fill:var(--soft);stroke:var(--accent);stroke-width:1.5"/><rect x="136" y="332" width="184" height="56" rx="8" stroke-dasharray="6,4" style="fill:var(--bg);stroke:var(--bad);stroke-width:1.5"/><text x="228" y="70" text-anchor="middle" style="fill:var(--text);font-size:14px;font-weight:700">Which do</text><text x="228" y="90" text-anchor="middle" style="fill:var(--text);font-size:14px;font-weight:700">you want?</text><text x="139" y="226" text-anchor="middle" style="fill:var(--accent);font-size:14px;font-weight:700">Ctrl+Henkan</text><text x="139" y="246" text-anchor="middle" style="fill:var(--text);font-size:14px">Open the IME in kana</text><text x="317" y="226" text-anchor="middle" style="fill:var(--accent);font-size:14px;font-weight:700">Ctrl+Muhenkan</text><text x="317" y="246" text-anchor="middle" style="fill:var(--text);font-size:14px">Close the IME</text><text x="228" y="354" text-anchor="middle" style="fill:var(--bad);font-size:14px;font-weight:700">Tray: reset the state</text><text x="228" y="374" text-anchor="middle" style="fill:var(--text-secondary);font-size:14px">Uncommitted text is lost</text><rect x="88" y="136" width="48" height="22" style="fill:var(--bg)"/><text x="111" y="152" text-anchor="middle" style="fill:var(--text);font-size:14px">Kana</text><rect x="324" y="136" width="64" height="22" style="fill:var(--bg)"/><text x="355" y="152" text-anchor="middle" style="fill:var(--text);font-size:14px">IME OFF</text><rect x="188" y="280" width="72" height="22" style="fill:var(--bg)"/><text x="225" y="296" text-anchor="middle" style="fill:var(--text);font-size:14px">Not fixed</text><rect x="284" y="280" width="72" height="22" style="fill:var(--bg)"/><text x="321" y="296" text-anchor="middle" style="fill:var(--text);font-size:14px">Not fixed</text></svg><figcaption>These are the default keys. You can change them in the settings.</figcaption></figure>
+
+  <p class="body">If a closed Google Japanese Input remembered alphanumeric mode, Ctrl+Henkan opens it and leaves it in that mode.</p>
+
   <span class="sec-num" id="sleep" style="margin-top:3rem;display:block">14</span>
-  <h2 class="sec">Automatic recovery after sleep or unlock</h2>
-  <p class="sec-lead">Right after a PC resumes from sleep, the IME state cannot be read correctly.</p>
+  <h2 class="sec">After sleep or unlock, and hook self-repair</h2>
+  <p class="sec-lead">Right after resuming, keys and the IME may not be as they were.</p>
 
-  <p class="body">
-    When you put a PC to sleep and resume it, the Windows IME subsystem also temporarily enters an
-    "initializing" state.
-    If awase tries to read the IME state at this instant, it can get back the mistaken value
-    <code>is_japanese_ime = false</code> (no Japanese IME).
-  </p>
+  <table class="cmp-table">
+  <tr><th>Situation</th><th>What awase does</th></tr>
+  <tr><td>Screen locked</td><td>Clears pending key decisions</td></tr>
+  <tr><td>Screen unlocked</td><td>Clears its record of held keys, because releases during the lock never reach awase</td></tr>
+  <tr><td>3 seconds after resume or unlock</td><td>Examines the window kind and IME state again</td></tr>
+  </table>
 
-  <div class="diagram">
-Timeline after resuming from sleep:
+  <h3 class="sub">If the hook stops working</h3>
+  <p class="body">Every 3 seconds awase checks its hook. If Windows has input but nothing has reached the hook for more than 5 seconds, awase sends a harmless test key, and re-registers the hook if that does not arrive either. Keys typed in the meantime cannot be recovered.</p>
 
-Before sleep: Google Japanese Input running, IME ON
-  │
-  └─ sleep
-       │
-  resume ├─ OS: re-initializing the IME subsystem
-       │     ↓ if awase reads during this
-       │     is_japanese_ime = false (wrong)
-       │     → engine stops (judged "no Japanese IME")
-       │
-       └─ initialization complete (several hundred ms later)
-             → the normal value returns, but the engine has already stopped</div>
-
-  <h3 class="sub">Solution via grace protection</h3>
-
-  <p class="body">
-    awase sets a "grace period" right after resuming from sleep.
-    During this period, it <strong>ignores downgrades</strong> to
-    <code>is_japanese_ime = false</code>.
-    On the other hand, it always accepts updates to <code>is_japanese_ime = true</code> (normal).
-  </p>
-
-  <p class="body">
-    This is an asymmetric design of "hold bad news for a fixed period, accept good news immediately."
-    It discards the mistaken <code>false</code> right after resuming from sleep, and the engine
-    recovers the moment the correct <code>true</code> arrives after initialization completes.
-  </p>
-
-  <div class="callout green">
-    <strong>Using shadow grace and epoch for different purposes:</strong>
-    For "stale observations after focus changed," FocusEpoch is used (Section 5).
-    For "temporary wrong values after resuming from sleep," a grace period is used.
-    The former is a problem of "the observation is old"; the latter is a problem of "the observation
-    itself is temporarily untrustworthy."
-    Each is handled with a different approach.
-  </div>
+  <figure><svg viewBox="0 0 440 668" role="img" aria-labelledby="sd-watchdog-t sd-watchdog-d"><title id="sd-watchdog-t">How the hook repairs itself</title><desc id="sd-watchdog-d">Every 3 seconds awase checks; if input exists but the hook has been silent for over 5 seconds it sends a harmless test key, and re-registers the hook if that does not arrive.</desc><path d="M236,56 L236,120" style="fill:none;stroke:var(--line);stroke-width:2"/><path d="M236,128 L228,116 L240,116 z" style="fill:var(--line)"/><path d="M188,236 L188,328" style="fill:none;stroke:var(--line);stroke-width:2"/><path d="M188,336 L184,324 L192,324 z" style="fill:var(--line)"/><path d="M240,260 L240,308 L320,308 L320,552 L332,552 L332,604" style="fill:none;stroke:var(--line);stroke-width:2"/><path d="M332,612 L328,600 L336,600 z" style="fill:var(--line)"/><path d="M152,372 L152,436" style="fill:none;stroke:var(--line);stroke-width:2"/><path d="M152,444 L144,432 L156,432 z" style="fill:var(--line)"/><path d="M144,536 L144,604" style="fill:none;stroke:var(--line);stroke-width:2"/><path d="M144,612 L140,600 L148,600 z" style="fill:var(--line)"/><path d="M156,536 L156,560 L320,560 L320,604" style="fill:none;stroke:var(--line);stroke-width:2"/><path d="M320,612 L312,600 L324,600 z" style="fill:var(--line)"/><rect x="164" y="20" width="140" height="36" rx="18" style="fill:var(--bg);stroke:var(--line);stroke-width:1.5"/><path d="M236,128 L340,196 L236,264 L132,196 Z" stroke-linejoin="round" style="fill:var(--bg);stroke:var(--line);stroke-width:1.5"/><rect x="64" y="336" width="172" height="36" rx="8" style="fill:var(--bg);stroke:var(--line);stroke-width:1.5"/><path d="M152,444 L228,492 L152,540 L76,492 Z" stroke-linejoin="round" style="fill:var(--bg);stroke:var(--line);stroke-width:1.5"/><rect x="64" y="612" width="172" height="36" rx="8" style="fill:var(--soft);stroke:var(--accent);stroke-width:1.5"/><rect x="264" y="612" width="112" height="36" rx="18" style="fill:var(--bg-alt);stroke:var(--line);stroke-width:1.5"/><text x="234" y="42" text-anchor="middle" style="fill:var(--text);font-size:14px;font-weight:700">Check every 3 s</text><text x="234" y="180" text-anchor="middle" style="fill:var(--text);font-size:14px;font-weight:700">Input, but</text><text x="234" y="200" text-anchor="middle" style="fill:var(--text);font-size:14px;font-weight:700">hook silent</text><text x="234" y="220" text-anchor="middle" style="fill:var(--text);font-size:14px;font-weight:700">&gt; 5 s?</text><text x="150" y="358" text-anchor="middle" style="fill:var(--text);font-size:14px;font-weight:700">Send a harmless key</text><text x="150" y="486" text-anchor="middle" style="fill:var(--text);font-size:14px;font-weight:700">Did it</text><text x="150" y="506" text-anchor="middle" style="fill:var(--text);font-size:14px;font-weight:700">arrive?</text><text x="150" y="634" text-anchor="middle" style="fill:var(--accent);font-size:14px;font-weight:700">Re-register the hook</text><text x="319" y="634" text-anchor="middle" style="fill:var(--text-secondary);font-size:14px;font-weight:700">Do nothing</text><rect x="148" y="268" width="36" height="22" style="fill:var(--bg)"/><text x="166" y="284" text-anchor="middle" style="fill:var(--text);font-size:14px">Yes</text><rect x="248" y="268" width="32" height="22" style="fill:var(--bg)"/><text x="263" y="284" text-anchor="middle" style="fill:var(--text);font-size:14px">No</text><rect x="108" y="544" width="32" height="22" style="fill:var(--bg)"/><text x="122" y="560" text-anchor="middle" style="fill:var(--text);font-size:14px">No</text><rect x="164" y="544" width="36" height="22" style="fill:var(--bg)"/><text x="180" y="560" text-anchor="middle" style="fill:var(--text);font-size:14px">Yes</text></svg><figcaption>Skipped while an elevated application is in front, while the screen is locked, and in similar cases.</figcaption></figure>
+  <p class="body">This repair is skipped while an elevated application is in front, while the screen is locked, and in similar cases. It can also be turned off in the settings.</p>
 
 </div>
 </section>
