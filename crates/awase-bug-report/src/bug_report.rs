@@ -400,7 +400,8 @@ pub struct BugReportLegacyMsImeKeymapSummary {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 pub struct BugReportKeymapLearnSummary {
     /// `not_learned`/`loaded`/`io_error`/`too_large`/`parse_error`/`schema_mismatch`/
-    /// `duplicate_cell`（固定語彙、自由文字列は送らない）。
+    /// `duplicate_cell`/`unidentified_ime`（固定語彙、自由文字列は送らない）。
+    /// 表は直近の予測で使った IME のもの（予測していなければファイルの最初の表、ADR-296）。
     pub table_file: String,
     /// `config.general.use_learned_keymap_table`（opt-out）。
     pub use_learned_keymap_table: bool,
@@ -425,6 +426,9 @@ pub struct BugReportKeymapLearnSummary {
     /// 件数の上限は[`KEYMAP_LEARN_CELLS_MAX`]で、超えた分は`cell_count − cells.len()`で分かる。
     #[serde(default)]
     pub cells: Vec<String>,
+    /// 学習結果を持つ IME の鍵（`gji`/`msime`/`tip:<CLSID>`/`hkl:<HKL>`、ADR-296）。
+    #[serde(default)]
+    pub learned_imes: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -530,6 +534,9 @@ fn keymap_learn_judgement_label(j: awase_keymap_learn::judgement::TableJudgement
         TableJudgement::NeedsConfirmation(NeedsConfirmationReason::UnverifiedMsImeNative) => {
             "NeedsConfirmation(UnverifiedMsImeNative)".to_owned()
         }
+        TableJudgement::NeedsConfirmation(NeedsConfirmationReason::KeymapNotReadable) => {
+            "NeedsConfirmation(KeymapNotReadable)".to_owned()
+        }
         TableJudgement::Rejected(RejectedReason::LowAccuracy) => "Rejected(LowAccuracy)".to_owned(),
         TableJudgement::Rejected(RejectedReason::HighDegeneration) => {
             "Rejected(HighDegeneration)".to_owned()
@@ -553,6 +560,7 @@ fn keymap_learn_file_label(
         RejectReason::Parse => "parse_error",
         RejectReason::SchemaVersionMismatch => "schema_mismatch",
         RejectReason::DuplicateCell => "duplicate_cell",
+        RejectReason::UnidentifiedIme => "unidentified_ime",
         // 採否判定由来の理由は`read_persisted_table`からは返らない。
         _ => "io_error",
     }
@@ -661,6 +669,7 @@ impl BugReportKeymapLearnSummary {
                 }),
                 bundled_diff,
                 last_attempt_judgement,
+                learned_imes: Vec::new(),
                 cells: keymap_learn_cells(&t.cells),
                 toggle_contradictions: {
                     let cells = crate::state::key_effect_runtime::convert_cells(&t.cells);
@@ -1846,6 +1855,7 @@ mod tests {
             last_attempt_judgement: None,
             toggle_contradictions: Vec::new(),
             cells: vec!["0,0,0,f0>1,9,0,N".to_owned()],
+            learned_imes: vec!["gji".to_owned()],
         }
     }
 

@@ -9,6 +9,7 @@ use awase_keymap_learn::revalidation::{
     EnvVersion, EnvVersionProbe, StoredEnvVersion, needs_revalidation,
 };
 use awase_keymap_learn::staleness::{FingerprintProbe, Staleness};
+use awase_keymap_learn::store::ImeKey;
 
 /// 学習したが採用されなかった理由(表示用)。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,6 +57,10 @@ pub enum TableState {
         mismatch_percent: u8,
     },
     PendingUnverifiedMsImeNative,
+    /// キー設定を読めない IME(ATOK 等)で測った結果。今は予測に使わない(ADR-296)。
+    PendingKeymapNotReadable,
+    /// 学習結果はあるが、どの IME で学習したか分からないので使わない(ADR-296)。再学習が要る。
+    UnidentifiedIme,
     /// 未学習・カスタムキーマップで内蔵表の予測がない。
     NoPrediction,
 }
@@ -64,6 +69,8 @@ pub enum TableState {
 #[derive(Debug, Clone)]
 pub struct StatusInputs<'a> {
     pub table: Option<&'a PersistedTable>,
+    /// 学習結果はあるが、どの IME で学習したか分からない(`table`は`None`)。
+    pub unidentified_ime: bool,
     pub current_env: EnvVersionProbe,
     pub file_date: Option<String>,
     /// 内蔵表に予測が無いキーマップ構成(カスタムキーマップ)か。
@@ -122,6 +129,9 @@ impl TableState {
     #[must_use]
     pub fn from_inputs(inputs: &StatusInputs<'_>) -> Self {
         let Some(table) = inputs.table else {
+            if inputs.unidentified_ime && inputs.use_learned_keymap_table {
+                return Self::UnidentifiedIme;
+            }
             return if inputs.custom_keymap_without_prediction {
                 Self::NoPrediction
             } else {
@@ -149,6 +159,9 @@ impl TableState {
             Some(TableJudgement::NeedsConfirmation(
                 NeedsConfirmationReason::UnverifiedMsImeNative,
             )) => Self::PendingUnverifiedMsImeNative,
+            Some(TableJudgement::NeedsConfirmation(NeedsConfirmationReason::KeymapNotReadable)) => {
+                Self::PendingKeymapNotReadable
+            }
             Some(TableJudgement::Accepted) => {
                 if let Some(reason) = inputs.runtime_rejection {
                     return Self::LearnedRejectedAtRuntime(reason);
@@ -259,6 +272,13 @@ impl TableState {
             Self::PendingUnverifiedMsImeNative => {
                 "Microsoft IME本体は実機での精度検証待ちのため既定では使用しません".to_string()
             }
+            Self::PendingKeymapNotReadable => {
+                "学習結果は保存しましたが、このIMEの結果はまだ予測に使いません".to_string()
+            }
+            Self::UnidentifiedIme => {
+                "以前の学習結果は、どのIMEで学習したか分からないため使いません。学習し直してください"
+                    .to_string()
+            }
             Self::NoPrediction => "予測表なし（カスタムキーマップ）— 学習を推奨".to_string(),
         }
     }
@@ -345,6 +365,8 @@ pub struct EnvSnapshot {
     /// 設定画面自身のスレッドの TIP から求めた「今のキーマップの指紋」
     /// （awase.exeの読込と同じ計算）。TIP を同定できない・非Windowsは`None`。
     pub fingerprint: Option<FingerprintProbe>,
+    /// 同じく設定画面自身のスレッドの IME の、学習結果の持ち主としての鍵（ADR-296）。
+    pub ime: Option<ImeKey>,
 }
 
 impl EnvSnapshot {
@@ -352,6 +374,7 @@ impl EnvSnapshot {
         version: EnvVersionProbe::Unknown,
         custom_keymap_without_prediction: false,
         fingerprint: None,
+        ime: None,
     };
 }
 
@@ -449,6 +472,11 @@ impl EnvProbe {
     }
 
     #[must_use]
+    pub const fn ime(&self) -> Option<ImeKey> {
+        self.current.ime
+    }
+
+    #[must_use]
     pub const fn fingerprint(&self) -> Option<FingerprintProbe> {
         self.current.fingerprint
     }
@@ -473,6 +501,7 @@ mod tests {
     fn inputs(table: Option<&PersistedTable>, env: EnvVersionProbe) -> StatusInputs<'_> {
         StatusInputs {
             table,
+            unidentified_ime: false,
             current_env: env,
             file_date: Some("2026-09-23".to_string()),
             custom_keymap_without_prediction: false,
@@ -614,6 +643,7 @@ mod tests {
             version,
             custom_keymap_without_prediction: true,
             fingerprint: None,
+            ime: None,
         }
     }
 
@@ -738,6 +768,30 @@ mod tests {
             TableState::NotAdopted(NotAdoptedReason::LowAccuracy(Some(82))).status_line(None),
             "学習結果を採用しませんでした（理由: 自己検証 82%）"
         );
+    }
+
+    /// ADR-296: キー設定を読めない IME の結果は、まだ使わないので採用ボタンも出さない。
+    #[test]
+    fn keymap_not_readable_result_is_not_adoptable() {
+        let t = PersistedTable::new(Vec::new()).with_judgement(TableJudgement::NeedsConfirmation(
+            NeedsConfirmationReason::KeymapNotReadable,
+        ));
+        let s = TableState::from_inputs(&inputs(Some(&t), EnvVersionProbe::Unknown));
+        assert_eq!(s, TableState::PendingKeymapNotReadable);
+        assert!(!s.can_adopt());
+    }
+
+    /// ADR-296: どの IME で学習したか分からない以前の結果は、再学習を案内する。
+    #[test]
+    fn unidentified_result_asks_for_relearning() {
+        let mut i = inputs(None, EnvVersionProbe::Unknown);
+        i.unidentified_ime = true;
+        let s = TableState::from_inputs(&i);
+        assert_eq!(s, TableState::UnidentifiedIme);
+        assert!(s.status_line(None).contains("学習し直してください"));
+        assert!(!s.can_adopt() && !s.can_revalidate());
+        i.use_learned_keymap_table = false;
+        assert_eq!(TableState::from_inputs(&i), TableState::Bundled);
     }
 
     #[test]

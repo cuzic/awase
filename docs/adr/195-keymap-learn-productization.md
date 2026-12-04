@@ -145,6 +145,7 @@ awaseが実際に書き込んでよいキーの集合（actuation許可リスト
 - **[ADR-192](192-state-dependent-mode-key-warning-and-guided-override.md)（状態依存キーの検出・警告UI）**: 検出ロジック（決定1）は本ADRの
   段階0が呼び出して再利用する（下記）。警告文言・置き換えの案内UIの詳細はADR-192側が引き続き所有する。
 - **他IME（ATOK単体アプリ、Google日本語入力以外の変換エンジン）への一般化**: 対象はGJI（ATOK/MS-IMEプリセット/カスタム）とMicrosoft IME本体に限る。
+  **【[ADR-296](296-learned-tables-per-ime.md) で一部変更、2026-12-03】** 学習結果は IME ごとに保存する。ATOK 等の結果を予測に使うのは ADR-296 の段階 2(未実装)。
 
 ## 追記: 学習結果で許可リストを縮小する方向は許す（2026-09-24、俯瞰レビュー C-1・ユーザー決定 (B) 案、Opus round1 反映）
 

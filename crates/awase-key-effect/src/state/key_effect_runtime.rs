@@ -34,6 +34,7 @@
 use awase_keymap_learn::model::{Disposition, Outcome};
 use awase_keymap_learn::persist::{Fingerprint, PersistedCell, PersistedTable};
 use awase_keymap_learn::staleness::{self, FingerprintProbe, Staleness};
+use awase_keymap_learn::store::ImeKey;
 
 use super::key_effect_predictor::{
     bundled_table, cell as make_cell, Cell, Conv, Disp, KeymapPreset, Stage, TableKey,
@@ -61,6 +62,10 @@ pub enum RejectReason {
     SchemaVersionMismatch,
     /// `(status, key)`の重複エントリがある（[`persist::LoadError::DuplicateCell`]）。
     DuplicateCell,
+    /// どの IME で学習した表か分からない（[`LoadError::UnidentifiedIme`]、ADR-296）。再学習が要る。
+    ///
+    /// [`LoadError::UnidentifiedIme`]: awase_keymap_learn::persist::LoadError::UnidentifiedIme
+    UnidentifiedIme,
     /// 変換できたセルの割合が[`MIN_COVERAGE_RATIO`]未満。
     CoverageTooLow {
         coverage: f64,
@@ -88,6 +93,9 @@ impl std::fmt::Display for RejectReason {
             Self::Parse => write!(f, "パース失敗"),
             Self::SchemaVersionMismatch => write!(f, "スキーマ版不一致"),
             Self::DuplicateCell => write!(f, "(status, key)の重複エントリ"),
+            Self::UnidentifiedIme => {
+                write!(f, "どのIMEで学習した表か分からない（学習し直しが必要）")
+            }
             Self::CoverageTooLow { coverage } => {
                 write!(f, "変換できたセルの割合が低すぎる(coverage={coverage:.2})")
             }
@@ -471,6 +479,24 @@ pub fn validate_and_convert(
     Ok(converted)
 }
 
+/// 今のキーマップを当てている IME の学習結果の鍵（ADR-296）。
+///
+/// `mozc_active` は Mozc 系（Google 版以外の GJI 系）がアクティブか。キーマップは GJI の表の引き方を共有するが、
+/// 別の IME なので GJI の学習結果は使わない（`None`）。
+#[must_use]
+pub const fn learned_table_owner(preset: KeymapPreset, mozc_active: bool) -> Option<ImeKey> {
+    match preset {
+        KeymapPreset::MsImeNative => Some(ImeKey::MsIme),
+        KeymapPreset::Atok | KeymapPreset::MsIme | KeymapPreset::Custom => {
+            if mozc_active {
+                None
+            } else {
+                Some(ImeKey::Gji)
+            }
+        }
+    }
+}
+
 /// 学習表由来で`shadow_action=Toggle`を外す（受動に狭める）か（ADR-195追記・ADR-199決定6-2/6-4）の、
 /// 分岐部分の純関数。
 ///
@@ -725,6 +751,9 @@ pub fn keyup_follows_keydown(
     planned_suppress
 }
 
+/// [`RuntimeTableCache::get`]の検証キー: `(preset, check_against_bundled, 現在のキーマップ指紋, 学習結果の持ち主の IME)`。
+pub type ValidationKey = (KeymapPreset, bool, Fingerprint, Option<ImeKey>);
+
 /// `config1.db`スタンプ（[`super::key_effect_predictor::KeymapCache`]）と同じ方式のfsキャッシュ。
 /// `RECHECK_MS`ごとにファイルの版（更新時刻+長さ）だけを問い合わせ、変わったときだけ読み直す。
 /// 判定は純関数で、fs/時計は呼び出し側が渡す（テスト容易性のため`KeymapCache`と同じ形にする）。
@@ -739,7 +768,7 @@ pub fn keyup_follows_keydown(
 #[derive(Debug, Default)]
 pub struct RuntimeTableCache {
     checked_at_ms: Option<u64>,
-    stamp: Option<(u64, u64, KeymapPreset, bool, Fingerprint)>,
+    stamp: Option<((u64, u64), ValidationKey)>,
     cells: Option<Vec<Cell>>,
     /// `cells`から読込時に前計算した、[`NARROWABLE_KEYS`]ごとの「トグルと矛盾する」判定
     /// （[`toggle_contradiction`]、ADR-199決定6-2）。`cells`と同じ場所で更新するので別々に古くならない。
@@ -766,21 +795,27 @@ impl RuntimeTableCache {
     /// 使わない。学習表ファイルが無い/読めなかった場合は`None`）。
     #[must_use]
     pub fn last_validation_key(&self) -> Option<(KeymapPreset, bool)> {
-        self.stamp.map(|(_, _, preset, check, _)| (preset, check))
+        self.stamp.map(|(_, (preset, check, _, _))| (preset, check))
+    }
+
+    /// 直近の読込で使った、学習結果の持ち主の IME（不具合報告の診断用）。
+    #[must_use]
+    pub fn last_owner(&self) -> Option<ImeKey> {
+        self.stamp.and_then(|(_, (_, _, _, owner))| owner)
     }
 
     pub const RECHECK_MS: u64 = super::key_effect_predictor::KeymapCache::RECHECK_MS;
 
     /// キャッシュした学習済み表を返す（採用できなかった/未学習なら`None`＝呼び出し側は同梱表を使う）。
     ///
-    /// `validation_key`は`(preset, check_against_bundled, 現在のキーマップ指紋)`——呼び出し側が
-    /// `load`に渡すのと同じ値を渡すこと。指紋を含めるのは、GJIのカスタムキーマップ/overlayや
+    /// `validation_key`は[`ValidationKey`]——呼び出し側が`load`に渡すのと同じ値を渡すこと。持ち主の IME を
+    /// 含めるのは、Mozc と GJI の切り替えでは指紋もファイルも同じままだから（ADR-296）。指紋を含めるのは、GJIのカスタムキーマップ/overlayや
     /// MS-IME本体の再割り当てが変わっても`preset`・ファイルスタンプが同じままだと、読み直し
     /// すら起きず`staleness::check`が二度と呼ばれないため（版の一部として比較され、変わればファイルスタンプが同じでも読み直す）。
     pub fn get(
         &mut self,
         now_ms: u64,
-        validation_key: (KeymapPreset, bool, Fingerprint),
+        validation_key: ValidationKey,
         stamp: impl FnOnce() -> Option<(u64, u64)>,
         load: impl FnOnce() -> Option<Vec<Cell>>,
     ) -> Option<&[Cell]> {
@@ -794,21 +829,11 @@ impl RuntimeTableCache {
         // dueがfalseのまま素通りすると古いプリセット向けに検証済みのセルを
         // 新しいプリセットの予測にそのまま使い続けてしまう(セルの意味がプリセットごとに
         // 違いうるため、これは黙って誤った予測を返す事故になる)。
-        let validation_key_changed = !first
-            && self
-                .stamp
-                .is_some_and(|(_, _, preset, check, fp)| (preset, check, fp) != validation_key);
+        let validation_key_changed =
+            !first && self.stamp.is_some_and(|(_, key)| key != validation_key);
         if due || validation_key_changed {
             self.checked_at_ms = Some(now_ms);
-            let now_stamp = stamp().map(|(mtime, len)| {
-                (
-                    mtime,
-                    len,
-                    validation_key.0,
-                    validation_key.1,
-                    validation_key.2,
-                )
-            });
+            let now_stamp = stamp().map(|file| (file, validation_key));
             if first || now_stamp != self.stamp {
                 self.stamp = now_stamp;
                 self.cells = load();
@@ -836,6 +861,47 @@ impl RuntimeTableCache {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const GJI: Option<ImeKey> = Some(ImeKey::Gji);
+
+    /// Mozc 系がアクティブな間は、キーマップの引き方が同じでも GJI の学習結果を使わない（ADR-296）。
+    #[test]
+    fn learned_table_owner_never_lends_another_imes_result() {
+        for preset in [
+            KeymapPreset::Atok,
+            KeymapPreset::MsIme,
+            KeymapPreset::Custom,
+        ] {
+            assert_eq!(learned_table_owner(preset, false), GJI);
+            assert_eq!(learned_table_owner(preset, true), None);
+        }
+        for mozc in [false, true] {
+            assert_eq!(
+                learned_table_owner(KeymapPreset::MsImeNative, mozc),
+                Some(ImeKey::MsIme)
+            );
+        }
+    }
+
+    /// 指紋・ファイルが同じまま持ち主の IME だけ変わっても（GJI→Mozc）、すぐ読み直す。
+    #[test]
+    fn runtime_table_cache_reloads_when_only_the_owner_changes() {
+        let fp = Fingerprint(1, 1);
+        let mut cache = RuntimeTableCache::default();
+        let mut get = |now: u64, owner: Option<ImeKey>| {
+            cache
+                .get(
+                    now,
+                    (KeymapPreset::Custom, false, fp, owner),
+                    || Some((1, 10)),
+                    || owner.map(|_| Vec::new()),
+                )
+                .is_some()
+        };
+        assert!(get(0, GJI));
+        assert!(!get(1, None));
+        assert!(get(2, GJI));
+    }
     use awase_keymap_learn::persist::{self, LoadError};
 
     /// 指紋を持たない表（旧形式）向けの「現在の指紋」: 比較対象が無いので照合しない。
@@ -1289,7 +1355,7 @@ mod tests {
             loads.set(loads.get() + 1);
             Some(vec![])
         };
-        let key = (KeymapPreset::Atok, true, FP);
+        let key = (KeymapPreset::Atok, true, FP, GJI);
         assert!(cache.get(0, key, || Some((1, 10)), load).is_some());
         assert_eq!(loads.get(), 1);
         // 間隔内はfsを読まない。
@@ -1326,14 +1392,19 @@ mod tests {
             Some(vec![])
         };
         assert!(cache
-            .get(0, (KeymapPreset::Atok, true, FP), || Some((1, 10)), load)
+            .get(
+                0,
+                (KeymapPreset::Atok, true, FP, GJI),
+                || Some((1, 10)),
+                load
+            )
             .is_some());
         assert_eq!(loads.get(), 1);
         // ファイルスタンプは同じ(1, 10)のまま、プリセットだけがMsImeへ変わった。
         assert!(cache
             .get(
                 RuntimeTableCache::RECHECK_MS,
-                (KeymapPreset::MsIme, true, FP),
+                (KeymapPreset::MsIme, true, FP, GJI),
                 || Some((1, 10)),
                 load
             )
@@ -1343,7 +1414,7 @@ mod tests {
         assert!(cache
             .get(
                 RuntimeTableCache::RECHECK_MS * 2,
-                (KeymapPreset::MsIme, false, FP),
+                (KeymapPreset::MsIme, false, FP, GJI),
                 || Some((1, 10)),
                 load
             )
@@ -1366,12 +1437,22 @@ mod tests {
             Some(vec![])
         };
         assert!(cache
-            .get(0, (KeymapPreset::Atok, true, FP), || Some((1, 10)), load)
+            .get(
+                0,
+                (KeymapPreset::Atok, true, FP, GJI),
+                || Some((1, 10)),
+                load
+            )
             .is_some());
         assert_eq!(loads.get(), 1);
         // RECHECK_MSの窓の途中(now_msを1msしか進めない、due=false)でプリセットが変わった。
         assert!(cache
-            .get(1, (KeymapPreset::MsIme, true, FP), || Some((1, 10)), load)
+            .get(
+                1,
+                (KeymapPreset::MsIme, true, FP, GJI),
+                || Some((1, 10)),
+                load
+            )
             .is_some());
         assert_eq!(
             loads.get(),
@@ -1434,9 +1515,10 @@ mod tests {
         assert_eq!(err, RejectReason::Stale(Staleness::FingerprintUnavailable));
     }
 
-    /// 指紋を持たない旧形式の表は従来どおり(保護されないが、棄却もされない)。
+    /// 指紋を持たない表は、指紋の照合では棄却されない。ほかの IME で測った旧形式の表をここへ渡さないのは
+    /// `TableStore::table_for` の役目（ADR-296）。
     #[test]
-    fn table_without_fingerprint_keeps_legacy_behaviour() {
+    fn table_without_fingerprint_is_not_checked_against_the_keymap() {
         let table = accepted_table_with(None);
         assert!(adopt(&table, FingerprintProbe::Computed(gji_fp(1, None, &[]))).is_ok());
         assert!(adopt(&table, FingerprintProbe::NotSupported).is_ok());
@@ -1498,7 +1580,7 @@ mod tests {
         assert!(cache
             .get(
                 0,
-                (KeymapPreset::Custom, false, fp_a),
+                (KeymapPreset::Custom, false, fp_a, GJI),
                 || Some((1, 10)),
                 load_for(fp_a)
             )
@@ -1507,7 +1589,7 @@ mod tests {
         assert!(cache
             .get(
                 1,
-                (KeymapPreset::Custom, false, fp_b),
+                (KeymapPreset::Custom, false, fp_b, GJI),
                 || Some((1, 10)),
                 load_for(fp_b)
             )
@@ -1517,7 +1599,7 @@ mod tests {
         assert!(cache
             .get(
                 2,
-                (KeymapPreset::Custom, false, fp_a),
+                (KeymapPreset::Custom, false, fp_a, GJI),
                 || Some((1, 10)),
                 load_for(fp_a)
             )
@@ -1528,7 +1610,12 @@ mod tests {
     fn runtime_table_cache_falls_back_to_none_when_load_rejects() {
         let mut cache = RuntimeTableCache::default();
         assert!(cache
-            .get(0, (KeymapPreset::Atok, true, FP), || Some((1, 10)), || None)
+            .get(
+                0,
+                (KeymapPreset::Atok, true, FP, GJI),
+                || Some((1, 10)),
+                || None
+            )
             .is_none());
     }
 
@@ -1600,7 +1687,7 @@ mod tests {
                 Disp::None,
             ),
         ];
-        let key = (KeymapPreset::Custom, false, FP);
+        let key = (KeymapPreset::Custom, false, FP, GJI);
         let mut cache = RuntimeTableCache::default();
         assert_eq!(cache.toggle_contradiction(k), None);
         cache.get(0, key, || Some((1, 1)), || Some(non_toggle));

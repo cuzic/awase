@@ -46,7 +46,7 @@ pub(super) mod tip_detector;
 // pub(super)で閉じているが、学習プロセス(awase-keymap-learn-win)がこの1関数だけを
 // crate外から呼べるようにする。
 #[cfg(windows)]
-pub use tip_detector::query_tip_identity_on_current_sta;
+pub use tip_detector::{query_active_ime_on_current_sta, query_tip_identity_on_current_sta};
 #[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) mod warmup;
 #[cfg(windows)]

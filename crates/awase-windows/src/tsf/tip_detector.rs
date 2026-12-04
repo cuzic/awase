@@ -334,6 +334,17 @@ pub(super) fn query_active_kind_on_fresh_thread(
 /// 呼び出し元はエラーの詳細を区別する必要が無い——安全側に倒して「同定できなかった」として扱う）。
 #[must_use]
 pub fn query_tip_identity_on_current_sta() -> Option<crate::state::ime_kind::TipIdentity> {
+    query_active_ime_on_current_sta().map(|(identity, _)| identity)
+}
+
+/// [`query_tip_identity_on_current_sta`]に、学習結果の持ち主の鍵（ADR-296）を添えたもの。`TipIdentity::Other` は
+/// ATOK・Japanist 等を区別しないので、学習中の IME の切り替えの検出・保存先の決定にはこちらを使う。
+/// 鍵が`None`なのは、どの IME か決まらないとき（[`crate::key_effect_io::ime_key`]）。
+#[must_use]
+pub fn query_active_ime_on_current_sta() -> Option<(
+    crate::state::ime_kind::TipIdentity,
+    Option<awase_keymap_learn::store::ImeKey>,
+)> {
     use crate::state::ime_kind::identify_tip;
     let (mgr, profiles) = create_profile_ctx()?;
     let gji_clsid = find_gji_clsid(&mgr, &profiles);
@@ -343,14 +354,18 @@ pub fn query_tip_identity_on_current_sta() -> Option<crate::state::ime_kind::Tip
             .map_err(|e| tracing::debug!("[tip-detect] GetActiveProfile failed: {e}"))
             .ok()?;
         if prof.dwProfileType != TF_PROFILETYPE_INPUTPROCESSOR {
-            return Some(crate::state::ime_kind::identify_hkl_by_enabled_tips(
-                &enabled_ja_tips(&mgr),
-            ));
+            let identity =
+                crate::state::ime_kind::identify_hkl_by_enabled_tips(&enabled_ja_tips(&mgr));
+            // HKL は 32bit の値が符号拡張されて入る。下位 32bit だけを使う。
+            #[expect(clippy::cast_possible_truncation, reason = "HKL の下位 32bit")]
+            let hkl = prof.hkl.0 as usize as u32;
+            let key = crate::key_effect_io::ime_key(identity, None, hkl);
+            return Some((identity, key));
         }
-        Some(identify_tip(
-            Some(prof.clsid.to_u128()),
-            gji_clsid.map(|g| g.to_u128()),
-        ))
+        let clsid = Some(prof.clsid.to_u128());
+        let identity = identify_tip(clsid, gji_clsid.map(|g| g.to_u128()));
+        let key = crate::key_effect_io::ime_key(identity, clsid, 0);
+        Some((identity, key))
     }
 }
 

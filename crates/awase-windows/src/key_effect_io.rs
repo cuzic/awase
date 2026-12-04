@@ -11,15 +11,17 @@ use std::path::Path;
 
 #[cfg(windows)]
 use awase_keymap_learn::persist::Fingerprint;
-use awase_keymap_learn::persist::{self, LoadError, PersistedTable};
+use awase_keymap_learn::persist::{LoadError, PersistedTable};
 use awase_keymap_learn::staleness::FingerprintProbe;
+use awase_keymap_learn::store::{ImeKey, TableStore};
 
 use crate::bug_report::BugReportKeymapLearnSummary;
+use crate::state::ime_kind::TipIdentity;
 use crate::state::key_effect_predictor::Cell;
 #[cfg(windows)]
 use crate::state::key_effect_predictor::{KeyEffectKeymap, KeymapCache};
 #[cfg(windows)]
-use crate::state::key_effect_runtime::RuntimeTableCache;
+use crate::state::key_effect_runtime::{learned_table_owner, RuntimeTableCache};
 use crate::state::key_effect_runtime::{validate_and_convert, RejectReason, MAX_TABLE_FILE_BYTES};
 
 /// `<config dir>/keymap-learn-table.json`のパス。`config dir`は`config.toml`の親ディレクトリ
@@ -59,12 +61,12 @@ pub(crate) fn table_file_stamp() -> Option<(u64, u64)> {
 /// [`RuntimeTableCache::get`]の`load`引数。採用できなければ理由をログに残して`None`を返す
 /// （呼び出し側は同梱表へフォールバックする）。
 #[cfg(windows)]
-pub(crate) fn load_and_log(fingerprint: Fingerprint) -> Option<Vec<Cell>> {
+pub(crate) fn load_and_log(ime: ImeKey, fingerprint: Fingerprint) -> Option<Vec<Cell>> {
     let path = table_file_path()?;
-    match load_runtime_table(&path, FingerprintProbe::Computed(fingerprint)) {
+    match load_runtime_table(&path, ime, FingerprintProbe::Computed(fingerprint)) {
         Ok(cells) => {
             tracing::info!(
-                "[key-effect-runtime] 学習済み表を採用: {} セル (path={})",
+                "[key-effect-runtime] 学習済み表を採用: {} セル (ime={ime}, path={})",
                 cells.len(),
                 path.display()
             );
@@ -76,7 +78,7 @@ pub(crate) fn load_and_log(fingerprint: Fingerprint) -> Option<Vec<Cell>> {
         }
         Err(reason) => {
             tracing::warn!(
-                "[key-effect-runtime] 学習済み表を不採用、同梱表へフォールバック: {reason} (path={})",
+                "[key-effect-runtime] 学習済み表を不採用、同梱表へフォールバック: {reason} (ime={ime}, path={})",
                 path.display()
             );
             None
@@ -92,8 +94,7 @@ pub(crate) fn load_and_log(fingerprint: Fingerprint) -> Option<Vec<Cell>> {
 /// 実行時もその構成では予測しない）。GJIで`config1.db`が読めない/解析できないときは`Unavailable`。
 #[cfg(windows)]
 #[must_use]
-pub fn current_fingerprint_probe(tip: crate::state::ime_kind::TipIdentity) -> FingerprintProbe {
-    use crate::state::ime_kind::TipIdentity;
+pub fn current_fingerprint_probe(tip: TipIdentity) -> FingerprintProbe {
     match tip {
         TipIdentity::Gji => crate::gji_charset_autodetect::read_key_effect_keymap()
             .map_or(FingerprintProbe::Unavailable, |k| {
@@ -103,6 +104,20 @@ pub fn current_fingerprint_probe(tip: crate::state::ime_kind::TipIdentity) -> Fi
             crate::msime_key_assignment::read_key_effect_keymap_native().fingerprint(),
         ),
         TipIdentity::Other => FingerprintProbe::NotSupported,
+    }
+}
+
+/// 学習結果の持ち主としての IME の鍵（ADR-296）。`clsid`=アクティブな TIP、`hkl`=TIP でないときの HKL。
+///
+/// IMM32 の IME の HKL（上位 4bit が 0xE）でなければ、どの IME か決まらない（`0x04110411` は TSF の TIP を
+/// 代表して見えることもある、BUG-179）ので`None`。
+#[must_use]
+pub fn ime_key(identity: TipIdentity, clsid: Option<u128>, hkl: u32) -> Option<ImeKey> {
+    match (identity, clsid) {
+        (TipIdentity::Gji, _) => Some(ImeKey::Gji),
+        (TipIdentity::MsImeNative, _) => Some(ImeKey::MsIme),
+        (TipIdentity::Other, Some(clsid)) => Some(ImeKey::Tip(clsid)),
+        (TipIdentity::Other, None) => (hkl >> 28 == 0xE).then_some(ImeKey::Hkl(hkl)),
     }
 }
 
@@ -123,18 +138,50 @@ fn io_reject_reason(e: &std::io::Error) -> RejectReason {
 /// 採用できない理由を[`RejectReason`]で返す。
 pub fn load_runtime_table(
     path: &Path,
+    ime: ImeKey,
     current_fingerprint: FingerprintProbe,
 ) -> Result<Vec<Cell>, RejectReason> {
-    let table = read_persisted_table(path)?;
+    let table = read_table_for(path, ime)?;
     validate_and_convert(&table, current_fingerprint)
 }
 
-/// ファイルを読んで`PersistedTable`へパースするところまで（採否判定・変換はしない）。
-/// [`load_runtime_table`]と不具合報告（`bug_report::BugReportKeymapLearnSummary`）が共有する。
+fn load_reject_reason(e: &LoadError) -> RejectReason {
+    match e {
+        LoadError::Parse(_) => RejectReason::Parse,
+        LoadError::SchemaVersionMismatch { .. } => RejectReason::SchemaVersionMismatch,
+        LoadError::DuplicateCell { .. } => RejectReason::DuplicateCell,
+        LoadError::UnidentifiedIme => RejectReason::UnidentifiedIme,
+    }
+}
+
+/// `ime`の学習表をファイルから読む（採否判定・変換はしない）。ほかの IME の表は返さない（ADR-296）。
+///
+/// # Errors
+/// 学習していない（`NotFound`）・読めない・パースできない理由を[`RejectReason`]で返す。
+pub fn read_table_for(path: &Path, ime: ImeKey) -> Result<PersistedTable, RejectReason> {
+    read_table_store(path)?
+        .table_for(ime)
+        .map_err(|e| load_reject_reason(&e))?
+        .ok_or(RejectReason::NotFound)
+}
+
+/// 持ち主を問わずファイルの最初の表を読む（退避ファイルと、IME が分からないときの診断・表示用。予測には使わない）。
+///
+/// # Errors
+/// [`read_table_for`]と同じ。
+pub fn read_first_table(path: &Path) -> Result<PersistedTable, RejectReason> {
+    read_table_store(path)?
+        .first()
+        .map_err(|e| load_reject_reason(&e))?
+        .map(|(_, table)| table)
+        .ok_or(RejectReason::NotFound)
+}
+
+/// ファイルを読み、IME ごとの表の入れ物（表の中身は未検証）にする。
 ///
 /// # Errors
 /// 読めなかった/パースできなかった理由を[`RejectReason`]で返す（採否判定由来の理由は返さない）。
-pub fn read_persisted_table(path: &Path) -> Result<PersistedTable, RejectReason> {
+pub fn read_table_store(path: &Path) -> Result<TableStore, RejectReason> {
     let meta = fs::metadata(path).map_err(|e| io_reject_reason(&e))?;
     if meta.len() > MAX_TABLE_FILE_BYTES {
         return Err(RejectReason::TooLarge);
@@ -146,35 +193,38 @@ pub fn read_persisted_table(path: &Path) -> Result<PersistedTable, RejectReason>
         return Err(RejectReason::NotFound);
     }
     let text = fs::read_to_string(path).map_err(|e| io_reject_reason(&e))?;
-    persist::from_json(&text).map_err(|e| match e {
-        LoadError::Parse(_) => RejectReason::Parse,
-        LoadError::SchemaVersionMismatch { .. } => RejectReason::SchemaVersionMismatch,
-        LoadError::DuplicateCell { .. } => RejectReason::DuplicateCell,
-    })
+    TableStore::parse(&text).map_err(|e| load_reject_reason(&e))
 }
 
 /// 不具合報告の「学習表」の要約を、実ファイルを読んで組み立てる。
 ///
 /// ファイルを読む部分は殻に置き、型の組み立て（[`BugReportKeymapLearnSummary::from_tables`]）だけを
 /// `bug_report` に残す（`bug_report` は OS・ファイルシステムに触れない。ADR-274）。
-/// `validation_key` は予測時に実際に使った `(preset, check_against_bundled)`。
+/// `validation_key` は予測時に実際に使った `(preset, check_against_bundled)`、`ime` はそのときの学習結果の持ち主。
 #[must_use]
 pub fn bug_report_keymap_learn_summary(
     table_path: Option<&Path>,
     last_attempt_path: Option<&Path>,
+    ime: Option<ImeKey>,
     use_learned_keymap_table: bool,
     in_use: bool,
     validation_key: Option<(crate::state::key_effect_predictor::KeymapPreset, bool)>,
 ) -> BugReportKeymapLearnSummary {
-    let table = table_path.map_or(Err(RejectReason::NotFound), read_persisted_table);
-    let last_attempt = last_attempt_path.map(read_persisted_table);
-    BugReportKeymapLearnSummary::from_tables(
+    let table = table_path.map_or(Err(RejectReason::NotFound), |path| {
+        ime.map_or_else(|| read_first_table(path), |ime| read_table_for(path, ime))
+    });
+    let last_attempt = last_attempt_path.map(read_first_table);
+    let mut summary = BugReportKeymapLearnSummary::from_tables(
         &table,
         &last_attempt,
         use_learned_keymap_table,
         in_use,
         validation_key,
-    )
+    );
+    if let Some(Ok(store)) = table_path.map(read_table_store) {
+        summary.learned_imes = store.keys().map(str::to_owned).collect();
+    }
+    summary
 }
 
 /// `RuntimeTableCache` の取得口（`#[cfg(windows)]`。ファイルのスタンプ・読込を殻で束ねる）。
@@ -188,15 +238,18 @@ pub trait RuntimeTableCacheShellExt {
 impl RuntimeTableCacheShellExt for RuntimeTableCache {
     fn get_for_keymap(&mut self, now_ms: u64, keymap: &KeyEffectKeymap) -> Option<&[Cell]> {
         let fingerprint = keymap.fingerprint();
+        let owner =
+            learned_table_owner(keymap.preset(), crate::tsf::observer::gji_evidence_absent());
         self.get(
             now_ms,
             (
                 keymap.preset(),
                 keymap.is_unmodified_bundled_config(),
                 fingerprint,
+                owner,
             ),
             table_file_stamp,
-            || load_and_log(fingerprint),
+            || load_and_log(owner?, fingerprint),
         )
     }
 }
@@ -283,8 +336,14 @@ mod tests {
         std::fs::write(&table_path, table.to_json().unwrap()).unwrap();
         std::fs::write(&last_path, "{ not json").unwrap();
 
-        let s =
-            bug_report_keymap_learn_summary(Some(&table_path), Some(&last_path), true, false, None);
+        let s = bug_report_keymap_learn_summary(
+            Some(&table_path),
+            Some(&last_path),
+            None,
+            true,
+            false,
+            None,
+        );
         assert_eq!(s.table_file, "loaded");
         assert_eq!(s.judgement.as_deref(), Some("Accepted"));
         assert_eq!(s.last_attempt_judgement.as_deref(), Some("parse_error"));
@@ -293,14 +352,21 @@ mod tests {
             "validation_keyが無ければ突き合わせない"
         );
 
-        let s = bug_report_keymap_learn_summary(Some(&missing), Some(&missing), true, false, None);
+        let s = bug_report_keymap_learn_summary(
+            Some(&missing),
+            Some(&missing),
+            None,
+            true,
+            false,
+            None,
+        );
         assert_eq!(s.table_file, "not_learned");
         assert_eq!(s.last_attempt_judgement.as_deref(), Some("not_found"));
 
         let last = PersistedTable::new(vec![])
             .with_judgement(TableJudgement::Rejected(RejectedReason::LowAccuracy));
         std::fs::write(&last_path, last.to_json().unwrap()).unwrap();
-        let s = bug_report_keymap_learn_summary(None, Some(&last_path), true, false, None);
+        let s = bug_report_keymap_learn_summary(None, Some(&last_path), None, true, false, None);
         assert_eq!(s.table_file, "not_learned");
         assert_eq!(
             s.last_attempt_judgement.as_deref(),
@@ -318,7 +384,7 @@ mod tests {
     fn ci_real_learned_table_is_adopted() {
         let path = std::env::var("KL_TABLE_PATH").expect("KL_TABLE_PATH");
         let path = Path::new(&path);
-        let persisted = read_persisted_table(path).expect("読める");
+        let persisted = read_first_table(path).expect("読める");
         let converted = convert_cells(&persisted.cells);
         println!(
             "CI-RESULT raw={} converted={} slots={} coverage={:.3} limit={MIN_COVERAGE_RATIO}",
@@ -327,7 +393,7 @@ mod tests {
             coverage_slot_count(&persisted.cells),
             coverage_ratio(&persisted.cells, converted.len()),
         );
-        let result = load_runtime_table(path, NS);
+        let result = validate_and_convert(&persisted, NS);
         println!(
             "CI-RESULT load_runtime_table={:?}",
             result.as_ref().map(Vec::len)
@@ -342,7 +408,7 @@ mod tests {
         let missing = std::env::temp_dir().join("awase_keymap_learn_table_does_not_exist.json");
         let _ = fs::remove_file(&missing);
         assert_eq!(
-            load_runtime_table(&missing, NS),
+            load_runtime_table(&missing, ImeKey::Gji, NS),
             Err(RejectReason::NotFound)
         );
 
@@ -354,9 +420,57 @@ mod tests {
         ));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir(&dir).expect("create test dir");
-        let result = load_runtime_table(&dir, NS);
+        let result = load_runtime_table(&dir, ImeKey::Gji, NS);
         let _ = fs::remove_dir_all(&dir);
         assert_eq!(result, Err(RejectReason::Io));
+    }
+
+    /// ATOK で学習した結果が GJI・Microsoft IME で使われないこと（BUG-245）。旧形式・現行形式の両方。
+    #[test]
+    fn result_learned_on_another_ime_is_never_loaded() {
+        use awase_keymap_learn::judgement::TableJudgement;
+        let path = std::env::temp_dir().join(format!(
+            "awase_keymap_learn_table_other_{}.json",
+            unique_test_suffix()
+        ));
+        let computed = FingerprintProbe::Computed(awase_keymap_learn::persist::Fingerprint(1, 2));
+        let atok =
+            PersistedTable::new(vec![learn_pcell(0x19)]).with_judgement(TableJudgement::Accepted);
+
+        fs::write(&path, atok.to_json().unwrap()).unwrap();
+        for ime in [ImeKey::Gji, ImeKey::MsIme] {
+            assert_eq!(
+                load_runtime_table(&path, ime, computed),
+                Err(RejectReason::UnidentifiedIme)
+            );
+        }
+        let store = TableStore::single(ImeKey::Tip(1), &atok).unwrap();
+        fs::write(&path, store.to_json().unwrap()).unwrap();
+        for ime in [ImeKey::Gji, ImeKey::MsIme, ImeKey::Tip(2)] {
+            assert_eq!(
+                load_runtime_table(&path, ime, computed),
+                Err(RejectReason::NotFound)
+            );
+        }
+        let s = bug_report_keymap_learn_summary(Some(&path), None, None, true, false, None);
+        assert_eq!(s.learned_imes, [ImeKey::Tip(1).to_string()]);
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn ime_key_identifies_the_owner_or_refuses() {
+        let key = |id, clsid, hkl| ime_key(id, clsid, hkl);
+        assert_eq!(key(TipIdentity::Gji, Some(5), 0), Some(ImeKey::Gji));
+        // Microsoft IME 本体が HKL としてアクティブに見えるとき（BUG-179）も同じ鍵。
+        let ms = Some(ImeKey::MsIme);
+        assert_eq!(key(TipIdentity::MsImeNative, None, 0x0411_0411), ms);
+        assert_eq!(key(TipIdentity::MsImeNative, Some(7), 0), ms);
+        assert_eq!(key(TipIdentity::Other, Some(9), 0), Some(ImeKey::Tip(9)));
+        assert_eq!(
+            key(TipIdentity::Other, None, 0xE001_0411),
+            Some(ImeKey::Hkl(0xE001_0411))
+        );
+        assert_eq!(key(TipIdentity::Other, None, 0x0411_0411), None);
     }
 
     #[test]
@@ -366,7 +480,7 @@ mod tests {
             unique_test_suffix()
         ));
         fs::write(&path, b"").expect("write empty file");
-        let result = load_runtime_table(&path, NS);
+        let result = load_runtime_table(&path, ImeKey::Gji, NS);
         let _ = fs::remove_file(&path);
         assert_eq!(result, Err(RejectReason::NotFound));
     }
