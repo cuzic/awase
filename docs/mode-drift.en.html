@@ -1,0 +1,408 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Fixing and reducing mode drift — awase</title>
+<meta name="description" content="How to fix mode drift between the IME and awase, use IME Key Learning and mozc-readable, and which settings to review.">
+<style>
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+:root{
+  --accent:#2563EB;
+  --accent-light:#3B82F6;
+  --bg:#ffffff;
+  --bg-alt:#F8FAFC;
+  --text:#1E293B;
+  --text-secondary:#475569;
+  --border:#E2E8F0;
+  --card-shadow:0 1px 3px rgba(0,0,0,0.08),0 1px 2px rgba(0,0,0,0.06);
+  --section-gap:4rem;
+}
+@media(prefers-color-scheme:dark){
+  :root{
+    --bg:#0F172A;
+    --bg-alt:#1E293B;
+    --text:#E2E8F0;
+    --text-secondary:#94A3B8;
+    --border:#334155;
+    --card-shadow:0 1px 3px rgba(0,0,0,0.3),0 1px 2px rgba(0,0,0,0.2);
+  }
+}
+html{scroll-behavior:smooth}
+body{
+  font-family:system-ui,-apple-system,sans-serif;
+  line-height:1.7;
+  color:var(--text);
+  background:var(--bg);
+}
+a{color:var(--accent);text-decoration:none}
+a:hover{text-decoration:underline}
+.container{max-width:860px;margin:0 auto;padding:0 1.5rem}
+
+/* Site nav */
+.site-nav{
+  background:var(--bg-alt);
+  border-bottom:1px solid var(--border);
+  padding:0.75rem 1.5rem;
+}
+.site-nav .inner{
+  max-width:860px;
+  margin:0 auto;
+  display:flex;
+  align-items:center;
+  gap:1.5rem;
+}
+.site-nav .brand{
+  font-weight:700;
+  font-size:1rem;
+  color:var(--text);
+}
+.site-nav a{font-size:0.92rem;color:var(--text-secondary)}
+.site-nav a:hover{color:var(--accent);text-decoration:none}
+.site-nav a.active{color:var(--accent);font-weight:600}
+
+/* Page header */
+.page-header{
+  padding:3.5rem 1.5rem 2.5rem;
+  background:var(--bg-alt);
+  border-bottom:1px solid var(--border);
+  text-align:center;
+}
+.page-header h1{
+  font-size:2rem;
+  font-weight:800;
+  letter-spacing:-0.02em;
+  color:var(--text);
+}
+.page-header p{
+  font-size:1rem;
+  color:var(--text-secondary);
+  margin-top:0.5rem;
+}
+
+/* Sections */
+section{padding:var(--section-gap) 0}
+section:nth-child(even){background:var(--bg-alt)}
+.section-title{
+  font-size:1.4rem;
+  font-weight:700;
+  color:var(--text);
+  margin-bottom:0.5rem;
+}
+.section-lead{
+  color:var(--text-secondary);
+  margin-bottom:2rem;
+  font-size:0.95rem;
+}
+
+/* kbd style */
+kbd{
+  display:inline-block;
+  font-family:ui-monospace,SFMono-Regular,"Cascadia Code",Consolas,monospace;
+  font-size:0.82rem;
+  font-weight:600;
+  padding:0.15rem 0.55rem;
+  border:1.5px solid var(--border);
+  border-bottom-width:3px;
+  border-radius:5px;
+  background:var(--bg);
+  color:var(--text);
+  white-space:nowrap;
+  box-shadow:0 1px 0 var(--border);
+}
+
+/* Shortcut table */
+.sc-table{
+  width:100%;
+  border-collapse:collapse;
+  font-size:0.93rem;
+}
+.sc-table thead th{
+  text-align:left;
+  padding:0.55rem 0.9rem;
+  border-bottom:2px solid var(--border);
+  font-weight:600;
+  color:var(--text);
+  white-space:nowrap;
+}
+.sc-table tbody td{
+  padding:0.7rem 0.9rem;
+  border-bottom:1px solid var(--border);
+  color:var(--text-secondary);
+  vertical-align:top;
+}
+.sc-table tbody td:first-child{
+  white-space:nowrap;
+}
+.sc-table tbody tr:last-child td{border-bottom:none}
+
+/* Mode table */
+.mode-table{
+  width:100%;
+  border-collapse:collapse;
+  font-size:0.93rem;
+  max-width:560px;
+}
+.mode-table th,.mode-table td{
+  padding:0.6rem 0.9rem;
+  border:1px solid var(--border);
+  text-align:center;
+}
+.mode-table th{
+  font-weight:600;
+  color:var(--text);
+  background:var(--bg-alt);
+}
+.mode-table td{color:var(--text-secondary)}
+.mode-on{color:#16a34a;font-weight:600}
+.mode-off{color:#dc2626;font-weight:600}
+.mode-result{
+  color:var(--accent);
+  font-weight:600;
+  font-size:0.9rem;
+}
+
+/* Section card */
+.card{
+  background:var(--bg);
+  border:1px solid var(--border);
+  border-radius:10px;
+  padding:1.8rem;
+  box-shadow:var(--card-shadow);
+  margin-bottom:1.2rem;
+}
+.card h3{
+  font-size:1.05rem;
+  font-weight:700;
+  margin-bottom:0.8rem;
+  color:var(--text);
+}
+.card ul{
+  padding-left:1.4em;
+  color:var(--text-secondary);
+}
+.card li{margin-bottom:0.35rem;font-size:0.93rem}
+
+/* code */
+code,.code-block{
+  font-family:ui-monospace,SFMono-Regular,"Cascadia Code",Consolas,monospace;
+  font-size:0.88rem;
+}
+.code-block{
+  display:block;
+  background:var(--bg-alt);
+  border:1px solid var(--border);
+  border-radius:8px;
+  padding:0.8rem 1.2rem;
+  margin:0.8rem 0;
+  overflow-x:auto;
+  color:var(--text);
+  white-space:pre;
+}
+.note{
+  font-size:0.88rem;
+  color:var(--text-secondary);
+  margin-top:0.5rem;
+  padding:0.6rem 0.9rem;
+  border-left:3px solid var(--accent-light);
+  background:var(--bg-alt);
+  border-radius:0 6px 6px 0;
+}
+
+/* Settings tab table */
+.tab-table{width:100%;border-collapse:collapse;font-size:0.91rem;margin:0.8rem 0}
+.tab-table th,.tab-table td{padding:0.55rem 0.85rem;border:1px solid var(--border);vertical-align:top}
+.tab-table th{background:var(--bg-alt);font-weight:600;color:var(--text);white-space:nowrap}
+.tab-table td{color:var(--text-secondary)}
+.tab-table td:first-child{white-space:nowrap;color:var(--text);font-weight:500}
+
+/* category label */
+.cat{
+  display:inline-block;
+  font-size:0.72rem;
+  font-weight:700;
+  padding:0.1rem 0.45rem;
+  border-radius:4px;
+  margin-bottom:0.2rem;
+  letter-spacing:0.02em;
+}
+.cat-ime{background:#dbeafe;color:#1d4ed8}
+.cat-engine{background:#dcfce7;color:#166534}
+.cat-system{background:#f3e8ff;color:#7e22ce}
+.cat-thumb{background:#fff7ed;color:#9a3412}
+@media(prefers-color-scheme:dark){
+  .cat-ime{background:#1e3a5f;color:#93c5fd}
+  .cat-engine{background:#14532d;color:#86efac}
+  .cat-system{background:#3b0764;color:#d8b4fe}
+  .cat-thumb{background:#431407;color:#fdba74}
+}
+
+/* Footer */
+footer{
+  text-align:center;
+  padding:2.5rem 1.5rem;
+  border-top:1px solid var(--border);
+  color:var(--text-secondary);
+  font-size:0.9rem;
+  background:var(--bg-alt);
+}
+footer p{margin-bottom:0.3rem}
+
+/* Responsive */
+@media(max-width:640px){
+  .page-header{padding:2.5rem 1.5rem 1.8rem}
+  .page-header h1{font-size:1.5rem}
+  section{padding:2.5rem 0}
+  .sc-table thead th:last-child,.sc-table tbody td:last-child{display:none}
+}
+
+/* Figures and screenshots */
+:root{--bad:#B91C1C;--good:#15803D;--soft:#DBEAFE;--line:#64748B}
+@media(prefers-color-scheme:dark){:root{--bad:#FCA5A5;--good:#86EFAC;--soft:#1E3A5F;--line:#94A3B8;--accent:#60A5FA}}
+.site-nav,.site-nav>div{flex-wrap:wrap}.site-nav a,.site-nav span{white-space:nowrap}
+figure{margin:1.2rem 0}
+figcaption{font-size:.85rem;color:var(--text-secondary);margin-top:.5rem}
+.shot img{display:block;width:100%;max-width:640px;height:auto;border:1px solid var(--border);border-radius:6px}
+.dia svg{display:block;width:100%;max-width:520px;height:auto}
+.dia text{font-family:system-ui,-apple-system,"Noto Sans JP",sans-serif;font-size:15px;fill:var(--text)}
+.dia .m{text-anchor:middle} .dia .s{font-size:13px;fill:var(--text-secondary)} .dia .b{font-weight:700}
+.dia .box{fill:var(--bg);stroke:var(--line);stroke-width:1.5} .dia .hot{fill:var(--soft);stroke:var(--accent);stroke-width:2}
+.dia .good{fill:none;stroke:var(--good);stroke-width:2.5} .dia .ln{fill:none;stroke:var(--line);stroke-width:2} .dia .ah{fill:var(--line)}
+.toc{display:flex;flex-wrap:wrap;gap:.5rem .6rem;justify-content:center;margin-top:1.4rem}
+.toc a{border:1px solid var(--border);background:var(--bg);border-radius:999px;padding:.3rem .9rem;font-size:.88rem}
+section[id],.card[id]{scroll-margin-top:4rem}
+.card p{color:var(--text-secondary);font-size:.95rem;margin-bottom:.7rem}.card p.note{font-size:.88rem;margin:.7rem 0 0}.card ol{padding-left:1.4em;color:var(--text-secondary)}.card h3:not(:first-child){margin-top:1.4rem}
+.tw{overflow-x:auto}.tab-table td:first-child{white-space:normal;min-width:8.5em}.tab-table td:nth-child(2){min-width:11em}
+</style>
+</head>
+<body>
+
+<!-- Site nav -->
+<nav class="site-nav">
+  <div class="inner">
+    <span class="brand">awase (合わせ)</span>
+    <a href="index.en.html">Home</a>
+    <a href="usage.en.html">Usage</a>
+    <a href="layouts.en.html">Layouts</a>
+    <a href="internals.en.html">Internals</a>
+    <a href="changelog.en.html">Changelog</a>
+    <a href="https://github.com/cuzic/awase">GitHub</a>
+    <a href="mode-drift.html">日本語</a>
+  </div>
+</nav>
+
+<!-- Page header -->
+<div class="page-header">
+  <h1>Fixing and reducing mode drift</h1>
+  <p>Letters when you expect kana, kana when you expect letters: how to recover, and how to make it rarer.</p>
+<div class="toc"><a href="#check">Identify</a><a href="#now">Recover now</a><a href="#why">Cause</a><a href="#choose">Suggested order</a><a href="#learn">Learning</a><a href="#mozc-readable">mozc-readable</a><a href="#keyboard">Custom keyboards</a><a href="#settings">Settings</a><a href="#matrix">By IME</a><a href="#report">Report</a></div>
+</div>
+
+<section id="check">
+  <div class="container">
+    <h2 class="section-title">Is this mode drift?</h2>
+    <p class="section-lead">Mode drift is when the real state of the IME and the state awase believes it is in disagree. Similar symptoms can have other causes, with other fixes.</p>
+    <div class="card"><h3>Tell them apart by symptom</h3><figure class="dia"><svg viewBox="0 0 440 400" role="img" aria-labelledby="md6t md6d"><title id="md6t">Telling symptoms apart</title><desc id="md6d">Letters while the IME shows hiragana, or kana while in alphanumeric mode, are mode drift. The others have different causes.</desc><defs><marker id="md6a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="ah" d="M0,0L10,5L0,10z"/></marker></defs><text class="b" x="10" y="22">Symptom</text><text class="b" x="226" y="22">Likely cause</text><rect class="box" x="10" y="40" width="184" height="60" rx="8"/><text class="b" x="22" y="66">Letters in あ mode</text><text class="s" x="22" y="87">Thumb-shift is not active</text><path class="ln" d="M194,70H224" marker-end="url(#md6a)"/><rect class="hot" x="226" y="40" width="204" height="60" rx="8"/><text class="b" x="238" y="66">Mode drift</text><text class="s" x="238" y="87">Covered on this page</text><rect class="box" x="10" y="112" width="184" height="60" rx="8"/><text class="b" x="22" y="138">Kana in A mode</text><text class="s" x="22" y="159">asdf becomes うしてけ</text><path class="ln" d="M194,142H224" marker-end="url(#md6a)"/><rect class="hot" x="226" y="112" width="204" height="60" rx="8"/><text class="b" x="238" y="138">Mode drift</text><text class="s" x="238" y="159">Covered on this page</text><rect class="box" x="10" y="184" width="184" height="60" rx="8"/><text class="b" x="22" y="210">と becomes から</text><text class="s" x="22" y="231">Garbled consistently</text><path class="ln" d="M194,214H224" marker-end="url(#md6a)"/><rect class="box" x="226" y="184" width="204" height="60" rx="8"/><text class="b" x="238" y="210">IME is in kana input</text><text class="s" x="238" y="231">Set romaji input again</text><rect class="box" x="10" y="256" width="184" height="60" rx="8"/><text class="b" x="22" y="282">れ is hard to type</text><text class="s" x="22" y="303">Only certain characters</text><path class="ln" d="M194,286H224" marker-end="url(#md6a)"/><rect class="box" x="226" y="256" width="204" height="60" rx="8"/><text class="b" x="238" y="282">Chord timing</text><text class="s" x="238" y="303">Raise the threshold a bit</text><rect class="box" x="10" y="328" width="184" height="60" rx="8"/><text class="b" x="22" y="354">Text vanishes</text><text class="s" x="22" y="375">Google Japanese Input</text><path class="ln" d="M194,358H224" marker-end="url(#md6a)"/><rect class="box" x="226" y="328" width="204" height="60" rx="8"/><text class="b" x="238" y="354">A separate bug</text><text class="s" x="238" y="375">Turn suggestions back on</text></svg><figcaption>The bottom three are not mode drift. See the <a href="usage.en.html#faq">FAQ</a> for kana input and chord timing, and <a href="https://github.com/cuzic/awase/issues/951">#951</a> (in Japanese) for text that disappears.</figcaption></figure></div>
+  </div>
+</section>
+<section id="now">
+  <div class="container">
+    <h2 class="section-title">Get back to typing now</h2>
+    <p class="section-lead">Before looking for the cause, restore a working state.</p>
+    <div class="card"><h3>Try these in order</h3><figure class="dia"><svg viewBox="0 0 440 244" role="img" aria-labelledby="md7t md7d"><title id="md7t">Recovery steps</title><desc id="md7d">Press Ctrl+Henkan, then use Reset state in the tray, then Restart.</desc><defs><marker id="md7a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="ah" d="M0,0L10,5L0,10z"/></marker></defs><rect class="hot" x="10" y="8" width="420" height="60" rx="8"/><text class="b" x="22" y="34">1. Ctrl+Henkan</text><text class="s" x="22" y="55">Sets the IME to ON, hiragana</text><path class="ln" d="M220,68V90" marker-end="url(#md7a)"/><rect class="box" x="10" y="92" width="420" height="60" rx="8"/><text class="b" x="22" y="118">2. Tray: 状態をリセット (Reset state)</text><text class="s" x="22" y="139">Unconfirmed text is discarded</text><path class="ln" d="M220,152V174" marker-end="url(#md7a)"/><rect class="box" x="10" y="176" width="420" height="60" rx="8"/><text class="b" x="22" y="202">3. Tray: 再起動 (Restart)</text><text class="s" x="22" y="223">Starts awase again</text></svg><figcaption>To set the IME to OFF instead, press Ctrl+Muhenkan.</figcaption></figure>
+<ul><li>If you have unconfirmed text, press <kbd>Ctrl</kbd>+<kbd>Henkan</kbd> twice in a row. The first press does not write to the IME, to protect what you are typing.</li><li>Unlike a toggle, it always moves to the same state however often you press it.</li><li>This behavior starts with v2.4.0. If yours is older, update first; fixes for mode drift arrive with most versions (<a href="changelog.en.html">changelog</a>).</li></ul>
+<p class="note">There are <a href="usage.en.html#faq-sync">cases where it does not work</a>, such as MS-IME with Chrome.</p></div>
+  </div>
+</section>
+<section id="why">
+  <div class="container">
+    <h2 class="section-title">Why it happens</h2>
+    <p class="section-lead">Windows offers no way to read another app's IME state reliably at all times.</p>
+    <div class="card"><h3>Three ways to know the state</h3><figure class="dia"><svg viewBox="0 0 440 256" role="img" aria-labelledby="md8t md8d"><title id="md8t">Ways to know the state</title><desc id="md8d">In readable windows awase asks Windows. In others it predicts from keys. With mozc-readable it reads the value from the IME itself.</desc><defs><marker id="md8a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="ah" d="M0,0L10,5L0,10z"/></marker></defs><text class="b" x="10" y="22">Window</text><text class="b" x="226" y="22">How awase knows</text><rect class="box" x="10" y="40" width="184" height="60" rx="8"/><text class="b" x="22" y="66">Readable</text><text class="s" x="22" y="87">Notepad and others</text><path class="ln" d="M194,70H224" marker-end="url(#md8a)"/><rect class="box" x="226" y="40" width="204" height="60" rx="8"/><text class="b" x="238" y="66">Asks Windows</text><text class="s" x="238" y="87">Corrects itself to match</text><rect class="box" x="10" y="112" width="184" height="60" rx="8"/><text class="b" x="22" y="138">Unreadable</text><text class="s" x="22" y="159">Chrome, Excel, ...</text><path class="ln" d="M194,142H224" marker-end="url(#md8a)"/><rect class="box" x="226" y="112" width="204" height="60" rx="8"/><text class="b" x="238" y="138">Predicts from keys</text><text class="s" x="238" y="159">A wrong guess is drift</text><rect class="box" x="10" y="184" width="184" height="60" rx="8"/><text class="b" x="22" y="210">mozc-readable</text><text class="s" x="22" y="231">Chrome and others too</text><path class="ln" d="M194,214H224" marker-end="url(#md8a)"/><rect class="hot" x="226" y="184" width="204" height="60" rx="8"/><text class="b" x="238" y="210">Reads the IME itself</text><text class="s" x="238" y="231">Follows its value</text></svg><figcaption>Whether a window can be read depends on the app and the IME. See <a href="internals.en.html">How it works</a>.</figcaption></figure>
+<p>In an unreadable window awase reasons "this key was pressed, so the IME should now be in that state." If you have changed the IME's key settings, the prediction can be wrong. Learning fits the prediction to your real IME. mozc-readable lets awase follow the IME's own value instead.</p></div>
+  </div>
+</section>
+<section id="choose">
+  <div class="container">
+    <h2 class="section-title">How far should I go?</h2>
+    <p class="section-lead">For most people, we think Google Japanese Input is enough.</p>
+    <div class="card"><h3>Suggested order</h3><figure class="dia"><svg viewBox="0 0 440 244" role="img" aria-labelledby="md9t md9d"><title id="md9t">Suggested order</title><desc id="md9d">Stay on Google Japanese Input, run learning if drift repeats, and try mozc-readable if it still bothers you.</desc><defs><marker id="md9a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="ah" d="M0,0L10,5L0,10z"/></marker></defs><rect class="box" x="10" y="8" width="420" height="60" rx="8"/><text class="b" x="22" y="34">Stay on Google Japanese Input</text><text class="s" x="22" y="55">Fix occasional drift with Ctrl+Henkan</text><path class="ln" d="M220,68V90" marker-end="url(#md9a)"/><rect class="box" x="10" y="92" width="420" height="60" rx="8"/><text class="b" x="22" y="118">If it repeats: IME Key Learning</text><text class="s" x="22" y="139">Especially with customized key settings</text><path class="ln" d="M220,152V174" marker-end="url(#md9a)"/><rect class="hot" x="10" y="176" width="420" height="60" rx="8"/><text class="b" x="22" y="202">If it still bothers you: mozc-readable</text><text class="s" x="22" y="223">No learning needed</text></svg><figcaption>If a step solves it for you, there is no need to go further.</figcaption></figure></div>
+  </div>
+</section>
+<section id="learn">
+  <div class="container">
+    <h2 class="section-title">Use IME Key Learning</h2>
+    <p class="section-lead">Try this when drift keeps coming back with Google Japanese Input.</p>
+    <div class="card"><h3>Who it suits</h3><ul><li>You have customized the key settings of Google Japanese Input.</li><li>In certain apps, such as Edge, VS Code or Excel, thumb-shift does not follow the Eisu or Kana key.</li></ul>
+<p>One report says Google Japanese Input started following the Eisu key after learning (<a href="https://github.com/cuzic/awase/issues/946">#946</a>, in Japanese).</p>
+<h3>Steps</h3>
+<ol><li>With the IME you use selected, open the IME Key Learning tab (IMEキー学習) in the settings window.</li><li>Press Start learning (学習を開始).</li><li>Keep the learning window in front and do not touch the keyboard until it ends. Switching windows or pressing a key aborts it.</li><li>Check the result shown in the tab. If a 学習結果を使う (Use the learned results) button appears, pressing it adopts them.</li></ol>
+<figure class="shot"><a href="img/settings/calibration.png"><img src="img/settings/calibration.png" width="748" height="371" loading="lazy" alt="IME Key Learning tab (IMEキー学習)"></a><figcaption>IME Key Learning tab (IMEキー学習)</figcaption></figure>
+<h3>Reading the tab's messages</h3>
+<div class="tw"><table class="tab-table"><tr><th>Message</th><th>Meaning and what to do</th></tr><tr><td>予測表なし（カスタムキーマップ）— 学習を推奨</td><td>Your key settings are customized, so the built-in prediction table cannot be used. Run learning</td></tr><tr><td>学習後にIMEのキーマップ設定が変わりました</td><td>You changed the IME's key settings after learning. Run it again</td></tr><tr><td>学習結果が内蔵表と大きく異なるため保留中</td><td>Not adopted automatically. If you may have touched something during the measurement, learn again; otherwise try 学習結果を使う</td></tr><tr><td>Microsoft IME本体は実機での精度検証待ち…</td><td>Learned results for Microsoft IME are not used by default</td></tr><tr><td>今のIMEは…学習表を使えません</td><td>For now, learned results are used only with Google Japanese Input and Microsoft IME itself (not ATOK, for example). With mozc-readable you can leave this message as it is</td></tr></table></div>
+<p class="note">If things match worse after learning, clear 学習結果を使う（既定: ON） to return to the built-in table (from the version after v2.4.0; before that, use <code>use_learned_keymap_table</code> in <code>config.toml</code>).</p></div>
+  </div>
+</section>
+<section id="mozc-readable">
+  <div class="container">
+    <h2 class="section-title">Make mozc-readable your main IME</h2>
+    <p class="section-lead">Something we would like you to try if mode drift still bothers you with Google Japanese Input.</p>
+    <div class="card"><h3>What is different</h3><p><a href="https://github.com/cuzic/mozc-readable">mozc-readable</a> is Mozc, the open-source edition of Google Japanese Input, changed to publish its ON/OFF state and input mode. awase reads those values directly. <strong>IME Key Learning is not needed, and neither is any setting in awase.</strong></p>
+<p>A user who had drift with Google Japanese Input reported that it did not appear in Firefox, Hidemaru or Word on the same machine after switching (about 30 minutes into use; <a href="https://github.com/cuzic/awase/issues/920">#920</a>, in Japanese).</p></div>
+    <div class="card"><h3>Installing</h3><ol><li>Download the latest MSI from the <a href="https://github.com/cuzic/mozc-readable/releases">release page</a> and run it. It is unsigned, so SmartScreen shows a warning. You can check its SHA-256 against <code>SHA256SUMS.txt</code> on the same page.</li><li>In Windows Settings → Time &amp; language → Language &amp; region, open Language options for Japanese, choose Add a keyboard, and pick "Mozc Readable". If it is not listed, sign out and look again.</li><li>In Settings → Time &amp; language → Typing → Advanced keyboard settings, set Override for default input method to "Mozc Readable". It is now your main IME.</li><li>Switch to Mozc Readable with <kbd>Win</kbd>+<kbd>Space</kbd> and type in the apps you normally use.</li></ol>
+<p class="note">The names in Windows Settings may differ slightly between versions.</p></div>
+    <div class="card"><h3>Know this first</h3><ul><li>It is an experimental build: an unofficial derivative, not affiliated with Google.</li><li>Its conversion dictionary is not the same as Google Japanese Input's, so the candidates differ.</li><li>Your user dictionary and key settings are not carried over, not even from the official Mozc.</li><li>Values can be read only in windows where you type with mozc-readable. With another IME, awase behaves as usual.</li><li>It does not guarantee zero drift. There is a recorded bug where a stale state arrives just after turning the IME OFF and a few characters become kana (<a href="https://github.com/cuzic/awase/blob/develop/docs/known-bugs/BUG-234.md">BUG-234</a>, in Japanese).</li></ul>
+<h3>Going back</h3>
+<p>Just set Override for default input method back to your previous IME. You can keep Google Japanese Input installed throughout. To remove mozc-readable, use Installed apps in Windows Settings.</p></div>
+  </div>
+</section>
+<section id="keyboard">
+  <div class="container">
+    <h2 class="section-title">If you build tools for custom keyboards</h2>
+    <p class="section-lead">Programs other than awase can read the values from mozc-readable too.</p>
+    <div class="card"><h3>You may be able to remove keyboard–IME drift as well</h3><figure class="dia"><svg viewBox="0 0 440 244" role="img" aria-labelledby="md10t md10d"><title id="md10t">Sending the IME state to a keyboard</title><desc id="md10d">mozc-readable writes shared memory, a companion tool on the PC reads it, and sends it to the keyboard over USB HID.</desc><defs><marker id="md10a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="ah" d="M0,0L10,5L0,10z"/></marker></defs><rect class="hot" x="10" y="8" width="420" height="60" rx="8"/><text class="b" x="22" y="34">mozc-readable</text><text class="s" x="22" y="55">Writes the IME state to shared memory</text><path class="ln" d="M220,68V90" marker-end="url(#md10a)"/><rect class="box" x="10" y="92" width="420" height="60" rx="8"/><text class="b" x="22" y="118">Companion tool on the PC</text><text class="s" x="22" y="139">Reads it and sends changes</text><path class="ln" d="M220,152V174" marker-end="url(#md10a)"/><rect class="box" x="10" y="176" width="420" height="60" rx="8"/><text class="b" x="22" y="202">Keyboard (QMK etc.)</text><text class="s" x="22" y="223">Updates the OLED, LEDs or layers</text></svg><figcaption>Between the tool and the keyboard, QMK offers Raw HID.</figcaption></figure>
+<p>A keyboard that changes layers or its display with the IME state drifts if it guesses from how often a key was pressed, for example when you switch with the mouse. Reading the IME's own value removes the guess. For example:</p>
+<ul><li>Show あ / A on the OLED, or ON/OFF by LED color.</li><li>Use a Japanese layer only while the IME is ON.</li></ul>
+<h3>Resources</h3>
+<ul><li><a href="https://github.com/cuzic/mozc-readable/blob/readable/readable/docs/shared-memory.md">Shared-memory specification</a> (in Japanese): names, layout, rules for readers, and a QMK Raw HID sketch</li><li><a href="https://github.com/cuzic/mozc-readable/blob/readable/readable/docs/examples/read_ime_state.py">Minimal reader example (Python, standard library only)</a></li></ul>
+<h3>When building one</h3>
+<ul><li>When you cannot read the state, treat it as unknown. Do not assume OFF.</li><li>When <code>active</code> is 0, mozc-readable is not in use in that window. Ignore the other values too.</li><li>The specification also covers versions in development. Use the <code>version</code> value to tell which fields the released build writes.</li><li>UWP windows are read differently from ordinary windows.</li></ul>
+<p class="note">The Raw HID sketch is untested, and the Python example has not been run on a real machine. Please report what you find in the <a href="https://github.com/cuzic/mozc-readable/issues">mozc-readable issues</a>.</p></div>
+  </div>
+</section>
+<section id="settings">
+  <div class="container">
+    <h2 class="section-title">Settings worth reviewing</h2>
+    <p class="section-lead">Some drift and slips can be reduced without changing your IME.</p>
+    <div class="card"><h3>Find your problem</h3><div class="tw"><table class="tab-table"><tr><th>Problem</th><th>Tab</th><th>What to do</th></tr><tr><td>The recovery key is awkward to press</td><td>Keys (キー設定)</td><td>Add an easier key to the keys that force the IME ON / OFF. You can register several</td></tr><tr><td>Pressing twice while typing is a nuisance</td><td>Keys (キー設定)</td><td>Set 入力中に ON にそろえるキーを押したとき to 1 回目で書き込む (write on the first press). Unconfirmed text may be committed or lost *</td></tr><tr><td>A switch key goes the wrong way</td><td>Keys (キー設定)</td><td>Turn on the warning for state-dependent keys. Opening settings from the warning also offers to replace them with Henkan = ON, Muhenkan = OFF</td></tr><tr><td>Stray Muhenkan presses change the mode</td><td>Keys (キー設定)</td><td>Set the Muhenkan solo tap back to 無効にする (disabled, the default). You can then no longer use it for things like candidates</td></tr><tr><td>Left Shift switches to half-width alphanumerics</td><td>Advanced (上級者向け設定)</td><td>Turn off the left Shift solo tap: clear the checkbox, or choose 使わない (do not use)</td></tr><tr><td>と sometimes becomes から</td><td>Advanced (上級者向け設定)</td><td>Check that blocking the Alt+Kana input-method switch is ON (the default). This prevents it; once it has happened, set the IME back to romaji input</td></tr><tr><td>The first characters after switching windows are garbled</td><td>Advanced (上級者向け設定)</td><td>Under 打鍵列からの入力言語の推定 (input language detection), choose IME の状態が読めないウィンドウで、日本語ならひらがなにする. It is not yet confirmed on real machines, so try the others first</td></tr><tr><td>One app just will not work</td><td>Disable per app (アプリ無効化)</td><td>Stop awase in that app. Thumb-shift is unavailable there too</td></tr></table></div>
+<p class="note">* Available from the version after v2.4.0. Each tab is described under <a href="usage.en.html#settings">Settings</a>.</p>
+<figure class="shot"><a href="img/settings/keys.png"><img src="img/settings/keys.png" width="748" height="611" loading="lazy" alt="Keys tab (キー設定), which also holds the keys that set the IME ON/OFF"></a><figcaption>Keys tab (キー設定), which also holds the keys that set the IME ON/OFF</figcaption></figure></div>
+    <div class="card"><h3>About reading the input indicator</h3><p>The advanced tab also has an aid that reads the input indicator on the taskbar. It is closer to a diagnostic tool, and because it reads part of the screen, antivirus software may react. Try the methods above first.</p></div>
+  </div>
+</section>
+<section id="matrix">
+  <div class="container">
+    <h2 class="section-title">By IME</h2>
+    <p class="section-lead">Which remedies you can use depends on the IME.</p>
+    <div class="card"><h3>Remedies and remaining problems</h3><div class="tw"><table class="tab-table"><tr><th>IME</th><th>IME Key Learning</th><th>Remaining problems</th></tr><tr><td>Google Japanese Input</td><td>Available</td><td>Windows Terminal is outside the guarantee that the recovery keys always restore the state. With suggestions off, text may disappear (<a href="https://github.com/cuzic/awase/issues/951">#951</a>)</td></tr><tr><td>Microsoft IME</td><td>Can be measured, but results are not used by default</td><td>In Chrome, the IME OFF that awase sends may not work. Turn it OFF with a key that reaches the IME directly, such as Eisu</td></tr><tr><td>mozc-readable</td><td>Not needed</td><td>Experimental. See <a href="#mozc-readable">what to know first</a></td></tr><tr><td>ATOK (not a supported IME)</td><td>Learned results are not used for now</td><td>In Edge, VS Code, the Windows search box and others, thumb-shift may not follow the Eisu and Kana keys (<a href="https://github.com/cuzic/awase/issues/946">#946</a>)</td></tr></table></div></div>
+  </div>
+</section>
+<section id="report">
+  <div class="container">
+    <h2 class="section-title">If it still will not go away</h2>
+    <p class="section-lead">Send a report from 不具合を報告... in the tray menu.</p>
+    <div class="card"><h3>What helps us</h3><ul><li>The app (for example Chrome or Excel) and your IME</li><li>What you did just before: switching windows, keys pressed, switching with the mouse, waking from sleep</li><li>Whether the language bar showed あ or A</li><li>Whether <kbd>Ctrl</kbd>+<kbd>Henkan</kbd> fixed it</li></ul>
+<p>Please report <strong>as soon as possible</strong> after the drift. Later on, the record of that moment may be gone. You can review and edit everything before it is sent.</p></div>
+  </div>
+</section>
+
+<!-- Footer -->
+<footer>
+  <p><a href="index.en.html">Home</a> | <a href="https://github.com/cuzic/awase">GitHub</a></p>
+  <p>License: MIT / Apache 2.0</p>
+  <p>Created by <a href="https://github.com/cuzic">cuzic</a></p>
+</footer>
+
+
+</body>
+</html>

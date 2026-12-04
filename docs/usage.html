@@ -300,7 +300,7 @@ section[id],.card[id]{scroll-margin-top:4rem}
 <section id="trouble">
   <div class="container">
     <h2 class="section-title">困ったとき</h2>
-    <p class="section-lead">症状から、最初に試すことを探せます。</p>
+    <p class="section-lead">症状から、最初に試すことを探せます。IME と親指シフトの状態が何度もずれるときは、<a href="mode-drift.html">モードずれを直す・減らす</a>をご覧ください。</p>
     <div class="card">
       <h3>症状から探す</h3>
       <figure class="dia"><svg viewBox="0 0 440 400" role="img" aria-labelledby="t1t t1d"><title id="t1t">症状ごとの最初の対処</title><desc id="t1d">ローマ字のまま出るなら Ctrl+変換、とがからになるならローマ字入力に戻す、同時打鍵が外れるなら閾値を上げる、全部おかしいならトレイの状態をリセット、特定のアプリだけなら アプリ無効化か不具合報告。</desc><defs><marker id="t1a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="ah" d="M0,0L10,5L0,10z"/></marker></defs><text class="b" x="10" y="22">症状</text><text class="b" x="226" y="22">最初に試すこと</text><rect class="box" x="10" y="40" width="184" height="60" rx="8"/><text x="20" y="66">ローマ字のまま出る</text><text class="s" x="20" y="87">ON/OFF がずれた</text><path class="ln" d="M194,70H224" marker-end="url(#t1a)"/><rect class="hot" x="226" y="40" width="204" height="60" rx="8"/><text class="b" x="236" y="66">Ctrl+変換</text><text class="s" x="236" y="87">IME を ON・かなにそろえる</text><rect class="box" x="10" y="112" width="184" height="60" rx="8"/><text x="20" y="138">「と」が「から」になる</text><text class="s" x="20" y="159">規則的に化ける</text><path class="ln" d="M194,142H224" marker-end="url(#t1a)"/><rect class="hot" x="226" y="112" width="204" height="60" rx="8"/><text class="b" x="236" y="138">ローマ字入力に戻す</text><text class="s" x="236" y="159">IME の設定を確認</text><rect class="box" x="10" y="184" width="184" height="60" rx="8"/><text x="20" y="210">同時打鍵が外れる</text><text class="s" x="20" y="231">「れ」などが出にくい</text><path class="ln" d="M194,214H224" marker-end="url(#t1a)"/><rect class="hot" x="226" y="184" width="204" height="60" rx="8"/><text class="b" x="236" y="210">閾値を少し上げる</text><text class="s" x="236" y="231">全般設定タブ</text><rect class="box" x="10" y="256" width="184" height="60" rx="8"/><text x="20" y="282">全部おかしい</text><text class="s" x="20" y="303">Shift が押しっぱなし等</text><path class="ln" d="M194,286H224" marker-end="url(#t1a)"/><rect class="hot" x="226" y="256" width="204" height="60" rx="8"/><text class="b" x="236" y="282">状態をリセット</text><text class="s" x="236" y="303">トレイの右クリックメニュー</text><rect class="box" x="10" y="328" width="184" height="60" rx="8"/><text x="20" y="354">特定のアプリだけ変</text><text class="s" x="20" y="375">ほかでは問題ない</text><path class="ln" d="M194,358H224" marker-end="url(#t1a)"/><rect class="hot" x="226" y="328" width="204" height="60" rx="8"/><text class="b" x="236" y="354">そのアプリで無効にする</text><text class="s" x="236" y="375">アプリ無効化タブ</text></svg><figcaption>くわしい説明は、<a href="#faq">よくある質問</a>と<a href="#disable-apps">アプリ無効化タブ</a>にあります。</figcaption></figure>
@@ -1109,6 +1109,7 @@ engine_off_solo_repeat = "VK_INSERT"
         絶対指定のキー（IME オン、IME オフ）は<strong>1 回</strong>、トグルのキーは<strong>2 回以内</strong>の押下で、
         実際の IME の状態がキーの意味に一致するようにしています（「何度押しても変わらない」状態をなくすための保証）。
         外部のプログラムが IME を操作したときなど、一時的に状態がずれること自体は起こりえますが、押し直せば直ります。
+        何度もずれるときは、<a href="mode-drift.html">モードずれを直す・減らす</a>に、IMEキー学習や mozc-readable の使い方をまとめています。
       </p>
       <p class="note">
         既知の例外: MS-IME 本体 + 実 Chrome では、awase が送る IME オフが効かないことがあります（awase を再起動した直後でも同じです）。

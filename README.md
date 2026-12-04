@@ -288,6 +288,8 @@ awase はフォーカス中のアプリを自動識別し、出力方式を切�
 
 ## mozc-readable(任意・実験的)
 
+ほとんどの方は Google 日本語入力で十分だと思います。それでもモードずれが気になる方向けです。入れ方・注意点・ほかの対策は [モードずれを直す・減らす](https://awase.cc/mode-drift.html) にあります。
+
 [mozc-readable](https://github.com/cuzic/mozc-readable) は、Google 日本語入力のオープンソース版 [Mozc](https://github.com/google/mozc) に「IME の開閉・入力モードを他のプロセスから読める」変更を加えた非公式のビルドです。awase が読めない窓の IME の状態を推測ではなく IME 自身の値で知るために作っています。
 
 mozc-readable は IME の開閉と入力モードを IME 自身が出す値で awase に伝えるため、『awase の想定と実際の IME の状態がずれる』問題を根本から解決できる見込みです。まだ実験的な機能で、実機での検証を続けています。

@@ -1,0 +1,408 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>モードずれを直す・減らす — awase</title>
+<meta name="description" content="awase のモードずれ（IME と親指シフトの状態の食い違い）の直し方、IMEキー学習と mozc-readable の使い方、見直せる設定。">
+<style>
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+:root{
+  --accent:#2563EB;
+  --accent-light:#3B82F6;
+  --bg:#ffffff;
+  --bg-alt:#F8FAFC;
+  --text:#1E293B;
+  --text-secondary:#475569;
+  --border:#E2E8F0;
+  --card-shadow:0 1px 3px rgba(0,0,0,0.08),0 1px 2px rgba(0,0,0,0.06);
+  --section-gap:4rem;
+}
+@media(prefers-color-scheme:dark){
+  :root{
+    --bg:#0F172A;
+    --bg-alt:#1E293B;
+    --text:#E2E8F0;
+    --text-secondary:#94A3B8;
+    --border:#334155;
+    --card-shadow:0 1px 3px rgba(0,0,0,0.3),0 1px 2px rgba(0,0,0,0.2);
+  }
+}
+html{scroll-behavior:smooth}
+body{
+  font-family:system-ui,-apple-system,sans-serif;
+  line-height:1.7;
+  color:var(--text);
+  background:var(--bg);
+}
+a{color:var(--accent);text-decoration:none}
+a:hover{text-decoration:underline}
+.container{max-width:860px;margin:0 auto;padding:0 1.5rem}
+
+/* Site nav */
+.site-nav{
+  background:var(--bg-alt);
+  border-bottom:1px solid var(--border);
+  padding:0.75rem 1.5rem;
+}
+.site-nav .inner{
+  max-width:860px;
+  margin:0 auto;
+  display:flex;
+  align-items:center;
+  gap:1.5rem;
+}
+.site-nav .brand{
+  font-weight:700;
+  font-size:1rem;
+  color:var(--text);
+}
+.site-nav a{font-size:0.92rem;color:var(--text-secondary)}
+.site-nav a:hover{color:var(--accent);text-decoration:none}
+.site-nav a.active{color:var(--accent);font-weight:600}
+
+/* Page header */
+.page-header{
+  padding:3.5rem 1.5rem 2.5rem;
+  background:var(--bg-alt);
+  border-bottom:1px solid var(--border);
+  text-align:center;
+}
+.page-header h1{
+  font-size:2rem;
+  font-weight:800;
+  letter-spacing:-0.02em;
+  color:var(--text);
+}
+.page-header p{
+  font-size:1rem;
+  color:var(--text-secondary);
+  margin-top:0.5rem;
+}
+
+/* Sections */
+section{padding:var(--section-gap) 0}
+section:nth-child(even){background:var(--bg-alt)}
+.section-title{
+  font-size:1.4rem;
+  font-weight:700;
+  color:var(--text);
+  margin-bottom:0.5rem;
+}
+.section-lead{
+  color:var(--text-secondary);
+  margin-bottom:2rem;
+  font-size:0.95rem;
+}
+
+/* kbd style */
+kbd{
+  display:inline-block;
+  font-family:ui-monospace,SFMono-Regular,"Cascadia Code",Consolas,monospace;
+  font-size:0.82rem;
+  font-weight:600;
+  padding:0.15rem 0.55rem;
+  border:1.5px solid var(--border);
+  border-bottom-width:3px;
+  border-radius:5px;
+  background:var(--bg);
+  color:var(--text);
+  white-space:nowrap;
+  box-shadow:0 1px 0 var(--border);
+}
+
+/* Shortcut table */
+.sc-table{
+  width:100%;
+  border-collapse:collapse;
+  font-size:0.93rem;
+}
+.sc-table thead th{
+  text-align:left;
+  padding:0.55rem 0.9rem;
+  border-bottom:2px solid var(--border);
+  font-weight:600;
+  color:var(--text);
+  white-space:nowrap;
+}
+.sc-table tbody td{
+  padding:0.7rem 0.9rem;
+  border-bottom:1px solid var(--border);
+  color:var(--text-secondary);
+  vertical-align:top;
+}
+.sc-table tbody td:first-child{
+  white-space:nowrap;
+}
+.sc-table tbody tr:last-child td{border-bottom:none}
+
+/* Mode table */
+.mode-table{
+  width:100%;
+  border-collapse:collapse;
+  font-size:0.93rem;
+  max-width:560px;
+}
+.mode-table th,.mode-table td{
+  padding:0.6rem 0.9rem;
+  border:1px solid var(--border);
+  text-align:center;
+}
+.mode-table th{
+  font-weight:600;
+  color:var(--text);
+  background:var(--bg-alt);
+}
+.mode-table td{color:var(--text-secondary)}
+.mode-on{color:#16a34a;font-weight:600}
+.mode-off{color:#dc2626;font-weight:600}
+.mode-result{
+  color:var(--accent);
+  font-weight:600;
+  font-size:0.9rem;
+}
+
+/* Section card */
+.card{
+  background:var(--bg);
+  border:1px solid var(--border);
+  border-radius:10px;
+  padding:1.8rem;
+  box-shadow:var(--card-shadow);
+  margin-bottom:1.2rem;
+}
+.card h3{
+  font-size:1.05rem;
+  font-weight:700;
+  margin-bottom:0.8rem;
+  color:var(--text);
+}
+.card ul{
+  padding-left:1.4em;
+  color:var(--text-secondary);
+}
+.card li{margin-bottom:0.35rem;font-size:0.93rem}
+
+/* code */
+code,.code-block{
+  font-family:ui-monospace,SFMono-Regular,"Cascadia Code",Consolas,monospace;
+  font-size:0.88rem;
+}
+.code-block{
+  display:block;
+  background:var(--bg-alt);
+  border:1px solid var(--border);
+  border-radius:8px;
+  padding:0.8rem 1.2rem;
+  margin:0.8rem 0;
+  overflow-x:auto;
+  color:var(--text);
+  white-space:pre;
+}
+.note{
+  font-size:0.88rem;
+  color:var(--text-secondary);
+  margin-top:0.5rem;
+  padding:0.6rem 0.9rem;
+  border-left:3px solid var(--accent-light);
+  background:var(--bg-alt);
+  border-radius:0 6px 6px 0;
+}
+
+/* Settings tab table */
+.tab-table{width:100%;border-collapse:collapse;font-size:0.91rem;margin:0.8rem 0}
+.tab-table th,.tab-table td{padding:0.55rem 0.85rem;border:1px solid var(--border);vertical-align:top}
+.tab-table th{background:var(--bg-alt);font-weight:600;color:var(--text);white-space:nowrap}
+.tab-table td{color:var(--text-secondary)}
+.tab-table td:first-child{white-space:nowrap;color:var(--text);font-weight:500}
+
+/* category label */
+.cat{
+  display:inline-block;
+  font-size:0.72rem;
+  font-weight:700;
+  padding:0.1rem 0.45rem;
+  border-radius:4px;
+  margin-bottom:0.2rem;
+  letter-spacing:0.02em;
+}
+.cat-ime{background:#dbeafe;color:#1d4ed8}
+.cat-engine{background:#dcfce7;color:#166534}
+.cat-system{background:#f3e8ff;color:#7e22ce}
+.cat-thumb{background:#fff7ed;color:#9a3412}
+@media(prefers-color-scheme:dark){
+  .cat-ime{background:#1e3a5f;color:#93c5fd}
+  .cat-engine{background:#14532d;color:#86efac}
+  .cat-system{background:#3b0764;color:#d8b4fe}
+  .cat-thumb{background:#431407;color:#fdba74}
+}
+
+/* Footer */
+footer{
+  text-align:center;
+  padding:2.5rem 1.5rem;
+  border-top:1px solid var(--border);
+  color:var(--text-secondary);
+  font-size:0.9rem;
+  background:var(--bg-alt);
+}
+footer p{margin-bottom:0.3rem}
+
+/* Responsive */
+@media(max-width:640px){
+  .page-header{padding:2.5rem 1.5rem 1.8rem}
+  .page-header h1{font-size:1.5rem}
+  section{padding:2.5rem 0}
+  .sc-table thead th:last-child,.sc-table tbody td:last-child{display:none}
+}
+
+/* Figures and screenshots */
+:root{--bad:#B91C1C;--good:#15803D;--soft:#DBEAFE;--line:#64748B}
+@media(prefers-color-scheme:dark){:root{--bad:#FCA5A5;--good:#86EFAC;--soft:#1E3A5F;--line:#94A3B8;--accent:#60A5FA}}
+.site-nav,.site-nav>div{flex-wrap:wrap}.site-nav a,.site-nav span{white-space:nowrap}
+figure{margin:1.2rem 0}
+figcaption{font-size:.85rem;color:var(--text-secondary);margin-top:.5rem}
+.shot img{display:block;width:100%;max-width:640px;height:auto;border:1px solid var(--border);border-radius:6px}
+.dia svg{display:block;width:100%;max-width:520px;height:auto}
+.dia text{font-family:system-ui,-apple-system,"Noto Sans JP",sans-serif;font-size:15px;fill:var(--text)}
+.dia .m{text-anchor:middle} .dia .s{font-size:13px;fill:var(--text-secondary)} .dia .b{font-weight:700}
+.dia .box{fill:var(--bg);stroke:var(--line);stroke-width:1.5} .dia .hot{fill:var(--soft);stroke:var(--accent);stroke-width:2}
+.dia .good{fill:none;stroke:var(--good);stroke-width:2.5} .dia .ln{fill:none;stroke:var(--line);stroke-width:2} .dia .ah{fill:var(--line)}
+.toc{display:flex;flex-wrap:wrap;gap:.5rem .6rem;justify-content:center;margin-top:1.4rem}
+.toc a{border:1px solid var(--border);background:var(--bg);border-radius:999px;padding:.3rem .9rem;font-size:.88rem}
+section[id],.card[id]{scroll-margin-top:4rem}
+.card p{color:var(--text-secondary);font-size:.95rem;margin-bottom:.7rem}.card p.note{font-size:.88rem;margin:.7rem 0 0}.card ol{padding-left:1.4em;color:var(--text-secondary)}.card h3:not(:first-child){margin-top:1.4rem}
+.tw{overflow-x:auto}.tab-table td:first-child{white-space:normal;min-width:8.5em}.tab-table td:nth-child(2){min-width:11em}
+</style>
+</head>
+<body>
+
+<!-- Site nav -->
+<nav class="site-nav">
+  <div class="inner">
+    <span class="brand">awase（合わせ）</span>
+    <a href="index.html">トップ</a>
+    <a href="usage.html">使い方</a>
+    <a href="layouts.html">配列</a>
+    <a href="internals.html">内部動作</a>
+    <a href="changelog.html">更新履歴</a>
+    <a href="https://github.com/cuzic/awase">GitHub</a>
+    <a href="mode-drift.en.html">English</a>
+  </div>
+</nav>
+
+<!-- Page header -->
+<div class="page-header">
+  <h1>モードずれを直す・減らす</h1>
+  <p>「あ」なのに英字が出る、英数なのにかなが出る。そんなときの戻し方と、減らし方です。</p>
+<div class="toc"><a href="#check">見分ける</a><a href="#now">今すぐ戻す</a><a href="#why">原因</a><a href="#choose">おすすめの順番</a><a href="#learn">IMEキー学習</a><a href="#mozc-readable">mozc-readable</a><a href="#keyboard">自作キーボード</a><a href="#settings">設定</a><a href="#matrix">IME 早見表</a><a href="#report">報告</a></div>
+</div>
+
+<section id="check">
+  <div class="container">
+    <h2 class="section-title">これはモードずれ？</h2>
+    <p class="section-lead">モードずれは、IME の実際の状態と、awase が思っている状態が食い違うことです。似た症状でも、原因が違うと直し方も違います。</p>
+    <div class="card"><h3>症状から見分ける</h3><figure class="dia"><svg viewBox="0 0 440 400" role="img" aria-labelledby="md1t md1d"><title id="md1t">症状からの見分け方</title><desc id="md1d">あ表示なのに英字が出る、英数なのにかなが出るのはモードずれ。「と」が「から」になるのはかな入力。特定の文字だけ出にくいのは同時打鍵の閾値。文字が一瞬出て消えるのは別の不具合。</desc><defs><marker id="md1a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="ah" d="M0,0L10,5L0,10z"/></marker></defs><text class="b" x="10" y="22">症状</text><text class="b" x="226" y="22">考えられること</text><rect class="box" x="10" y="40" width="184" height="60" rx="8"/><text class="b" x="22" y="66">「あ」なのに英字</text><text class="s" x="22" y="87">親指シフトが働かない</text><path class="ln" d="M194,70H224" marker-end="url(#md1a)"/><rect class="hot" x="226" y="40" width="204" height="60" rx="8"/><text class="b" x="238" y="66">モードずれ</text><text class="s" x="238" y="87">このページの対象</text><rect class="box" x="10" y="112" width="184" height="60" rx="8"/><text class="b" x="22" y="138">英数なのに かな</text><text class="s" x="22" y="159">asdf が「うしてけ」</text><path class="ln" d="M194,142H224" marker-end="url(#md1a)"/><rect class="hot" x="226" y="112" width="204" height="60" rx="8"/><text class="b" x="238" y="138">モードずれ</text><text class="s" x="238" y="159">このページの対象</text><rect class="box" x="10" y="184" width="184" height="60" rx="8"/><text class="b" x="22" y="210">「と」が「から」</text><text class="s" x="22" y="231">規則的に化ける</text><path class="ln" d="M194,214H224" marker-end="url(#md1a)"/><rect class="box" x="226" y="184" width="204" height="60" rx="8"/><text class="b" x="238" y="210">IME がかな入力</text><text class="s" x="238" y="231">ローマ字入力に戻す</text><rect class="box" x="10" y="256" width="184" height="60" rx="8"/><text class="b" x="22" y="282">「れ」が出にくい</text><text class="s" x="22" y="303">特定の文字だけ</text><path class="ln" d="M194,286H224" marker-end="url(#md1a)"/><rect class="box" x="226" y="256" width="204" height="60" rx="8"/><text class="b" x="238" y="282">同時打鍵の判定</text><text class="s" x="238" y="303">閾値を少し上げる</text><rect class="box" x="10" y="328" width="184" height="60" rx="8"/><text class="b" x="22" y="354">一瞬出て消える</text><text class="s" x="22" y="375">Google 日本語入力</text><path class="ln" d="M194,358H224" marker-end="url(#md1a)"/><rect class="box" x="226" y="328" width="204" height="60" rx="8"/><text class="b" x="238" y="354">文字を消す別の不具合</text><text class="s" x="238" y="375">サジェストを有効に戻す</text></svg><figcaption>下の 3 つはモードずれではありません。かな入力と同時打鍵は<a href="usage.html#faq">よくある質問</a>、一瞬出て消える症状は <a href="https://github.com/cuzic/awase/issues/951">#951</a> をご覧ください。</figcaption></figure></div>
+  </div>
+</section>
+<section id="now">
+  <div class="container">
+    <h2 class="section-title">今すぐ戻す</h2>
+    <p class="section-lead">原因を調べる前に、まず打てる状態に戻します。</p>
+    <div class="card"><h3>上から順に試す</h3><figure class="dia"><svg viewBox="0 0 440 244" role="img" aria-labelledby="md2t md2d"><title id="md2t">戻す手順</title><desc id="md2d">Ctrl+変換、だめならトレイの状態をリセット、次に再起動。</desc><defs><marker id="md2a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="ah" d="M0,0L10,5L0,10z"/></marker></defs><rect class="hot" x="10" y="8" width="420" height="60" rx="8"/><text class="b" x="22" y="34">1. Ctrl+変換</text><text class="s" x="22" y="55">IME を ON・かなにそろえる</text><path class="ln" d="M220,68V90" marker-end="url(#md2a)"/><rect class="box" x="10" y="92" width="420" height="60" rx="8"/><text class="b" x="22" y="118">2. トレイの「状態をリセット」</text><text class="s" x="22" y="139">未確定の文字は取り消されます</text><path class="ln" d="M220,152V174" marker-end="url(#md2a)"/><rect class="box" x="10" y="176" width="420" height="60" rx="8"/><text class="b" x="22" y="202">3. トレイの「再起動」</text><text class="s" x="22" y="223">awase を起動し直します</text></svg><figcaption>IME を OFF にそろえたいときは Ctrl+無変換 です。</figcaption></figure>
+<ul><li>未確定の文字があるときは、<kbd>Ctrl</kbd>+<kbd>変換</kbd> を続けて 2 回押します。1 回目は、打ちかけの文字を守るために IME へは書き込みません。</li><li>トグルのキーと違い、何度押しても同じ向きにそろいます。</li><li>この動作は v2.4.0 からです。古い版をお使いなら、先に更新してください。モードずれの修正も、版ごとに入っています（<a href="changelog.html">更新履歴</a>）。</li></ul>
+<p class="note">MS-IME と Chrome の組み合わせなど、<a href="usage.html#faq-sync">効かない場合</a>もあります。</p></div>
+  </div>
+</section>
+<section id="why">
+  <div class="container">
+    <h2 class="section-title">なぜずれるのか</h2>
+    <p class="section-lead">Windows には、ほかのアプリの IME の状態を、いつでも確実に読む方法がありません。</p>
+    <div class="card"><h3>状態の知り方は 3 通り</h3><figure class="dia"><svg viewBox="0 0 440 256" role="img" aria-labelledby="md3t md3d"><title id="md3t">状態の知り方</title><desc id="md3d">読める窓では Windows に聞く。読めない窓ではキーの効果から予測する。mozc-readable では IME 自身の値を読む。</desc><defs><marker id="md3a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="ah" d="M0,0L10,5L0,10z"/></marker></defs><text class="b" x="10" y="22">使っている環境</text><text class="b" x="226" y="22">awase の知り方</text><rect class="box" x="10" y="40" width="184" height="60" rx="8"/><text class="b" x="22" y="66">読める窓</text><text class="s" x="22" y="87">メモ帳など</text><path class="ln" d="M194,70H224" marker-end="url(#md3a)"/><rect class="box" x="226" y="40" width="204" height="60" rx="8"/><text class="b" x="238" y="66">Windows に聞く</text><text class="s" x="238" y="87">聞いた値に合わせ直す</text><rect class="box" x="10" y="112" width="184" height="60" rx="8"/><text class="b" x="22" y="138">読めない窓</text><text class="s" x="22" y="159">Chrome・Excel など</text><path class="ln" d="M194,142H224" marker-end="url(#md3a)"/><rect class="box" x="226" y="112" width="204" height="60" rx="8"/><text class="b" x="238" y="138">キーから予測する</text><text class="s" x="238" y="159">外れるとずれる</text><rect class="box" x="10" y="184" width="184" height="60" rx="8"/><text class="b" x="22" y="210">mozc-readable</text><text class="s" x="22" y="231">Chrome などでも</text><path class="ln" d="M194,214H224" marker-end="url(#md3a)"/><rect class="hot" x="226" y="184" width="204" height="60" rx="8"/><text class="b" x="238" y="210">IME 自身の値を読む</text><text class="s" x="238" y="231">その値に合わせる</text></svg><figcaption>読めるかどうかは、アプリと IME の組み合わせで変わります。仕組みは<a href="internals.html">内部動作</a>をご覧ください。</figcaption></figure>
+<p>読めない窓では「このキーを押したから、IME はこうなったはず」と予測します。IME のキー設定を変えていると、予測が外れることがあります。学習は、この予測を実際の IME に合わせる機能です。mozc-readable は、予測の代わりに IME 自身の値に合わせる方法です。</p></div>
+  </div>
+</section>
+<section id="choose">
+  <div class="container">
+    <h2 class="section-title">どこまでやればいい？</h2>
+    <p class="section-lead">ほとんどの方は、Google 日本語入力のままで十分だと思います。</p>
+    <div class="card"><h3>おすすめの順番</h3><figure class="dia"><svg viewBox="0 0 440 244" role="img" aria-labelledby="md4t md4d"><title id="md4t">おすすめの順番</title><desc id="md4d">Google 日本語入力のまま使い、ずれが繰り返すなら学習、それでも気になるなら mozc-readable を試す。</desc><defs><marker id="md4a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="ah" d="M0,0L10,5L0,10z"/></marker></defs><rect class="box" x="10" y="8" width="420" height="60" rx="8"/><text class="b" x="22" y="34">Google 日本語入力のまま使う</text><text class="s" x="22" y="55">たまのずれは Ctrl+変換 で戻す</text><path class="ln" d="M220,68V90" marker-end="url(#md4a)"/><rect class="box" x="10" y="92" width="420" height="60" rx="8"/><text class="b" x="22" y="118">繰り返すなら、IMEキー学習</text><text class="s" x="22" y="139">キー設定を変えている方は特に</text><path class="ln" d="M220,152V174" marker-end="url(#md4a)"/><rect class="hot" x="10" y="176" width="420" height="60" rx="8"/><text class="b" x="22" y="202">それでも気になるなら、mozc-readable</text><text class="s" x="22" y="223">学習は不要です</text></svg><figcaption>上の段で困らなければ、下の段へ進む必要はありません。</figcaption></figure></div>
+  </div>
+</section>
+<section id="learn">
+  <div class="container">
+    <h2 class="section-title">IMEキー学習を使う</h2>
+    <p class="section-lead">Google 日本語入力で、ずれが繰り返すときに試します。</p>
+    <div class="card"><h3>向いている方</h3><ul><li>Google 日本語入力の「キー設定」を自分で変えている。</li><li>Edge・VS Code・Excel など、決まったアプリで英数キーやかなキーに親指シフトが付いてこない。</li></ul>
+<p>英数キーに追随しなかった Google 日本語入力が、学習の後は追随したという報告があります（<a href="https://github.com/cuzic/awase/issues/946">#946</a>）。</p>
+<h3>手順</h3>
+<ol><li>使っている IME を選んだ状態で、設定画面の「IMEキー学習」タブを開きます。</li><li>「学習を開始」を押します。</li><li>終わるまで、学習ウィンドウを前面に置いたまま、キーボードに触れずに待ちます。ほかの窓へ切り替えたりキーを押したりすると、中止されます。</li><li>タブに出る結果を確かめます。「学習結果を使う」のボタンが出たら、押すと採用されます。</li></ol>
+<figure class="shot"><a href="img/settings/calibration.png"><img src="img/settings/calibration.png" width="748" height="371" loading="lazy" alt="IMEキー学習タブ"></a><figcaption>IMEキー学習タブ</figcaption></figure>
+<h3>タブの表示の読み方</h3>
+<div class="tw"><table class="tab-table"><tr><th>表示</th><th>意味と、すること</th></tr><tr><td>予測表なし（カスタムキーマップ）— 学習を推奨</td><td>キー設定を変えていて、内蔵の予測表が使えません。学習してください</td></tr><tr><td>学習後にIMEのキーマップ設定が変わりました</td><td>学習した後で IME のキー設定を変えました。もう一度学習してください</td></tr><tr><td>学習結果が内蔵表と大きく異なるため保留中</td><td>自動では採用していません。測定中に触れた覚えがあれば学習し直し、なければ「学習結果を使う」を試します</td></tr><tr><td>Microsoft IME本体は実機での精度検証待ち…</td><td>Microsoft IME の学習結果は、既定では使いません</td></tr><tr><td>今のIMEは…学習表を使えません</td><td>学習結果を使えるのは、今のところ Google 日本語入力と Microsoft IME 本体だけです（ATOK などでは使われません）。mozc-readable ではこの表示のままで構いません</td></tr></table></div>
+<p class="note">学習しても、かえって合わなくなったときは、「学習結果を使う（既定: ON）」のチェックを外すと内蔵の表に戻ります（v2.4.0 の次の版から。それより前は <code>config.toml</code> の <code>use_learned_keymap_table</code>）。</p></div>
+  </div>
+</section>
+<section id="mozc-readable">
+  <div class="container">
+    <h2 class="section-title">mozc-readable をメインの IME にする</h2>
+    <p class="section-lead">Google 日本語入力でもモードずれが気になる方に、試してみてほしい方法です。</p>
+    <div class="card"><h3>何が違うのか</h3><p><a href="https://github.com/cuzic/mozc-readable">mozc-readable</a> は、Google 日本語入力のオープンソース版 Mozc に、IME の ON/OFF と入力モードを外へ伝える変更を加えたものです。awase はその値を直接読みます。<strong>IMEキー学習は要りません。awase 側の設定も要りません。</strong></p>
+<p>Google 日本語入力でずれていた方から、替えたら同じ環境の Firefox・秀丸・Word でずれが出なくなった、という報告をいただいています（使い始めて 30 分ほどの時点。<a href="https://github.com/cuzic/awase/issues/920">#920</a>）。</p></div>
+    <div class="card"><h3>入れ方</h3><ol><li><a href="https://github.com/cuzic/mozc-readable/releases">配布ページ</a>から、最新の MSI をダウンロードして実行します。署名がないので SmartScreen の警告が出ます。ファイルの SHA-256 は、同じページの <code>SHA256SUMS.txt</code> と照合できます。</li><li>Windows の「設定」→「時刻と言語」→「言語と地域」で、日本語の「言語のオプション」を開き、「キーボードの追加」から「Mozc Readable」を選びます。一覧に出ないときは、サインアウトしてから見直します。</li><li>「設定」→「時刻と言語」→「入力」→「キーボードの詳細設定」で、「既定の入力方式の上書き」を「Mozc Readable」にします。これでメインの IME になります。</li><li><kbd>Win</kbd>+<kbd>Space</kbd> で Mozc Readable に切り替えて、ふだん使うアプリで打ってみます。</li></ol>
+<p class="note">Windows の画面の項目名は、版によって少し違うことがあります。</p></div>
+    <div class="card"><h3>先に知っておいてほしいこと</h3><ul><li>実験的なビルドです。Google とは無関係の、非公式の派生版です。</li><li>変換の辞書は Google 日本語入力と同じではありません。変換の候補が変わります。</li><li>ユーザー辞書やキー設定は引き継がれません。公式の Mozc とも別です。</li><li>値を読めるのは、mozc-readable で入力している窓だけです。ほかの IME に切り替えると、いつもの動作に戻ります。</li><li>モードずれが必ずゼロになるわけではありません。IME を OFF にした直後に古い状態を受け取り、数文字がかなになる不具合が記録に残っています（<a href="https://github.com/cuzic/awase/blob/develop/docs/known-bugs/BUG-234.md">BUG-234</a>）。</li></ul>
+<h3>元に戻すには</h3>
+<p>「既定の入力方式の上書き」を元の IME に戻すだけです。Google 日本語入力は残したままで構いません。要らなくなったら、Windows の「インストールされているアプリ」から削除できます。</p></div>
+  </div>
+</section>
+<section id="keyboard">
+  <div class="container">
+    <h2 class="section-title">自作キーボードのツールを作っている方へ</h2>
+    <p class="section-lead">mozc-readable の値は、awase 以外のプログラムからも読めます。</p>
+    <div class="card"><h3>キーボードと IME のずれも、なくせるかもしれません</h3><figure class="dia"><svg viewBox="0 0 440 244" role="img" aria-labelledby="md5t md5d"><title id="md5t">IME の状態をキーボードへ送る流れ</title><desc id="md5d">mozc-readable が共有メモリに書き、PC 側のコンパニオンツールが読み、USB の HID でキーボードへ送る。</desc><defs><marker id="md5a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="ah" d="M0,0L10,5L0,10z"/></marker></defs><rect class="hot" x="10" y="8" width="420" height="60" rx="8"/><text class="b" x="22" y="34">mozc-readable</text><text class="s" x="22" y="55">IME の状態を共有メモリに書く</text><path class="ln" d="M220,68V90" marker-end="url(#md5a)"/><rect class="box" x="10" y="92" width="420" height="60" rx="8"/><text class="b" x="22" y="118">PC 側のコンパニオンツール</text><text class="s" x="22" y="139">読んで、変わったときに送る</text><path class="ln" d="M220,152V174" marker-end="url(#md5a)"/><rect class="box" x="10" y="176" width="420" height="60" rx="8"/><text class="b" x="22" y="202">キーボード（QMK など）</text><text class="s" x="22" y="223">OLED・LED・レイヤーに反映する</text></svg><figcaption>ツールとキーボードの間は、QMK なら Raw HID が使えます。</figcaption></figure>
+<p>IME の状態に合わせてレイヤーや表示を変えるキーボードは、「キーを押した回数」から状態を推測すると、マウスでの切り替えなどでずれます。IME 自身の値を読めば、推測が要りません。たとえば次のことができます。</p>
+<ul><li>OLED に「あ」「A」を出す。LED の色で ON/OFF を示す。</li><li>IME が ON の間だけ、日本語用のレイヤーにする。</li></ul>
+<h3>資料</h3>
+<ul><li><a href="https://github.com/cuzic/mozc-readable/blob/readable/readable/docs/shared-memory.md">共有メモリの仕様</a> — 名前、並び、読み手の規約、QMK の Raw HID のスケッチ</li><li><a href="https://github.com/cuzic/mozc-readable/blob/readable/readable/docs/examples/read_ime_state.py">読み取りの最小例（Python、標準ライブラリだけ）</a></li></ul>
+<h3>作るときの注意</h3>
+<ul><li>読めないときは「不明」として扱い、「OFF」と決めつけないでください。</li><li><code>active</code> が 0 のときは、その窓で mozc-readable は使われていません。ほかの値も無視してください。</li><li>仕様書は開発中の版も含みます。配布中の版が書く項目は、<code>version</code> の値で見分けてください。</li><li>UWP の窓は、読み方が通常の窓と違います。</li></ul>
+<p class="note">Raw HID のスケッチは未検証で、Python の例も実機では動かしていません。気づいたことは <a href="https://github.com/cuzic/mozc-readable/issues">mozc-readable の issue</a> でお知らせください。</p></div>
+  </div>
+</section>
+<section id="settings">
+  <div class="container">
+    <h2 class="section-title">設定画面で見直せること</h2>
+    <p class="section-lead">IME を替えなくても、設定で減らせるずれや誤操作があります。</p>
+    <div class="card"><h3>困りごとから探す</h3><div class="tw"><table class="tab-table"><tr><th>困りごと</th><th>見る場所</th><th>すること</th></tr><tr><td>そろえるキーが押しにくい</td><td>キー設定</td><td>「IME を強制的に ON／OFF にそろえるキー」に、押しやすいキーを足す。複数登録できます</td></tr><tr><td>入力中に 2 回押すのが面倒</td><td>キー設定</td><td>「入力中に ON にそろえるキーを押したとき」を「1 回目で書き込む」にする。打ちかけの文字が確定されたり消えたりすることがあります ※</td></tr><tr><td>切り替えキーで逆に変わる</td><td>キー設定</td><td>「状態依存のキーを検出したときに警告する」を ON にする。警告から設定画面を開くと、変換=ON・無変換=OFF への置き換えも選べます</td></tr><tr><td>無変換の誤反応でモードが変わる</td><td>キー設定</td><td>「無変換キー単独タップ」を「無効にする」（既定）に戻す。無変換での候補操作などはできなくなります</td></tr><tr><td>左 Shift で勝手に半角英数になる</td><td>上級者向け設定</td><td>左 Shift 単独タップの半角英数を止める。チェックを外すか、「使わない」を選びます</td></tr><tr><td>ときどき「と」が「から」になる</td><td>上級者向け設定</td><td>「Alt+かな による IME 入力方式切替を無効化する」が ON（既定）か確かめる。予防のための設定で、なった後は IME 側でローマ字入力に戻します</td></tr><tr><td>窓を切り替えた直後の数文字が化ける</td><td>上級者向け設定</td><td>「打鍵列からの入力言語の推定」で「IME の状態が読めないウィンドウで、日本語ならひらがなにする」を選ぶ。実機での確認が済んでいない機能なので、ほかを試した後にしてください</td></tr><tr><td>特定のアプリだけ、どうしても合わない</td><td>アプリ無効化</td><td>そのアプリで awase を止める。親指シフトも使えなくなります</td></tr></table></div>
+<p class="note">※ v2.4.0 の次の版からの設定です。各タブの説明は<a href="usage.html#settings">使い方の「設定画面」</a>にあります。</p>
+<figure class="shot"><a href="img/settings/keys.png"><img src="img/settings/keys.png" width="748" height="611" loading="lazy" alt="キー設定タブ。IME を ON/OFF にそろえるキーもここで決めます"></a><figcaption>キー設定タブ。IME を ON/OFF にそろえるキーもここで決めます</figcaption></figure></div>
+    <div class="card"><h3>「入力インジケーターを読む補助」について</h3><p>上級者向け設定には、タスクバーの入力インジケーターを読む補助もあります。原因を調べるための機能に近く、画面の一部を読むため、ウイルス対策ソフトが反応することもあります。まずは上の方法を試してください。</p></div>
+  </div>
+</section>
+<section id="matrix">
+  <div class="container">
+    <h2 class="section-title">IME ごとの早見表</h2>
+    <p class="section-lead">どの対策が使えるかは、IME で違います。</p>
+    <div class="card"><h3>使える対策と、残っている問題</h3><div class="tw"><table class="tab-table"><tr><th>IME</th><th>IMEキー学習</th><th>残っている問題</th></tr><tr><td>Google 日本語入力</td><td>使えます</td><td>Windows Terminal は、そろえるキーで必ず戻る保証の対象外です。サジェストを切っていると文字が消えることがあります（<a href="https://github.com/cuzic/awase/issues/951">#951</a>）</td></tr><tr><td>Microsoft IME</td><td>測定はできますが、結果は既定では使いません</td><td>Chrome では、awase が送る IME OFF が効かないことがあります。英数キーなど、IME に直接届くキーで OFF にします</td></tr><tr><td>mozc-readable</td><td>不要です</td><td>実験的。<a href="#mozc-readable">注意点</a>をご覧ください</td></tr><tr><td>ATOK（対応 IME には含めていません）</td><td>今のところ、学習結果は使われません</td><td>Edge・VS Code・Windows の検索窓などで、英数キーやかなキーに親指シフトが付いてこない問題が残っています（<a href="https://github.com/cuzic/awase/issues/946">#946</a>）</td></tr></table></div></div>
+  </div>
+</section>
+<section id="report">
+  <div class="container">
+    <h2 class="section-title">それでも直らないとき</h2>
+    <p class="section-lead">トレイの「不具合を報告...」から送ってください。</p>
+    <div class="card"><h3>書いてあると助かること</h3><ul><li>アプリの名前（例: Chrome、Excel）と、使っている IME</li><li>ずれる直前にしたこと（窓の切り替え、押したキー、マウスでの切り替え、スリープからの復帰など）</li><li>そのときの言語バーの表示が「あ」か「A」か</li><li><kbd>Ctrl</kbd>+<kbd>変換</kbd> で戻ったかどうか</li></ul>
+<p>ずれが起きたら、<strong>なるべくすぐに</strong>報告してください。時間がたつと、その瞬間の記録が残っていないことがあります。送る内容は、送信前に確認と編集ができます。</p></div>
+  </div>
+</section>
+
+<!-- Footer -->
+<footer>
+  <p><a href="index.html">トップページ</a> | <a href="https://github.com/cuzic/awase">GitHub</a></p>
+  <p>License: MIT / Apache 2.0</p>
+  <p>Created by <a href="https://github.com/cuzic">cuzic</a></p>
+</footer>
+
+
+</body>
+</html>
