@@ -1,0 +1,90 @@
+name: mozc-direct-chrome
+
+# 1 回限りの検証(ADR-293 11節1番、one-off-verification-workflows.md の対象。結果を ADR-293/BUG-234 に書いたら撤去する)。
+# dragonflyg4 の実機で、Chrome への direct actuation の OFF が 651 回中 6 回 fork に拒否された
+# (SendCommandFailed 4・NoFocusedContext 2、すべて Chrome にフォーカスが来てから最初のキー)。
+# 本物の Chrome と Mozc Readable フォーク(exp/direct-actuation-channel)で、その条件を再現できるかを測る。
+# 道具: tools/mozc_direct_chrome_ci/(dachrome.py・run.ps1)。
+
+on:
+  push:
+    branches: [ci/mozc-direct-chrome]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: mozc-direct-chrome-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: e2e
+          save-if: false
+      - name: awase をビルド
+        shell: pwsh
+        run: |
+          cargo build -p awase-windows --bin awase
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item target\debug\awase.exe dist\
+          Copy-Item config.toml dist\
+      - uses: actions/upload-artifact@v4
+        with:
+          name: awase-dist
+          path: dist
+          retention-days: 3
+
+  measure:
+    needs: [build]
+    runs-on: windows-2025
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # 条件 A: 別の窓 → Chrome へ前面を移し、0/25/100/300/2000ms 後に OFF(各 40 回、順番はばらす)
+          - mode: switch
+            tag: a1
+            args: '--trials 40 --seed 1'
+          - mode: switch
+            tag: a2
+            args: '--trials 40 --seed 2'
+          # 条件 B: Chrome の中で入力欄の外をクリック → 3 秒 / 20 秒待つ → 入力欄をクリックして直後に OFF
+          - mode: blur
+            tag: b
+            args: '--waits 3,20 --trials 30'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: awase-dist
+          path: dist
+      - name: Mozc Readable フォークの MSI(exp/direct-actuation-channel の最新の成功した readable-build)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $run = gh run list -R cuzic/mozc-readable --workflow readable-build.yaml --branch exp/direct-actuation-channel --status success --limit 1 --json databaseId --jq '.[0].databaseId'
+          Write-Host "mozc-readable readable-build run: $run"
+          gh run download $run -R cuzic/mozc-readable -n Mozc64_x64.msi -D msi
+          Get-ChildItem msi | Out-Host
+      - name: 測る (${{ matrix.mode }} ${{ matrix.tag }})
+        shell: pwsh
+        run: ./tools/mozc_direct_chrome_ci/run.ps1 -Mode ${{ matrix.mode }} -Msi "${{ github.workspace }}\msi\Mozc64.msi" -Dist dist -OutDir out -DriveArgs '${{ matrix.args }}'
+      - name: 結果を残す
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mozc-direct-chrome-${{ matrix.tag }}
+          path: out
+          if-no-files-found: ignore
+          retention-days: 7
