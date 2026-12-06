@@ -1,6 +1,6 @@
 name: edge-gji-off
 
-# 1 回限りの検証(BUG-244、one-off-verification-workflows.md の対象。結果を BUG-244 に書いたら撤去する)。
+# 1 回限りの検証(BUG-247、one-off-verification-workflows.md の対象。結果を BUG-247 に書いたら撤去する)。
 # dragonflyg4 の実機(GJI)で、Edge で Ctrl+無変換を押しても IME が閉じないことが 30 回中 13 回あり、
 # GJI の候補窓が出ている間の OFF に集中していた。本物の Edge / Chrome と GJI で、
 # 確定後(idle)・未確定(comp)・変換候補の一覧(conv)の 3 状態から OFF を送り、閉じたかを数える。

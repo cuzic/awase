@@ -1044,6 +1044,49 @@ mod tests {
         assert_eq!(z.view().basis, "z-inherited");
     }
 
+    /// BUG-246(現状の固定。直したらこのテストの期待を反転する): IMM の読めない窓(Edge・Chrome)で、実測の事前の閉が
+    /// 一度置かれると、窓を出入りしても覆る手段が無く何時間でも残る。dragonflyg4(GJI、2026-12-05〜06)では Edge の
+    /// UI スレッドに 18:55Z に一度だけ置かれ、02:55Z に利用者がひらがなキーを押すまで 22 回の入場すべてで閉のままだった
+    /// (その間、旧 belief と FocusProbe は開)。FocusProbe は IMM 系なので読めない窓では Z に届かない。
+    #[test]
+    fn bug246_measured_prior_in_unreadable_window_survives_reentries_without_evidence() {
+        let edge_first = WindowFacts {
+            new_thread: true,
+            ..UNREADABLE
+        };
+        let mut z = ScopeBelief::with_new_thread_prior(170);
+        let (zed, edge) = (1, 2);
+        let hour = 3_600_000;
+        focus(&mut z, zed, READABLE, 0);
+        // 18:55Z: Edge へ初めて入場(スレッドは 2 時間前の 16:56Z に作られていたが、フォーカスは今が初めて)。
+        focus(&mut z, edge, edge_first, 2 * hour);
+        assert!(!z.view().open);
+        assert_eq!(z.view().basis, "z-measured-prior");
+        // 以後 8 時間、Zed と Edge を行き来する。Edge への 2 回目以降の入場は SeenBefore(new_thread=false)。
+        // Edge にいる間は FocusProbe(IMM 系、Low)が開を読むが、読めない窓なので Z へは届かない。
+        for i in 1..=21u64 {
+            let t = 2 * hour + i * (hour * 8 / 22);
+            focus(&mut z, zed, READABLE, t);
+            focus(&mut z, edge, UNREADABLE, t + 1_000);
+            z.evolve(ScopeEvent::Observed {
+                open: Some(true),
+                mode: None,
+                source: ObservationSource::FocusProbe,
+                confidence: ObservationConfidence::Low,
+                imm_family: true,
+                read_started_ms: t + 1_050,
+            });
+            assert!(
+                !z.view().open,
+                "入場 {i} 回目: 実測の事前の閉が残る(BUG-246。直したら反転する)"
+            );
+            assert_eq!(z.view().basis, "z-measured-prior");
+        }
+        // 利用者の明示操作だけが覆す。
+        explicit(&mut z, true, 10 * hour);
+        assert!(z.view().open);
+    }
+
     /// U3: InputRelay の窓(O2 の対象外)は主張なしで閉。明示操作・観測の主張はほかの窓と同じに効く。
     #[test]
     fn input_relay_window_is_closed_without_a_claim() {

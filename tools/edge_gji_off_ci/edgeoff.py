@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""1 回限りの検証(BUG-244): GJI で、Edge の入力欄で IME OFF が効かない条件を測る。
+"""1 回限りの検証(BUG-247): GJI で、Edge の入力欄で IME OFF が効かない条件を測る。
 
 dragonflyg4 の実機ログ(2026-12-05〜06、GJI)では、Edge で Ctrl+無変換(awase の GjiDirect = VK_IME_OFF)
 を押しても IME が閉じないことが 30 回中 13 回あり、GJI の候補窓が出ている間の OFF に集中していた

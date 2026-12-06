@@ -1,4 +1,4 @@
-# 1 回限りの検証(BUG-244): GJI を入れ、本物の Edge / Chrome で edgeoff.py drive を回す。
+# 1 回限りの検証(BUG-247): GJI を入れ、本物の Edge / Chrome で edgeoff.py drive を回す。
 # -Off awase のときだけ awase(既定の config.toml、ime_off = Ctrl+無変換)を起動する。
 param([Parameter(Mandatory)][ValidateSet('edge', 'chrome')][string]$Browser,
       [Parameter(Mandatory)][ValidateSet('awase', 'vkimeoff')][string]$Off,
