@@ -295,6 +295,7 @@ def cmd_selftest(_args):
 
 
 def main(argv=None):
+    sys.stdout.reconfigure(encoding="utf-8")  # 入力欄のかなをそのまま出す(CI の既定は cp1252)
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest="cmd", required=True)
     d = sub.add_parser("drive")

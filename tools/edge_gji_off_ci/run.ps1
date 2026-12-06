@@ -47,7 +47,9 @@ if ($Off -eq 'awase') {
 
 $events = Join-Path $OutDir 'events.jsonl'
 Write-Host "== drive ($Browser, $Off)"
-$argv = @("$here\edgeoff.py", 'drive', '--browser', $Browser, '--off', $Off, '--events', $events, '--work', (Join-Path $OutDir 'work'))
+# プロファイルは成果物の外に置く(ブラウザが掴んだままだと upload-artifact が EBUSY で落ちる)
+$work = Join-Path $env:RUNNER_TEMP 'edgeoff-work'
+$argv = @("$here\edgeoff.py", 'drive', '--browser', $Browser, '--off', $Off, '--events', $events, '--work', $work)
 if ($DriveArgs) { $argv += $DriveArgs.Split(' ', [StringSplitOptions]::RemoveEmptyEntries) }
 python @argv
 $driveExit = $LASTEXITCODE
@@ -57,7 +59,7 @@ if ($aw) {
   Start-Sleep -Seconds 1
   Copy-Item (Join-Path $Dist 'awase.log') (Join-Path $OutDir 'awase.log') -ErrorAction SilentlyContinue
 }
-Remove-Item -Recurse -Force (Join-Path $OutDir 'work\profile') -ErrorAction SilentlyContinue
+Get-Process msedge, chrome -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 Write-Host '== analyze'
 python "$here\edgeoff.py" analyze --events $events --summary-json (Join-Path $OutDir 'summary.json')
 if ($driveExit -ne 0) { exit $driveExit }
