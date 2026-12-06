@@ -1,0 +1,76 @@
+name: edge-gji-off
+
+# 1 回限りの検証(BUG-244、one-off-verification-workflows.md の対象。結果を BUG-244 に書いたら撤去する)。
+# dragonflyg4 の実機(GJI)で、Edge で Ctrl+無変換を押しても IME が閉じないことが 30 回中 13 回あり、
+# GJI の候補窓が出ている間の OFF に集中していた。本物の Edge / Chrome と GJI で、
+# 確定後(idle)・未確定(comp)・変換候補の一覧(conv)の 3 状態から OFF を送り、閉じたかを数える。
+# 対照: awase を通さず VK_IME_OFF を直接送る(vkimeoff)。道具: tools/edge_gji_off_ci/(edgeoff.py・run.ps1)。
+
+on:
+  push:
+    branches: [ci/edge-gji-off]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: edge-gji-off-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  selftest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 tools/edge_gji_off_ci/edgeoff.py selftest
+
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: e2e
+          save-if: false
+      - name: awase をビルド
+        shell: pwsh
+        run: |
+          cargo build -p awase-windows --bin awase
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item target\debug\awase.exe dist\
+          Copy-Item config.toml dist\
+      - uses: actions/upload-artifact@v4
+        with:
+          name: awase-dist
+          path: dist
+          retention-days: 3
+
+  measure:
+    needs: [build, selftest]
+    runs-on: windows-latest
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [edge, chrome]
+        off: [awase, vkimeoff]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: awase-dist
+          path: dist
+      - name: 測る (${{ matrix.browser }} ${{ matrix.off }})
+        shell: pwsh
+        run: ./tools/edge_gji_off_ci/run.ps1 -Browser ${{ matrix.browser }} -Off ${{ matrix.off }} -Dist dist -OutDir out -DriveArgs '--trials 20'
+      - name: 結果を残す
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: edge-gji-off-${{ matrix.browser }}-${{ matrix.off }}
+          path: out
+          if-no-files-found: ignore
+          retention-days: 7
