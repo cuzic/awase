@@ -12,6 +12,10 @@ awase とは別のプロセスで動かす(awase の本番は変えない)。窓
 - `shm_missing`: フォーカスのスレッドに共有メモリが無い(スレッドが変わったときだけ 1 回)
 - `win`: 候補窓の SHOW/HIDE(`event`=show/hide、`cls`)、前景(`foreground`)、フォーカス(`focus`)
 - `key`: IME のキーと修飾キーの Down/Up(`vk`・`up`・`injected`)
+- `ping`(schema 2): 開閉のキー(`PING_VKS`)の Down のたびに、そのときフォーカスを持つ窓へ 1.5 秒間 50ms ごとに
+  `WM_NULL` を `SendMessageTimeout` で送った応答時間(`pings`=[[起点からの ms, 応答の ms, 成否], ...])と、
+  起点での `GUITHREADINFO.flags`(メニュー・移動/サイズ変更のモーダルループ中か)。キーが IME に届かない間、
+  アプリのスレッドが止まっていたのかを見る(ADR-298、2026-12-11 の 4 件の取りこぼし)。
 
 時刻: `qpc`(QueryPerformanceCounter、共有メモリの `open_change_qpc` と同じ時計)と `utc`(GetSystemTimePreciseAsFileTime を ISO 8601 に)。
 """
@@ -49,6 +53,8 @@ assert struct.calcsize(FMT_V6) == 112
 # 記録する VK: IME のキーと修飾キーだけ(文字のキーは記録しない)。
 IME_VKS = {0x15, 0x16, 0x19, 0x1A, 0x1C, 0x1D, 0xF0, 0xF1, 0xF2, 0xF3, 0xF4, 0xF5, 0xF6}
 MODIFIER_VKS = {0x10, 0x11, 0x12, 0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5}
+PING_VKS = {0x16, 0x1A, 0xF0, 0xF2, 0xF3, 0xF4}  # VK_IME_ON・VK_IME_OFF・英数・ひらがな・半角/全角
+PING_SPAN_MS, PING_STEP_MS, PING_TIMEOUT_MS = 1500, 50, 2000
 CANDIDATE_CLASSES = {"MozcCandidateWindow", "GoogleJapaneseInputCandidateWindow"}
 
 
@@ -138,6 +144,9 @@ def run(args) -> int:  # pragma: no cover - Windows でだけ動く
                     ("State", wt.DWORD), ("Protect", wt.DWORD), ("Type", wt.DWORD)]
 
     u32.GetGUIThreadInfo.argtypes = [wt.DWORD, ctypes.POINTER(GUITHREADINFO)]
+    u32.SendMessageTimeoutW.argtypes = [wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM, wt.UINT, wt.UINT,
+                                        ctypes.POINTER(ctypes.c_size_t)]
+    u32.SendMessageTimeoutW.restype = ctypes.c_ssize_t
 
     def qpc() -> int:
         v = ctypes.c_longlong()
@@ -263,6 +272,54 @@ def run(args) -> int:  # pragma: no cover - Windows でだけ動く
         finally:
             winmm.timeEndPeriod(1)
 
+    import queue
+
+    ping_q: "queue.Queue[tuple[int, int]]" = queue.Queue()
+
+    def pinger() -> None:
+        """開閉のキーの後、フォーカスの窓のスレッドが WM_NULL に応答するまでの時間を測る(フックを待たせない)。"""
+        while not stop.is_set():
+            try:
+                trig_qpc, vk = ping_q.get(timeout=0.2)
+            except queue.Empty:
+                continue
+            fg = u32.GetForegroundWindow()
+            if not fg:
+                continue
+            fg_tid = u32.GetWindowThreadProcessId(fg, None)
+            info = GUITHREADINFO(cbSize=ctypes.sizeof(GUITHREADINFO))
+            ok_info = bool(u32.GetGUIThreadInfo(fg_tid, ctypes.byref(info)))
+            hwnd = info.hwndFocus if ok_info and info.hwndFocus else fg
+            pid = wt.DWORD()
+            tid = u32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            pings = []
+            start = qpc()
+            while not stop.is_set():
+                off = (qpc() - start) * 1000 / freq.value
+                if off > PING_SPAN_MS:
+                    break
+                t0 = qpc()
+                res = ctypes.c_size_t()
+                ok = u32.SendMessageTimeoutW(hwnd, 0, 0, 0, 0x0002, PING_TIMEOUT_MS, ctypes.byref(res))  # WM_NULL, SMTO_ABORTIFHUNG
+                lat = (qpc() - t0) * 1000 / freq.value
+                pings.append([round(off, 1), round(lat, 2), bool(ok)])
+                rest = PING_STEP_MS - lat
+                if rest > 0:
+                    time.sleep(rest / 1000)
+            # 測っている間に来た起点はまとめる(同じ窓の同じ間を測っているので)。
+            merged = 0
+            while True:
+                try:
+                    ping_q.get_nowait()
+                    merged += 1
+                except queue.Empty:
+                    break
+            emit({"kind": "ping", "trigger_vk": vk, "trigger_qpc": trig_qpc, "start_qpc": start, "tid": tid,
+                  "pid": pid.value, "proc": proc_name(pid.value), "cls": class_of(hwnd),
+                  "gui_flags": info.flags if ok_info else None,
+                  "has_capture": bool(ok_info and info.hwndCapture), "has_menu_owner": bool(ok_info and info.hwndMenuOwner),
+                  "merged": merged, "pings": pings})
+
     # ---- フック(メインスレッドのメッセージループで受ける) ----
     WINEVENTPROC = ctypes.WINFUNCTYPE(None, wt.HANDLE, wt.DWORD, wt.HWND, wt.LONG, wt.LONG, wt.DWORD, wt.DWORD)
     LLPROC = ctypes.WINFUNCTYPE(ctypes.c_ssize_t, ctypes.c_int, wt.WPARAM, wt.LPARAM)
@@ -294,6 +351,8 @@ def run(args) -> int:  # pragma: no cover - Windows でだけ動く
                 up = wparam in (0x0101, 0x0105)  # WM_KEYUP / WM_SYSKEYUP
                 emit({"kind": "key", "vk": k.vkCode, "up": up, "injected": bool(k.flags & 0x10),
                       "extended": bool(k.flags & 0x01)})
+                if not up and k.vkCode in PING_VKS:
+                    ping_q.put((qpc(), k.vkCode))
         return u32.CallNextHookEx(None, code, wparam, lparam)
 
     winevent_cb = WINEVENTPROC(on_winevent)
@@ -306,9 +365,11 @@ def run(args) -> int:  # pragma: no cover - Windows でだけ動く
     kb_hook = u32.SetWindowsHookExW(13, key_cb, k32.GetModuleHandleW(None), 0)  # WH_KEYBOARD_LL
 
     emit({"kind": "header", "qpc_freq": freq.value, "pid": os.getpid(), "hooks_ok": all(hooks) and bool(kb_hook),
-          "period_ms": args.period_ms, "schema": 1})
+          "period_ms": args.period_ms, "schema": 2})
     t = threading.Thread(target=poller, daemon=True)
     t.start()
+    tp = threading.Thread(target=pinger, daemon=True)
+    tp.start()
     print(f"recorder: writing {args.out} (Ctrl+C to stop)", file=sys.stderr)
     msg = wt.MSG()
     end = time.monotonic() + args.duration if args.duration else None
@@ -323,6 +384,7 @@ def run(args) -> int:  # pragma: no cover - Windows でだけ動く
         pass
     stop.set()
     t.join(1)
+    tp.join(PING_SPAN_MS / 1000 + 2.5)
     for h in hooks:
         if h:
             u32.UnhookWinEvent(h)
