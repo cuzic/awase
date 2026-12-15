@@ -269,9 +269,13 @@ pub const fn mode_key_follow_admits_modifiers(shift: bool) -> bool {
 /// OS の自動リピート（`was_down`）の KeyDown は追随の対象にしない。最初の押下で既に通過マークと読み直しを
 /// 立てており、リピートごとに再 arm すると（約 33ms 間隔、F13〜F24 の PTT・マクロキーの長押し等）
 /// 20ms 後の読み直しが予約され続け、`desired_open` の揃えと打鍵中の除外もすり抜ける（ADR-247 の追補）。
+///
+/// 例外は JIS のモードキー（`VK_DBE_*` の 0xF0〜0xF4）。英数キーは 0xF0 の Up が届かない（Up が 0xF2 で来るか、
+/// 来ない）ため、`was_down` の Down は 2 回目の押下でもありうる（BUG-246、間隔 156ms の「リピート」= OS の最短の
+/// 初期遅延 250ms 未満が実測にある）。GJI の英数はその Down でもトグルするので、追随しないと belief と逆になる。
 #[must_use]
-pub const fn mode_key_follow_admits_repeat(was_down: bool) -> bool {
-    !was_down
+pub const fn mode_key_follow_admits_repeat(was_down: bool, vk: u16) -> bool {
+    !was_down || matches!(vk, 0xF0..=0xF4)
 }
 
 /// 通過マークの窓が切れるまでの残り時間(ms)。窓が切れていれば`None`。
@@ -485,8 +489,23 @@ mod tests {
     #[test]
     fn mode_key_follow_skips_auto_repeat() {
         // 最初の押下（was_down=false）は追随する。長押しのリピート（was_down=true）は再 arm しない。
-        assert!(mode_key_follow_admits_repeat(false));
-        assert!(!mode_key_follow_admits_repeat(true));
+        // F13（PTT 等）・変換は ADR-247 の追補どおり。
+        for vk in [0x7C, 0x87, 0x1C, 0x1D, 0x19] {
+            assert!(mode_key_follow_admits_repeat(false, vk));
+            assert!(!mode_key_follow_admits_repeat(true, vk), "vk=0x{vk:02X}");
+        }
+    }
+
+    /// BUG-246: 英数（0xF0）は Up が 0xF0 で届かず、2 回目の押下が `was_down` になる。JIS のモードキー 0xF0〜0xF4 は
+    /// `was_down` でも追随する（GJI はその Down でもトグルする）。範囲の外（0xEF・0xF5）は従来どおり除外する。
+    #[test]
+    fn mode_key_follow_admits_dbe_mode_key_repeat() {
+        for vk in 0xF0..=0xF4 {
+            assert!(mode_key_follow_admits_repeat(true, vk), "vk=0x{vk:02X}");
+            assert!(mode_key_follow_admits_repeat(false, vk));
+        }
+        assert!(!mode_key_follow_admits_repeat(true, 0xEF));
+        assert!(!mode_key_follow_admits_repeat(true, 0xF5));
     }
 
     #[test]
