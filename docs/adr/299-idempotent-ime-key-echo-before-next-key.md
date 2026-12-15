@@ -8,12 +8,13 @@ summary: |-
   でも起きる)。原因は未特定(アプリのスレッド・TSF・awase の送り方のどれか)。
   VK_IME_OFF は向きを指定するキー(べき等)なので、明示の押下で送った後、次の打鍵を処理する直前に 1 回だけもう一度送る。
   4 回とも利用者が次に打った文字は IME に届いていたので、その直前が再送の時機になる。共有メモリの無い GJI でも効き、確認を
-  要らない。round1(T1〜T17)で、時機を保持の後の配送の 1 か所にし、第 1 段を閉じる向きだけにした。round2(U1〜U13)で、
-  再送を `ActuationOrder` として同期の合流点 `apply_sync` に通し(生の書き込み口を増やさない)、executor のキューが空のときだけ
-  その場で送り、空でなければ打鍵を保持してから送る形にした(打鍵の処理の中にキューを通らない同期の送信があるため)。予約の
-  取り消しは単調な数 `probe_actuation_fence` と belief の向きで判定し、時機の打鍵が絶対キーの明示の押下なら再送しない。
+  要らない。round1(T1〜T17)で第 1 段を閉じる向きだけにし、round2(U1〜U13)で再送を `ActuationOrder` として同期の
+  合流点 `apply_sync` に通す形にした。round3(V1〜V14)で、判定の位置を `kp_run_inner` の shadow の段の直前へ移し(役割と
+  ctx がそろう)、出力が空ならその場で、空でなければ executor のキューの末尾に積んで送る形にした(保持はしない)。再送の
+  view は `applied` を見ない `None`、授権は押下の授権(`issue_echo`)。予約の取り消しは単調な数 `probe_actuation_fence`・
+  belief の向き・チェーンで判定し、時機の打鍵が絶対の明示の押下なら再送しない。
 status: |-
-  提案(2026-12-13、round2 反映済み・round3 のレビュー前)。所有者が方針(べき等なキーを念のためもう一度送る。送る時機は
+  提案(2026-12-15、round3 反映済み・round4 のレビュー前)。所有者が方針(べき等なキーを念のためもう一度送る。送る時機は
   次の打鍵の直前)を承認。実装前。
 related_adr:
   - "ADR-298"
@@ -73,6 +74,14 @@ awase.log の突き合わせで調べ続ける。この ADR は原因を待た�
   なりうるため)、送った時刻、**立てた時点の `probe_actuation_fence::current()`**(決定4、U3)、送信の前に読んだ送り先の
   Mozc の `key_seq`(読めるときだけ。決定4、U7)。
 - 予約は常に 1 件。新しい予約は古い予約を置き換える。
+- **予約の置き場所と、事実を集める殻**(V9): 予約は純粋な状態 `state/ime_key_echo.rs::ImeKeyEchoState` として
+  `ImeStateHub` に持つ(executor が持つのは `ImeStateHub` だけ、`platform_state.rs:1991-1994`)。核の `dispatch_set_open`
+  は OS を読まない(`sync_actuation.rs:19-22`)ので、送り先の `(tid, pid)`・focus 世代・送信の前の Mozc の `key_seq` は、
+  殻が送信の前に読んで渡す:
+  - Engine の `SetOpen`: `executor.rs::dispatch_ime_set_open` が `dispatch_set_open` を呼ぶ前に読み、`SetOpenRequest`
+    (`sync_actuation.rs:272`)に載せる。読むのは閉じる向きで、`mozc_target` があるときだけ(共有メモリの読みは閉じる押下
+    1 回につき 1 回)。
+  - shadow の同期経路: `kp_shadow_actuate` が `ImeController::apply` を呼ぶ前に読む。
 - drift correction(押下に由来しない書き込み)では立てない。
 
 第 1 段で対象にしないもの:
@@ -93,76 +102,94 @@ awase.log の突き合わせで調べ続ける。この ADR は原因を待た�
 
 ### 決定2: 再送の時機と送り方
 
-#### 判定の位置
+#### 判定の位置(V5・V11)
 
-`runtime/message_handlers.rs::deliver_key_event` の中で、**`hold_on_delivery`(focus_switch_hold・resume_hold・
-key_effect_open_hold)の直後、`[[keymap]]` のラッチ・`Nested` の素通し・NonText の素通し・`[[keymap]]`
-(`consume_keymap_match`)・`[[post_bypass]]` の早期 return より前**(U9)。判定は打鍵の処理の前に 1 回だけ行い、その時点で
-生きている予約だけを見る。同じ打鍵の処理の中で立った予約は、この打鍵の判定には現れない(位置で決まる。規則は要らない)。
-保持からの再生(`INPUT_DEFER.replay_later`)も `deliver_key_event` を通るので、同じ判定を通る。`kp_run_inner` の中の保持
-(`resume_hold_on_key`・`key_effect_open_hold_on_key`・`kp_stage_half_width_return`、`key_pipeline.rs:101-118`)は判定の
-位置より後にあり、再送の後に打鍵を保持する。順序は崩れない。
+`runtime/key_pipeline.rs::kp_run_inner` の中、**`engine_owns_open_key` を評価し直した直後、`kp_stage_shadow_ime_toggle`
+の直前**(`key_pipeline.rs:124-125`)。判定は打鍵ごとに 1 回で、その時点で生きている予約だけを見る。
 
-#### 送り方(U1・U2)
+- この位置では、打鍵の役割(`enrich_key_role`、`:66`。ラッチを進めるのでここより前では呼べない)・ctx(ctx を変えうる段
+  `lang_check_apply`・`kp_stage_half_width_return`・`kp_stage_idle_conv_check` の後)・`engine_owns_open_key` がそろう。
+  役割での判定(下の「予約を捨てる打鍵」)はここでしかできない。
+- `deliver_key_event` の早期 return(`[[keymap]]` のラッチと `consume_keymap_match`・`Nested`・NonText・`[[post_bypass]]`、
+  `message_handlers.rs:184-227`)と、`kp_run_inner` の中の保持(`resume_hold_on_key`・`key_effect_open_hold_on_key`・
+  `kp_stage_half_width_return`)で終わる打鍵は、判定を通らない。予約は残る(下の「予約を残す打鍵」)。round2 で未決だった
+  「keymap の照合を判定の前に行う」は要らなくなる。保持から再生された打鍵は、再生のときに判定を通る。
+- この位置より前の同期の送信は、`kp_stage_half_width_return` の復元(窓に戻った直後。予約はフォーカスの変化で既に捨てている)
+  と、Phase A の ime-off-rescue の発火(Effect をキューに積むだけ)だけ。
+- 同じ打鍵の処理の中で立った予約は、この打鍵の判定には現れない(位置で決まる)。
 
-打鍵の処理の中には、executor のキューを通らずに**同期で送る口**がある。打鍵の効果がすべてキューを通る、という round1 の
-前提は誤りだった:
+#### 送り方(V3・V4、保持はしない)
 
-| 同期の送信 | 場所 |
-| --- | --- |
-| shadow toggle の書き込み | `key_pipeline.rs:1540`(`ImeController::apply`) |
-| `[[keymap]]` の送信 | `message_handlers.rs:326`(`send_keymap_target`) |
-| かなへの復元 | `kp_restore_kana_from_half_width`(`ime.rs:1676`) |
-| shift-conv-guard の `VK_DBE_HIRAGANA` | `key_pipeline.rs:3179` |
-| composition の取り消し | `cancel_composition` |
+round2 の「キューが空でなければ打鍵を保持する」形はやめる(V3。解放の窓口が成り立たず、後続の打鍵が保持を追い越す)。
+新しい保持は足さない。
 
-そこで、再送は**判定の位置で、打鍵の処理より前に、同期で**送る。上の同期の送信はすべて打鍵の処理の中で起きるので、
-再送より後になる。ただし、executor のキュー(または guard slot)に**先行の出力が残っている**ときにその場で送ると、
-それらを追い越す。手順:
+1. **出力が空**なら、判定の位置でその場で(同期に)再送し、続けて打鍵を通常どおり処理する。「空」は次のすべて(V4):
+   `!executor.has_pending()`(キューと guard slot、`executor.rs:269`)、`!platform.has_pending_tsf_work()`
+   (`platform.rs:369`、probe・recovery の進行中)、`pending_deferred_len() == 0`(`output/mod.rs:1076`、退避中の VK)、
+   `OUTPUT_GATE` が無効。純粋な関数 `is_output_quiescent` で固定する。
+2. **空でなければ**、再送を executor のキューの**末尾に Effect として積む**(executor のキューの要素は根の `awase` の `Effect` なので、核に `ImeEffect` の variant を足すか、殻の
+   キューを別に持つかは実装で決める。layer-boundaries.md を確かめる。未決)。時機の打鍵の出力は
+   その後に積まれるので、再送が先に出る。実行の時点(`drain_deferred`、`handle_wm_execute_effects`・`TIMER_OUTPUT_GUARD`)
+   で決定4 を確かめ直し、外れていれば送らずに予約を消す(ログを出す)。
+   - このとき、**時機の打鍵がトグルの IME キーなら、積まずに予約を捨てる**。トグルのキーは打鍵の処理の中で同期に書く
+     (shadow toggle、`key_pipeline.rs:1540`)ので、キューの再送がその後に閉じて意図と逆になる(U1 の逆転)。
+   - 他の同期の送信と重ならないこと: `[[keymap]]` の送信は判定を通らない。かなへの復元は判定の位置より前。
+     `cancel_composition` は閉の窓では composition が無い。shift-conv-guard の `VK_DBE_HIRAGANA`(`key_pipeline.rs:3179`)
+     は Shift+変換の打鍵で、belief が閉の窓では出ない見込み。実装で表に入れて確かめる。
 
-1. executor のキューと guard slot が空なら、その場で再送し、続けて打鍵を通常どおり処理する。
-2. 空でなければ、打鍵を保持し(既存の保持と同じ `INPUT_DEFER.replay_later` の 1 か所)、予約を「発行済み」にする。
-   キューが空になったら(`handle_wm_drain_output_queue` の末尾)、決定4 の条件を確かめ直してから再送し、保持した打鍵を
-   再生する。確かめ直して外れていれば、再送せずに再生だけする(ログを出す)。保持の上限・期限・フォーカス変化・panic・
-   設定の再読み込みでの解放は、既存の保持と同じ窓口で扱う(fix-requires-evidence.md の defer/replay の行に足す)。
+#### 再送の書き込み(V1・V2・V7・V8・V10)
 
-再送の書き込みは、**`ActuationOrder` を発行して同期の合流点 `state/sync_actuation.rs::apply_sync` を通す**(U2 の (a))。
-- `press=None`(押下の書き込みではない。`PressLedger` は使わない。決定6)。授権は、予約の元の押下が記録した明示の意図
-  (`WarrantBasis::ExplicitUserIntent`、IntentStore の行)。行が既に無い(上書き・期限切れ)なら、再送せずに予約を消す。授権を order にどう渡すか(warrant の配線)は、まだコードで確かめていない。実装の前に確かめ、合わなければこの節を直す。
-- order の由来(`ActuationOrder::origin()` の `EventOrigin`、`state/actuation_chain.rs:391`)に再送の区別を足し、journal・
-  `ActuationDecisionRecord` に残す。
-- チェーンは **GjiDirect だけ**に絞る(他の機構へフォールスルーしない)。
-- `apply_sync` の gate(InputRelay の `NotOwned`)・warrant・journal の記録がそのまま揃う。生の書き込み口(`apply_mechanism`
-  の呼び出し元)は増えない(`architecture_guard.rs:3168-3190`・ADR-089 §2.3 の固定を守る)。
-- `apply_sync` の呼び出し元は 1 つ増える。`sync_confluence_entries_are_pinned_for_adr241` と
-  `lints/actuation_call_guard` の `RESTRICTED_CALLS` の許可リストを更新し、「再送の起案は 1 か所」を固定する。
-- 送れたら、`tsf/ime_mode_fsm.rs::on_set_open_applied(false)` 相当の**送信時刻の記録だけ**を行う(U11。Chrome で再送が
-  起こす FocusChange を、送信の後 100 ms の区別に入れるため)。belief・`applied` には触れない(押下の書き込みで既に閉)。
-  composition の cold 化(`platform.rs:1106-1115` の `ColdReason::SetOpenFalse`)は、押下の書き込みで既に行っているので
-  繰り返さない。
-- 再送したら予約を消す(再送は 1 回だけ)。送れなかった(`UnsafeToToggle` など)ときも予約を消し、ログを残す。
+再送は `ActuationOrder` を発行して、殻の `ImeController::apply` から同期の合流点 `state/sync_actuation.rs::apply_sync`
+を通す。生の書き込み口(`apply_mechanism` の呼び出し元)は増えない(`architecture_guard.rs:3168-3190`・ADR-089 §2.3)。
+`apply_sync(` の呼び出し元の数も変わらない(`ImeController::apply` の中で呼ぶ)。
+
+- **view は `build_ime_control_view(None)`**(V1)。drift correction(`ime_refresh.rs:1420`)と同じ。押下の書き込みで
+  `applied` は閉なので、`applied` をそのまま渡すと GjiDirect は already-matched(`ime_actuation_decision.rs:248-254`・
+  `379-388`)で何も送らない。outcome が `AlreadyMatched` だったら「送っていない」としてログに区別して出す。
+- **授権は押下の授権**(V2)。専用のコンストラクタ `ActuationOrder::issue_echo` を足し、`issue_press_warrant`
+  (`open_warrant.rs:150`、`WarrantBasis::ExplicitPress`)で授権する。`issue` の `issue_open_warrant` は、
+  `is_japanese_ime` が偽・`current_focus` が `None`・開の観測が残っている、のどれかで棄却する(ADR-208 の S-2・S-4)。
+  取りこぼしの直後は、ちょうどそういう状態になりうる。Step 0(安全弁)は押下と同じく先に効かせる。`press` は `None` の
+  ままで、`PressLedger` は使わない(決定6)。`issue_echo` を呼ぶ場所は 1 か所(判定と Effect の実行が共有する関数)に固定する。
+- **由来は `EventSource::SelfActuated { strategy: "ime_key_echo" }`**(V10)。`EventOrigin` に新しい variant は足さない。
+- **チェーンは絞らない**(V8)。予約が立つのは同期の GjiDirect が Applied のときだけで、そのときのチェーンは既に
+  GjiDirect だけ(`imm_cross_is_first_applicable` が偽、`sync_actuation.rs:68-77`・`app_ime_policy.rs:121-136`)。
+  代わりに、送る時点で `decide_chain(inputs) == [GjiDirect]` でなければ予約を捨てる(決定4)。
+- **完了の扱い**(V7): journal に `ActuationDecision`(`caller = ime_key_echo`)を書く。`on_ime_apply_complete` は
+  呼ばない(`applied`・belief を書かない。押下の書き込みで既に閉)。guard で固定する。
+- **`apply_mechanism` の中の副作用**(V7)。どれも受け入れる:
+  - `note_own_send`(`ime_controller.rs:122-126`): ADR-293 の自分の送信の保留が、再送から最大 2000 ms 延びる。向きは
+    閉で押下と同じなので、保留の意味は変わらない(決定5)。
+  - `note_ime_actuation_send`(`ime.rs:172`): ADR-292 D1b/G3 の settle の起点が再送の時刻になる。settle の間の判断が
+    最大 1 回ぶん遅れる。
+  - `reset_candidate_was_seen`(`ime_controller.rs:128-147`): ADR-171 の desync の証拠(候補が見えた)を消費する。
+    その証拠は「IME が実は開」を示すので、閉を送った後に消費するのは押下の書き込みと同じ扱い。
+- 送れたら、`tsf/ime_mode_fsm.rs::on_set_open_applied(false)` 相当の**送信時刻の記録だけ**を行う(U11)。composition の
+  cold 化は押下の書き込みで済んでいるので繰り返さない。
+- 再送したら予約を消す(1 回だけ)。送れなかった(`UnsafeToToggle` など)ときも消し、ログを残す。
 
 #### 時機にする打鍵
 
-- 物理の、リピートでない KeyDown のうち、**IME 以外のキー**と、**トグルの IME キー**(半角/全角・漢字・Alt+` など、
-  役割がトグルのもの)。トグルのキーは再送で閉じた後に届くので、意図どおりに開く(T2)。
-- 親指キー(無変換・変換)を Engine が親指シフトとして消費する打鍵(Engine 非活性の閉の窓でも、素通しの文字として届く)。
+- 物理の、リピートでない KeyDown のうち、**IME の役割の無いキー**(文字・記号・Enter など)。
+- **トグルの役割の IME キー**(半角/全角・漢字・Alt+` など)。再送で閉じた後にトグルが届くので、意図どおりに開く(T2)。
+  ただし出力が空でないときは、上のとおり予約を捨てる。
+- **開閉の役割の無い親指キー**(V6)。閉の窓では Engine が非活性なので、親指シフトにはならず、生の無変換・変換として素通しになる。
 - Shift だけを押したままの打鍵。
 
-#### 時機にせず、予約を捨てる打鍵(U10)
+#### 時機にせず、予約を捨てる打鍵(U10・V6)
 
-- **時機の打鍵自身が、絶対キーで書く明示の押下**(Engine の `matches_ime_*` に当たるコンボ、`key_shadow_action` が絶対の
-  開閉・モードを返すキー。ひらがな・英数・Ctrl+変換など)。押下の書き込みが IME の向きを決めるので、再送は要らない。
-  送ると 1 打鍵に逆向きの書き込みが 2 つ重なる(ADR-208 の「1 押下 1 書き込み」に反する)。判定は VK ではなく役割で行う。
+- **時機の打鍵自身が、絶対の開閉・モードを書く明示の押下**。判定の位置でそろう役割で決める: `key_shadow_action` が絶対の
+  開閉・モードを返すキー(ひらがな・英数など)、`engine_owns_open_key` が真でコンボが絶対の `matches_ime_*` に当たるキー
+  (Ctrl+変換など)、**開閉の役割を持つ親指キー**(Engine 非活性のとき、Down の時点で `thumb_open_role_action` が絶対の
+  `SetOpen` を出す。`engine.rs:995-1018`、ADR-206)。押下の書き込みが IME の向きを決めるので、再送は要らない。
 
 #### 時機にせず、予約を残す打鍵
 
+- 判定の位置に来ない打鍵(`[[keymap]]`・`[[post_bypass]]`・`Nested`・NonText・保持された打鍵)。
 - 修飾キー(Ctrl・Shift・Alt・Win)そのものの Down。明示の押下の後始末(Ctrl↑ の送り直しなど)がすぐ来るため。
 - Ctrl・Alt・Win のどれかを押したままの打鍵(T11)。Win を押している間は `send_ime_mode_key` が送れない
   (`ime.rs:141-146`)。Alt は解放せずに送られる(`ime.rs:149-151`)。ショートカットは composition に入らない。
-- `[[keymap]]` に一致する打鍵(U1 の (b) の考え。判定の位置は keymap の照合より前なので、照合の結果を先に知る必要がある。
-  照合だけを判定の前に行い、一致したら予約を残して通常どおり keymap へ渡す)。
-- 外部のプロセスが注入した打鍵(T17)。第 1 段は物理の打鍵だけ。スクリーンキーボード・音声入力は第 2 段で検討する。
+- 外部のプロセスが注入した打鍵(T17)。第 1 段は物理の打鍵だけ。
 
 ### 決定3: 予約の有効期限
 
@@ -173,13 +200,17 @@ key_effect_open_hold)の直後、`[[keymap]]` のラッチ・`Nested` の素通�
 
 ### 決定4: 予約を取り消すとき
 
-判定の時点(決定2 の位置)と、保持した場合の実行の時点(キューが空になった後)の**両方で**確かめる(U8)。どれかに当たれば、
+判定の時点(決定2 の位置)と、キューに積んだ場合の実行の時点(`drain_deferred`)の**両方で**確かめる(U8)。どれかに当たれば、
 再送せずに予約を消し、ログを出す。
 
 - **awase 自身が、予約を立てた後に別の開閉の送信をした**(T6・U3)。予約が持つ `probe_actuation_fence` の値と今の値を
   比べ、違えば捨てる。この数は `send_input_safe` と `imm::send_ime_control` の物理の境界で、IME の actuation の印のある
   送信ごとに 1 進む単調な数で(`probe_actuation_fence.rs:156`)、`GetTickCount64` の打刻(分解能 約 15.6 ms)と違って
   同じ目盛りの中の送信も区別できる。再送自身は、送る直前に値を確かめ、送った後の値で予約を消す。
+  進む範囲(V12): `send_input_safe` の `IME_KANJI_MARKER` の入力と `TSF_MARKER` の VK_IME_ON/OFF(`win32.rs:222-239,
+  366-372`)、`IMC_GET*` 以外の `WM_IME_CONTROL`(`imm.rs:233-236`)。ローマ字の出力・reinject・F2 の warmup では進まない。
+  `IME_KANJI_MARKER` は開閉のほか VK_DBE_* のモードキー(かなへの復元・半角英数のトグル・回復キー)でも付くので、それらの
+  送信の後も捨てる(安全側)。予約に入れる値は、押下の送信が終わった後(`apply_sync` から戻った後)に読む。
   既知の穴: shift-conv-guard の `VK_DBE_HIRAGANA`(`TSF_MARKER`、`key_pipeline.rs:3179`)はこの数を進めない。実装で
   数える側に足すか、穴として残すかを決める。
 - **belief の向きが予約と違う**(U6)。`effective_open`(または `desired_open`)が開なら捨てる。送信を伴わずに belief が
@@ -191,6 +222,8 @@ key_effect_open_hold)の直後、`[[keymap]]` のラッチ・`Nested` の素通�
 - 新しい明示の押下(押下 ID が違う)。その押下の決定1 で予約が置き換わるか、開く向きなら消える。
 - 前面窓・フォーカスのスレッドが送り先と違う。同じスレッドの中でのフォーカスの移動(focus 世代の変化)も含む(T13)。
 - 期限切れ。
+- **送る時点のチェーンが GjiDirect だけでない**(V8)。`decide_chain(inputs) != [GjiDirect]`(ImmCross が使えるようになった・
+  プロファイルが変わった)なら捨てる。
 - `WM_PANIC_RESET`・設定の再読み込み・トレイの「状態をリセット」・トレイの再起動。
 - **送り先の Mozc の共有メモリで、届いて閉じたと確かめられた**(U7)。予約が持つ `key_seq`(送信の前に読んだもの)より
   進み、**かつ同じ読みで `tsf_open` が閉**。`key_seq` だけでは、VK_IME_OFF だけが落ちて前後の Ctrl が届いた場合を区別
@@ -223,7 +256,8 @@ VK_IME_OFF(絶対キー)に限り、明示の押下の書き込みが Applied �
 再送は `press=None` の order で、`PressLedger` の予約は取らない。**
 
 - 時機の打鍵自身が絶対キーの明示の押下なら、再送せずに予約を捨てる(決定2、U10)。このため、1 打鍵の処理で「再送」と
-  「押下の書き込み」が両方出るのは、時機の打鍵が**トグルのキー**の明示の押下のときだけ。このとき再送(閉)→ トグル
+  「押下の書き込み」が両方出るのは、時機の打鍵が**トグルのキー**の明示の押下で、出力が空のとき(その場で再送する)だけ。
+  出力が空でなければ予約を捨てる(決定2)。このとき再送(閉)→ トグル
   (belief 閉からの開)の順で、結果は利用者の意図(開)と一致し、トグルの 2 回以内の収束(INV-L2)は再送が無いときと同じ。
 - 全列挙テスト(`state/explicit_press.rs`)のオラクルは押下 1 つの `Delivery` を見るので、再送を含まない。INV-L1(1 押下の
   配送は物理か awase の書き込みのちょうど一方)と INV-L2(絶対キーは 1 回で収束)は、再送が無くても成り立つ形のまま残る。
@@ -232,8 +266,9 @@ VK_IME_OFF(絶対キー)に限り、明示の押下の書き込みが Applied �
 
 ### 決定7: ログ
 
-再送・取り消し・保持のたびに `[ime-echo]` の行を出す: 向き、押下 ID、送ってからの経過 ms、時機のキーの種類(トグルの IME
-キーか、親指キーか、文字か)、その場で送ったか保持したか、取り消しの理由、`probe_actuation_fence` の値。ADR-298 の記録係と
+再送・取り消し・キューへの積み込みのたびに `[ime-echo]` の行を出す: 向き、押下 ID、送ってからの経過 ms、時機のキーの種類(トグルの IME
+キーか、親指キーか、文字か)、その場で送ったかキューに積んだか、outcome(`AlreadyMatched` は「送っていない」と区別する、V1)、取り消しの理由、
+`probe_actuation_fence` の値。ADR-298 の記録係と
 突き合わせ、再送が実際に閉じた回と、再送の後 2 秒以内に利用者が逆向きに直した回(誤った再送の疑い)を数える。
 
 ## 却下した案
@@ -251,6 +286,14 @@ VK_IME_OFF(絶対キー)に限り、明示の押下の書き込みが Applied �
   `Actuation` のアフィン性(INV-41)も通らない(U2、ADR-089 §2.3)。
 - **取り消しを `note_ime_actuation_send` などの時刻の打刻で判定する(round1 の決定4)。** 受け身の時刻の値で、分解能が
   約 15.6 ms。予約を立てた送信と、同じ目盛りの中の別の送信を区別できない(U3)。
+- **出力が空でなければ打鍵を保持し、空になってから再送・再生する(round2 の決定2 の手順 2)。** 解放の窓口
+  (`handle_wm_drain_output_queue`)は executor のキューではなく `INPUT_DEFER` を流す。`replay_later` は積んだ直後に再生を
+  予約するので、保持中に届いた後続の打鍵が追い越す。第 4 の保持の状態機械と解放の全窓口が要る(V3)。キューの末尾に
+  積む形で順序は足りる。
+- **再送の判定を `deliver_key_event` の先頭(`hold_on_delivery` の直後)で行う(round2)。** その位置では役割も ctx も
+  まだ決まらない(V5)。
+- **再送を `issue`(押下でない授権)で起案し、`applied` のままの view で送る(round2)。** already-matched で送られず(V1)、
+  取りこぼしの直後に授権が棄却されうる(V2)。
 - **herdr(GPUI)側を直す。** 原因が herdr にあると分かれば別に直す。chrome でも 1 回起きているので、それだけでは足りない。
 
 ## 測ること
@@ -263,7 +306,9 @@ VK_IME_OFF(絶対キー)に限り、明示の押下の書き込みが Applied �
 - べき等の確認(T14): 閉の IME に VK_IME_OFF を送ったとき、IME の状態も、アプリが受け取るものも変わらないこと。GJI と
   Mozc Readable で、herdr・Edge・chrome・VS Code・Windows Terminal・メモ帳、Windows Terminal の中の vim・tmux
   (win32-input-mode)。Ctrl・Shift を押したまま時機を迎えた場合(`send_ime_mode_key` が解放と復元を前後に付ける)も。
-- 判定の位置で executor のキューが空でない割合(決定2 の手順 2 がどれだけ起きるか)。
+- 判定の位置で出力が空でない割合(決定2 の `is_output_quiescent` の定義で。手順 2 がどれだけ起きるか)。
+- ime-off-rescue(`key_pipeline.rs:209-221`)を経て遅れて発火した閉じる押下の割合(V13)。この押下は、次の Ctrl↑ 以外の
+  打鍵の Phase A で発火し、その打鍵が文字なら同じ処理の中で届くので、再送の時機が来ない。第 1 段の範囲外とする。
 
 実装の後:
 - ADR-298 の記録係で、Ctrl+無変換の後に閉じなかった回が、再送で閉じたかを数える(決定7 のログと突き合わせる)。
@@ -272,22 +317,27 @@ VK_IME_OFF(絶対キー)に限り、明示の押下の書き込みが Applied �
 
 ## 実装の範囲とテスト
 
-再発ファミリー(fix-requires-evidence.md)の「IME actuation 合流点」「defer/replay キューの解放条件」「キー選択」に触れる。
+再発ファミリー(fix-requires-evidence.md)の「IME actuation 合流点」「defer/replay キューの解放条件」(executor のキューに
+積む)「キー選択」に触れる。
 
-- 予約・時機・取り消しの判断は純粋な状態機械にする(`state/ime_key_echo.rs`、Linux で単体テスト)。表で固定する:
-  - 時機にする打鍵(IME 以外・トグルの IME キー・親指キー・Shift だけ)、予約を捨てる打鍵(絶対キーの明示の押下)、予約を
-    残す打鍵(修飾キー、Ctrl・Alt・Win を押したまま、keymap に一致、外部の注入)。
+- 予約・時機・取り消しの判断は純粋な状態機械にする(`state/ime_key_echo.rs`、Linux で単体テスト)。表で固定する(V14):
+  - 時機にする打鍵(役割の無いキー・トグルの IME キー・開閉の役割の無い親指キー・Shift だけ)、予約を捨てる打鍵(絶対の
+    開閉・モードの明示の押下、開閉の役割を持つ親指キー、出力が空でないときのトグルの IME キー)、予約を残す打鍵(判定の
+    位置に来ない打鍵、修飾キー、Ctrl・Alt・Win を押したまま、外部の注入)。
   - 取り消し(`probe_actuation_fence` の変化、belief の向き、`ConflictEngineWins`、新しい押下、窓・focus 世代、期限、
-    リセット、Mozc の `key_seq` と `tsf_open`)。判定の時点と実行の時点の両方。
-  - 送り方(キューが空ならその場で、空でなければ保持して発行済み、同じバッチの 2 打目は再送しない)。
+    チェーン、リセット、Mozc の `key_seq` と `tsf_open`)。判定の時点と実行の時点の両方。
+  - 「空」の定義 `is_output_quiescent`(4 条件)と、送り方(その場で/キューの末尾)。
   - 時機のトグルの押下で、再送 → トグルの順になること(決定6)。
-- 殻は事実の収集と、order の発行・保持だけ。再送の order の起案は `deliver_key_event` の判定の 1 か所と、保持の実行の
-  1 か所(同じ関数を呼ぶ)。`tests/architecture_guard.rs` で、`apply_sync` の呼び出し元の固定と、生の書き込み口
-  (`apply_mechanism`)が増えていないことを確かめる。
+- V1: `applied = Confirmed(false)` の状態で、再送の view(`None`)が `decide_attempt` で `SendVk(VK_IME_OFF)` を返すこと。
+- V2: `open_warrant.rs` の表に再送の授権の行(`is_japanese_ime = false`・`current_focus = None`・開の観測あり)を足す。
+- `tests/architecture_guard.rs`:
+  - `ActuationOrder::issue_echo` を呼ぶ場所が 1 か所であること。
+  - `ImeController::apply` の呼び出し元を固定する(今はどの guard も固定していない、V8)。
+  - 再送の経路が `on_ime_apply_complete` を呼ばないこと(V7)。
+  - 生の書き込み口(`apply_mechanism`)と `apply_sync(` の件数が変わらないこと。
 - 再送の order は、fix-requires-evidence.md の「IME actuation 合流点」の ADR-208 L1 の 3 点(`claim_press_write`・
-  `with_press`・`explicit_press_applied_pair`)を配線しない、押下に由来しない起案(drift correction と同じ `press=None`)。
-  `press_id_is_claimed_and_carried_at_every_order_issuing_entry` の例外として明記する。同じ表の行と、defer/replay の行
-  (保持の窓口)に追記する。
+  `with_press`・`explicit_press_applied_pair`)を配線しない、押下に由来しない起案(`press=None`)。授権だけ押下の授権を
+  使う。`press_id_is_claimed_and_carried_at_every_order_issuing_entry` の例外として明記し、同じ表の行に追記する。
 - 可能なら、BUG-249 の 4 回を journal の再生のテストにする。
 
 ## 未決
@@ -296,4 +346,5 @@ VK_IME_OFF(絶対キー)に限り、明示の押下の書き込みが Applied �
   原因が mozc-direct と無関係と分かるまで記録を続けるか。
 - 開く向き(第 2 段)、TsfNative の窓、非同期の完了、MsImeDirect の扱い。
 - shift-conv-guard の `VK_DBE_HIRAGANA` を `probe_actuation_fence` で数えるか(決定4 の既知の穴)。
-- 決定2 の「keymap に一致する打鍵では予約を残す」ために、照合を判定の前に行う形(照合と消費を分けられるか)。
+- キューに積む再送の要素の型(根の `awase` の `ImeEffect` に variant を足すか、殻にキューを持つか)。
+- ime-off-rescue で遅れて発火した閉じる押下(V13、第 1 段の範囲外)。
