@@ -699,14 +699,28 @@ fn is_conv_toggle(
 ///   `A4`→閉じて半角英数(`C10`)。`D5`は ND(直接入力モードを使用しない)で向きが逆になるので除く。
 /// - 入力中・変換中の列(`key`の2〜6列目)と、開・入力なしのひらがな以外のモードは、実測が無いので読まない。
 ///
-/// 対象は無変換(`0x1D`)と変換(`0x1C`)だけ。呼び出し側は、互換 ON かつ `keystyle=Custom` のときだけ使う。
+/// 対象は無変換(`0x1D`)・変換(`0x1C`)と、英数(`0xF0`)・カタカナ(`0xF1`)・ひらがな(`0xF2`)(BUG-237、issue #946)。
+/// コードは行のキーに依らない機能コードとして扱う。根拠: 測ったのは無変換/変換の行だが、同梱表 `MSIME_NATIVE`
+/// (互換 ON の旧エンジンと同じ挙動、ADR-254 実測16)の開・入力なし・ひらがなの英数=閉じる・カタカナ=全角カタカナ・
+/// ひらがな=変化なし・閉の英数/カタカナ/ひらがな=開く、は、UI が書く既定の行(dragonflyg4 の `英数=A4`・`カタカナ=C9`・
+/// `ひらがな=CA`、`S4key`=`CE`)の上の効果と一致する。半角/全角は VK が複数(0xF3/0xF4/0x19)なので含めない。
+/// 呼び出し側は、互換 ON かつ `keystyle=Custom` のときだけ使う。
 #[must_use]
 pub fn legacy_custom_cells(s4key: Option<&[u8]>, key: Option<&[u8]>) -> Vec<Cell> {
     // 行のラベル(Shift-JIS)。修飾付き(`Ctrl+`など)は別のラベルになるので、完全一致だけを見る。
     const MUHENKAN: &[u8] = &[0x96, 0xB3, 0x95, 0xCF, 0x8A, 0xB7];
     const HENKAN: &[u8] = &[0x95, 0xCF, 0x8A, 0xB7];
+    const EISU: &[u8] = &[0x89, 0x70, 0x90, 0x94];
+    const KATAKANA: &[u8] = &[0x83, 0x4A, 0x83, 0x5E, 0x83, 0x4A, 0x83, 0x69];
+    const HIRAGANA: &[u8] = &[0x82, 0xD0, 0x82, 0xE7, 0x82, 0xAA, 0x82, 0xC8];
     let mut cells = Vec::new();
-    for (label, table_key) in [(MUHENKAN, TableKey::Muhenkan), (HENKAN, TableKey::Henkan)] {
+    for (label, table_key) in [
+        (MUHENKAN, TableKey::Muhenkan),
+        (HENKAN, TableKey::Henkan),
+        (EISU, TableKey::Eisu),
+        (KATAKANA, TableKey::Katakana),
+        (HIRAGANA, TableKey::Hiragana),
+    ] {
         if let Some(code) = s4key.and_then(|t| first_column_code(t, label)) {
             if matches!(code, 0x87 | 0xCE) {
                 cells.push(cell(
@@ -1313,10 +1327,12 @@ impl KeyEffectKeymap {
         // 当たらない構成(互換 ON の Custom・名前付きスタイル・未知)では予測しない。**学習表の参照の後**に
         // 置く(学習表があればそれを使う、ADR-196)。窓別の規則(上の2つ)は MS-IME 本体では元から`None`。
         if self.legacy_table_unknown {
-            // ADR-254 第二段: 互換 ON の Custom は、無変換/変換だけ、表から作ったセルで予測する。
-            // それ以外のキー(文字キーなど)は予測しない(`predict_in_table`は文字キーの追跡や、読めない窓での
-            // 種の反映をするので、止める構成では呼ばない)。
-            return if matches!(vk, 0x1C | 0x1D) && !self.legacy_cells.is_empty() {
+            // ADR-254 第二段: 互換 ON の Custom は、無変換/変換・英数/カタカナ/ひらがな(BUG-237)だけ、表から作った
+            // セルで予測する。それ以外のキー(文字キーなど)は予測しない(`predict_in_table`は文字キーの追跡や、
+            // 読めない窓での種の反映をするので、止める構成では呼ばない)。
+            return if matches!(vk, 0x1C | 0x1D | 0xF0 | 0xF1 | 0xF2)
+                && !self.legacy_cells.is_empty()
+            {
                 predict_in_table(&self.legacy_cells, vk, input)
             } else {
                 None
@@ -4084,7 +4100,7 @@ mod tests {
         );
     }
 
-    /// 無変換/変換以外のキー(文字キー・半角/全角など)は、セルがあっても予測しない
+    /// 表から読むキー以外(文字キー・半角/全角など)と、行の無いキーは、ほかのキーのセルがあっても予測しない
     /// (`predict_in_table`が文字キーの追跡や種の反映をするので、止める構成では呼ばない)。
     #[test]
     fn adr254_stage2_other_keys_are_not_predicted() {
@@ -4101,6 +4117,68 @@ mod tests {
                 assert_eq!(km.predict(vk, &inp), None, "vk={vk:#x} {inp:?}");
             }
         }
+    }
+
+    const EISU_SJIS: &[u8] = &[0x89, 0x70, 0x90, 0x94];
+    const KATAKANA_SJIS: &[u8] = &[0x83, 0x4A, 0x83, 0x5E, 0x83, 0x4A, 0x83, 0x69];
+    const HIRAGANA_SJIS: &[u8] = &[0x82, 0xD0, 0x82, 0xE7, 0x82, 0xAA, 0x82, 0xC8];
+
+    /// BUG-237(issue #946): 互換 ON の Custom でも、英数・カタカナ・ひらがなの行を表から予測する。dragonflyg4 の実機の表の
+    /// 行(key: `英数=A4…`・`カタカナ=C9…`・`ひらがな=CA…`、S4key: 3 つとも `CE`)で、開・入力なしの英数は閉じて
+    /// 半角英数、カタカナは全角カタカナ、ひらがなは変化なし(予測しない)、閉では 3 つとも開く。
+    #[test]
+    fn bug237_custom_table_predicts_eisu_katakana_hiragana_rows() {
+        let s4 = table_bytes(&[
+            (EISU_SJIS, "CE 00 00 00 00 00"),
+            (KATAKANA_SJIS, "CE 00 00 00 00 00"),
+            (HIRAGANA_SJIS, "CE 00 00 00 00 00"),
+        ]);
+        let key = table_bytes(&[
+            (EISU_SJIS, "A4 A4 A4 A4 A4 A4"),
+            (KATAKANA_SJIS, "C9 C9 C9 C9 C9 C9"),
+            (HIRAGANA_SJIS, "CA CA CA CA CA CA"),
+        ]);
+        let km = custom_on_with(Some(&s4), Some(&key));
+        let idle = input(true, ROMAJI, false, NOTRACK);
+        let eisu = km.predict(0xF0, &idle).expect("英数=A4 は予測する");
+        assert_eq!(eisu.effect.open, Some(false));
+        assert_eq!(eisu.track.conv, Some(Conv::C10));
+        // 同梱表(既定の構成)の開・入力なしの英数も閉じる: A4 の効果と一致する。
+        let native = KeyEffectKeymap::for_msime_native(false, None, None, None);
+        assert_eq!(
+            native.predict(0xF0, &idle).and_then(|p| p.effect.open),
+            Some(false)
+        );
+        let kata = km.predict(0xF1, &idle).expect("カタカナ=C9 は予測する");
+        assert_eq!(kata.effect.open, None);
+        assert_eq!(kata.track.conv, Some(Conv::C1B));
+        assert_eq!(km.predict(0xF2, &idle), None, "ひらがな=CA は変化なし");
+        let closed = input(false, ROMAJI, false, NOTRACK);
+        for vk in [0xF0u16, 0xF1, 0xF2] {
+            assert_eq!(
+                effect_of(&km, vk, &closed).and_then(|e| e.open),
+                Some(true),
+                "vk={vk:#x}"
+            );
+        }
+        // 効果を言えないコード(D5・未知)・行が無い表では予測しない。
+        for codes in ["D5 00 00 00 00 00", "F5 00 00 00 00 00"] {
+            let key = table_bytes(&[(EISU_SJIS, codes)]);
+            assert_eq!(
+                custom_on_with(None, Some(&key)).predict(0xF0, &idle),
+                None,
+                "{codes}"
+            );
+        }
+        let only_muhenkan = table_bytes(&[(MUHENKAN_SJIS, "A4 A4 A4 A4 A4 A4")]);
+        let km = custom_on_with(None, Some(&only_muhenkan));
+        for vk in [0xF0u16, 0xF1, 0xF2] {
+            assert_eq!(km.predict(vk, &idle), None, "vk={vk:#x}");
+        }
+        // 名前付きスタイル(ATOK 等)は今までどおり何も予測しない。
+        let named = msime_native(MsImeKeystyle::Named, Some(true), Some(1))
+            .with_legacy_custom_cells(legacy_custom_cells(Some(&s4), Some(&key)));
+        assert_eq!(named.predict(0xF0, &idle), None);
     }
 
     /// セルを受け付けるのは「互換 ON の Custom」だけ。名前付き・未知・互換 OFF/不明の Custom・既定の構成では、
