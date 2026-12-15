@@ -570,10 +570,11 @@ jobs:
             # SendInput Alt+Tab がフォアグラウンド窓を切り替えないハーネス側の既知の欠陥(製品バグではない)。sameproc は
             # ADR-245 Q4 どおり observe で測った結果、msime だけ実際に壊れていることが分かったため BUG-235 を起票した
             # (docs/known-bugs/BUG-235.md)。いずれも期限のみ延長する。
-            # 2026-12-15 棚卸し: alttab はハーネスの欠陥で製品を測れないので撤去した。ctl・bimeoff(対照)と sameproc(BUG-235)は期限を 2027-01-31 へ延長。
-            *[cfg(f'sc-focusrestore-{ime_name}{suf}', 'observe' if suf in ('-ctl', '-sameproc', '-bimeoff') else 'pass', check='focusrestore', ime=ime, keymap=km, runs=1, wait=480,
-                  general='half_width_alnum_toggle = "all"', until='2027-01-31' if suf in ('-ctl', '-sameproc', '-bimeoff') else '',
-                  checkargs='' if suf in ('-ctl', '-sameproc', '-bimeoff') else '--strict' + (' --first-key-literal-ok' if (ime_name == 'gjimsime' and suf == '-shiftchar') else ''),
+            # 2026-12-15 棚卸し: alttab はハーネスの欠陥で製品を測れないので撤去した。ctl・bimeoff・sameproc は check_focusrestore.py に
+            # 判定を足して昇格した(run 49575492248 で各 5/5): ctl・bimeoff・gji-sameproc は pass、msime・gjimsime の sameproc は fail(BUG-235 の再現の固定)。
+            *[cfg(f'sc-focusrestore-{ime_name}{suf}', 'fail' if (suf == '-sameproc' and ime_name != 'gji') else 'pass', check='focusrestore', ime=ime, keymap=km, runs=1, wait=480,
+                  general='half_width_alnum_toggle = "all"',
+                  checkargs='--strict' + (' --first-key-literal-ok' if (ime_name == 'gjimsime' and suf == '-shiftchar') else ''),
                   stress=f"--form=edit --mode=focus-restore --fr-n=5 --fr-expect={fexp}{flags} --layout=@REPO@/layout/nicola_keytop.yab{msime}")
               for ime_name, ime, km, msime, fexp in (('msime', 'msime', 1, ' --msime', 'resume'), ('gji', 'gji', 1, '', 'rebuild'), ('gjimsime', 'gji', 2, '', 'resume'))
               for suf, flags in (('', ''), ('-ctl', ' --fr-control'), ('-bopen', ' --fr-b-open'), ('-sameproc', ' --fr-sameproc'),
@@ -730,8 +731,8 @@ jobs:
             # typing_stress の --mozc でセッション内の入力方式を Mozc にする(GJI の TIP も有効なまま)。利用者の『GJI と Mozc の両方を入れて
             # Mozc を有効にしている』環境に最も近い。条件(アクティブな TIP が Mozc 系、GJI の変換サーバーが動作中)が成立しなければ失敗にする。
             # 2026-11-16 棚卸し: 実GJIのchocoインストールが時々失敗する既知のインフラ不安定要因(ADR-269)があるため pass 化は見送り、期限のみ延長する。
-            # 2026-12-15 棚卸し: 同じ理由で期限を 2027-01-31 へ延長。
-            *[cfg(f'ts-{form}-mozc-gjireal-{iv}ms', 'observe', check='typing', ime='mozc-gji-real', runs=2, wait=420, until='2027-01-31',
+            # 2026-12-15: run 49575492248 で 8/8 PASS(実 GJI のインストールの失敗も無し)のため pass に昇格。
+            *[cfg(f'ts-{form}-mozc-gjireal-{iv}ms', 'pass', check='typing', ime='mozc-gji-real', runs=2, wait=420,
                   stress=f'--form={form} --interval={iv} --layout=@REPO@/layout/nicola_keytop.yab --mozc')
               for form in ('edit', 'tsf')
               for iv in (40, 10)],

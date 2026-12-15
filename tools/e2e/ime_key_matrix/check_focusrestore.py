@@ -10,7 +10,10 @@
 終了コード: 0=観測できた(--strict では全試行が合格) / 1=--strict で不合格あり / 3=INVALID(試行 0 件・abort あり・完走マーカー無し)。
 使い方: check_focusrestore.py [--strict] [--json out.json] <typing_stress.log> <awase.log>
 
---strict の判定(ADR-245。fr_config の scenario / expect / b_open で決まる。bimeoff・control・sameproc は判定せず観測のみ):
+--strict の判定(ADR-245。fr_config の scenario / expect / b_open で決まる。2026-12-15 から bimeoff・control・sameproc も判定する):
+- control(B へ移さない対照): 最初の打鍵が素通し(本文がキーの英字)で、typed 時点の conv に NATIVE が無い。以下の判定はしない。
+- sameproc(同一プロセス内の窓移動、ADR-245 Q4・BUG-235)・bimeoff(B で IME を閉じてから戻る): resume / rebuild の判定をそのまま当てる
+  (bimeoff は B の conv の変化を見ない)。
 - 共通: 窓の移動と戻りが成立(away_ok / back_ok、alttab は alttab_ok)。離脱の間(utc_away〜utc_back)に VK_DBE_HIRAGANA 注入と
   「かな入力へ復元」が無い(離脱では IME へ送らない)。窓 B の conv が離脱前後で変わらない。戻りの後に「復元 write をスキップ」「復元リトライ中断」が出ない。
   b_open なら B の最初の打鍵が期待のかな(B に ObservedEisu が持ち越されない)。
@@ -59,7 +62,6 @@ def win(w):
 
 NATIVE = 1
 KATAKANA = 2
-OBSERVE_ONLY = {"bimeoff"}
 
 
 def stage_of(stages, n, name):
@@ -82,8 +84,17 @@ def verdict(cfg, t, stages, awase, first_key_literal_ok=False):
     scn = cfg.get("scenario", "basic")
     expect = cfg.get("expect", "resume")
     why = []
-    if t.get("control") or cfg.get("sameproc") or scn in OBSERVE_ONLY:
-        return None
+    typed = t["typed"]
+    text = typed["text"].strip()
+    raw = chr(typed["vk"]).lower() if typed.get("vk") and 0x41 <= typed["vk"] <= 0x5A else None
+    typed_conv = conv_of(stage_of(stages, n, "typed"))
+    if t.get("control"):
+        # 対照(B へ移さない): 復元は呼ばれず、トグルが残って最初の打鍵は素通しのまま(2026-12-15 に判定を足した)。
+        if raw is None or text.lower() != raw:
+            why.append(f"対照なのに最初の打鍵が素通しでない(本文 {text!r}、期待 {raw!r})")
+        if typed_conv is not None and typed_conv & NATIVE:
+            why.append(f"対照なのにトグルが外れた(typed 時点の conv={hx(typed_conv)})")
+        return why
     if not t.get("away_ok"):
         why.append("窓 B/C へ移せなかった(away_ok=false)")
     if not t.get("back_ok"):
@@ -104,21 +115,16 @@ def verdict(cfg, t, stages, awase, first_key_literal_ok=False):
                 why.append(f"戻りの後に {name} が {k} 件")
     pre = stage_of(stages, n, "pre")
     away_last = [s for s in stages if s["n"] == n and s["stage"] == "away"]
-    if pre and away_last and scn != "abc":
+    if pre and away_last and scn not in ("abc", "bimeoff"):  # bimeoff は B で IME を閉じるので B の conv が変わる
         b0 = pre["B"].get("imc_conv")
         b1 = away_last[-1]["B"].get("imc_conv")
         if b0 is not None and b1 is not None and b0 != b1:
             why.append(f"窓 B の conv が離脱前後で変わった({hx(b0)}→{hx(b1)})")
-    typed = t["typed"]
-    text = typed["text"].strip()
     if cfg.get("b_open") and t.get("b_typed") is not None:
         if t["b_typed"].strip() != typed["expect"]:
             why.append(f"B の最初の打鍵が {t['b_typed'].strip()!r}(期待 {typed['expect']!r}。B に英数が持ち越された疑い)")
-    typed_st = stage_of(stages, n, "typed")
-    typed_conv = conv_of(typed_st)
     tap2 = [s for s in stages if s["n"] == n and s["stage"] == "tap2"]
     tap2_conv = conv_of(tap2[-1]) if tap2 else None
-    raw = chr(typed["vk"]).lower() if typed.get("vk") and 0x41 <= typed["vk"] <= 0x5A else None
     if scn == "lshift":
         ft = conv_of(stage_of(stages, n, "firsttap"))
         if ft is None or not ft & NATIVE:
