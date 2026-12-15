@@ -173,7 +173,7 @@ related_adr:
 - 純粋な状態機械(`state/half_width_resume_hold.rs`、時刻・スコープは引数): 解放(a)〜(d)、順序(Down→Up→次の Down)、契機の打鍵を末尾に含めた列、Down が保持外の KeyUp だけが保持中に来て窓が変わる、保持が空のとき何もしない、Engine OFF 相当(観測のみで解放)。
 - `architecture_guard`: (i) 保持の足し込みが取り込み口(`handle_hook_key_event`)にあり、`OUTPUT_GATE` の判定より前にあること、かつ `deliver_key_event` の先頭にもあること(M-2。先頭では「保持の外の Up を通す判定 → 保持へ足す → `[[keymap]]` のラッチ」の順。Opus r3 N-2')、(ii) 解放が `INPUT_DEFER.replay_later` だけで `SendInput`・Backspace・`apply_*`・`record_explicit_intent` を呼ばないこと、(iii) `TIMER_RESUME_HOLD` が解放の全経路で kill されること、(iv) R1 の記録が `record_imm_cross_probe_observation` を通ること(FocusProbe 側と共有)。
 - CI(`e2e-ime`): `typed2` を観測から**判定に格上げ**する(`expect=resume` の構成で `typed2 == か`。R1 の直接の検証)。`sc-focusrestore-msime{,-abc,-bopen,-twice}` の strict(最初の打鍵が `か`)は R2。**戻って続けて 2〜3 文字を `SendInput` 1 回にまとめて打つ構成**(`wk` → `かき`、Opus M-6)を足し、順序を見る。ログ断片検査で `[half-width-return] 保持の解放: reason=Observed|RestoreEnded|Deadline|Cap|FocusChanged` を出させ、strict の MS-IME 構成で `Deadline` が 0 件であること。エンジン OFF の構成を observe で 1 本。通常の Exit(`FromToggle`)が R1 を要らない根拠は未確認なので(Opus r2 S-3。離脱が無くトグルに入る前の open の観測が残っている、という推測)、Shift タップで抜けてから 2 打鍵する構成を observe で 1 本足して `[effective-open-flip]` を見る。
-- `*-alttab` は CI の注入で窓が切り替わらないハーネスの問題(`alttab_ok=false`)で本追補とは独立。`gjimsime-shiftchar`・`msime-shiftchar` は `Deferred → Resume` なので R2 で同じ保持に乗る見込み。
+- `*-alttab` は CI の注入で窓が切り替わらないハーネスの問題(`alttab_ok=false`)で本追補とは独立(2026-12-15、期限切れの棚卸しで `sc-focusrestore-*-alttab` を `e2e-ime.yml` から撤去した)。`gjimsime-shiftchar`・`msime-shiftchar` は `Deferred → Resume` なので R2 で同じ保持に乗る見込み。
 
 ### 却下した案
 
