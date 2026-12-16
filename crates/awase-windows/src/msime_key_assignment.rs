@@ -306,7 +306,7 @@ mod windows_impl {
                 keystyle,
                 legacy_hash,
             );
-        // ADR-254 第二段: 互換 ON の Custom は、無変換/変換だけ、Custom の表(S4key・key)から予測する。
+        // ADR-254 第二段: 互換 ON の Custom は、無変換/変換・英数/カタカナ/ひらがな(BUG-237)だけ、Custom の表(S4key・key)から予測する。
         // それ以外の止める構成(名前付き・未知・互換が読めない)は表を読まない。
         let keymap = if matches!(
             keystyle,
