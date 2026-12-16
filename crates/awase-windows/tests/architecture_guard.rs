@@ -8433,8 +8433,8 @@ fn mode_key_follow_skips_auto_repeat_at_entry() {
     let body = extract_fn_body(&src, "fn kp_stage_mode_key_follow");
     let squashed: String = body.chars().filter(|c| !c.is_whitespace()).collect();
     assert!(
-        squashed.contains("mode_key_follow_admits_repeat(event.was_down)"),
-        "kp_stage_mode_key_follow は入口で mode_key_follow_admits_repeat(event.was_down) を見ること"
+        squashed.contains("mode_key_follow_admits_repeat(event.was_down,event.vk_code.0,)"),
+        "kp_stage_mode_key_follow は入口で mode_key_follow_admits_repeat(event.was_down, event.vk_code.0) を見ること"
     );
 }
 
@@ -8444,7 +8444,8 @@ fn mode_key_follow_skips_auto_repeat_at_entry() {
 ///
 /// 上の `mode_key_follow_skips_auto_repeat_at_entry` は述語の呼び出しが本体にあることしか見ない。ここでは
 /// (1) 述語が `||!…` で or 連結された入口の条件の中にあり、その条件の直後の `{return;}` で抜けること、
-/// (2) 対象キーの判定（`is_followed_mode_key`、F13〜F24 を含む）より前に置かれていること（キーの種類に依らず除外）、
+/// (2) 対象キーの判定（`is_followed_mode_key`、F13〜F24 を含む）より前に置かれていること（例外はキーの種類ではなく
+/// 述語が vk で決める。BUG-246: JIS のモードキー 0xF0〜0xF4 だけは `was_down` でも追随する）、
 /// (3) 述語〜その `{return;}` の間にも、それより前にも副作用の呼び出しが無いこと、を文字位置の順序で固定する。
 #[test]
 fn mode_key_follow_repeat_return_precedes_every_side_effect() {
@@ -8452,10 +8453,10 @@ fn mode_key_follow_repeat_return_precedes_every_side_effect() {
     let body: String = non_comment_lines(extract_fn_body(&src, "fn kp_stage_mode_key_follow"))
         .split_whitespace()
         .collect();
-    let pred = "||!crate::state::mode_key_pass::mode_key_follow_admits_repeat(event.was_down)";
+    let pred = "||!crate::state::mode_key_pass::mode_key_follow_admits_repeat(event.was_down,event.vk_code.0,)";
     let pred_pos = body
         .find(pred)
-        .expect("入口の条件に `|| !…mode_key_follow_admits_repeat(event.was_down)` があること");
+        .expect("入口の条件に `|| !…mode_key_follow_admits_repeat(event.was_down, event.vk_code.0)` があること");
     let followed_pos = body
         .find("crate::vk::is_followed_mode_key(event.vk_code)")
         .expect("入口の条件に is_followed_mode_key があること");
