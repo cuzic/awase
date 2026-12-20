@@ -111,6 +111,7 @@ footer p{margin:0.3rem 0}
 <div class="container">
 <div class="cl-content">
 <h2>[Unreleased]</h2>
+<h2>[2.5.0] - 2026-12-20</h2>
 <h3>追加</h3>
 <ul>
 <li><strong>好みが分かれる設定を、設定画面から切り替えられるようにしました。</strong> どの項目も、マウスを載せると選択肢ごとの動作の説明が出て、名前に既定値を書いてあります。既定はどれもこれまでの動作のままです。<ul>
@@ -119,6 +120,30 @@ footer p{margin:0.3rem 0}
 <li>「キー設定」: <strong>Caps Lock を OFF にする場面</strong>（<code>general.caps_lock_reset</code>）。そろえるキーと状態をリセット（既定）／そろえるキーだけ／状態をリセットだけ／触れない。</li>
 <li>「上級者向け設定」: <strong>左 Shift 単独タップで半角英数</strong>（<code>general.half_width_alnum_toggle</code>）を、チェックボックスから 3 択にしました。両方の IME で使う（既定）／Microsoft IME だけ／使わない。「Microsoft IME だけ」はこれまで <code>config.toml</code> でしか選べませんでした。</li>
 <li>「IME キー学習」: <strong>学習結果を使う</strong>（<code>general.use_learned_keymap_table</code>、既定 ON）。これまでは <code>config.toml</code> を直接編集するしかありませんでした。</li>
+</ul>
+</li>
+<li><strong><a href="https://github.com/cuzic/mozc-readable">Mozc Readable</a> と組み合わせたとき、IME の開閉を Mozc Readable に直接頼み、結果を確かめてから使う経路を加えました(実験的、既定は無効)。</strong><code>config.toml</code> の <code>[diagnostics]</code> に <code>mozc_direct_actuation = true</code> を書くと有効になります。Mozc Readable の <code>v3.35.6354-readable.2</code> 以降が必要です。</li>
+</ul>
+<h3>修正</h3>
+<ul>
+<li><strong>IME キー学習の結果が、学習したのとは別の IME で使われることがありました</strong><ul>
+<li>ATOK など(キー設定を読めない IME)で学習した結果が、GJI・Microsoft IME に戻したあとの予測に使われ、モードキーのあとの Engine の ON/OFF が実際の IME とずれることがありました。別の IME で学習し直すと、前の IME の結果も消えていました。</li>
+<li>学習結果を IME ごとに保存し、今の IME の結果だけを使うようにしました。どの IME のものか分からない以前の結果は使わず、学習し直すよう案内します。</li>
+</ul>
+</li>
+<li><strong>GJI × Chrome などで英数キーを続けて 2 回押すと、awase と IME の入力モードが逆になることがありました</strong>(issue #976)<ul>
+<li>JIS キーボードの英数キーは離したことが届かないため、2 回目の押下を自動リピートとみなして追随していませんでした。</li>
+<li>英数・カタカナ・ひらがななどの JIS のモードキーは、続けて押しても追随するようにしました。</li>
+</ul>
+</li>
+<li><strong>Microsoft IME(以前のバージョンを使う設定・キー設定がカスタム)で、IME の状態を読めない窓(Chrome・Edge など)の英数・カタカナ・ひらがなキーに Engine が追随しませんでした</strong>(issue #946 の一部)<ul>
+<li>カスタムのキー設定の表から、無変換/変換のキーしか効果を予測していませんでした。</li>
+<li>英数・カタカナ・ひらがなの行も予測するようにしました。ATOK を使っている場合の同じ症状は、まだ直っていません。</li>
+</ul>
+</li>
+<li><strong>Mozc Readable で IME を明示的に OFF にした直後、Mozc 自身の切り替えの遅れを外部からの変化と取り違えて、awase が ON に戻ることがありました</strong><ul>
+<li>Zed などで「svg」と打つと、<code>s</code> のあとの <code>v</code>・<code>g</code> がかなになるなどの症状です。</li>
+<li>awase 自身が送った開閉の結果が共有メモリに出るまでは、外部からの変化とみなさないようにしました。</li>
 </ul>
 </li>
 </ul>
