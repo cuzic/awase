@@ -111,6 +111,47 @@ footer p{margin:0.3rem 0}
 <div class="container">
 <div class="cl-content">
 <h2>[Unreleased]</h2>
+<h2>[2.5.0] - 2026-12-20</h2>
+<h3>Added</h3>
+<ul>
+<li><strong>Settings where preferences differ can now be switched from the settings window.</strong> Hovering over each item shows what each choice does, and the default is written in its name. Every default keeps the previous behavior.
+<ul>
+<li>"General": <strong>notification of startup warnings</strong> (<code>general.startup_warning_notify</code>). Show the contents (default) / show only the count / do not notify. Whichever you choose, the warnings can be viewed from the tray menu's "Show startup warnings".</li>
+<li>"Keys": <strong>when the key that brings the IME back on is pressed while composing</strong> (<code>general.recovery_while_composing</code>). Write on the second press (default) / write on the first press / do not write. This is what Ctrl+Henkan and Ctrl+Shift+Henkan do when there may be uncommitted text.</li>
+<li>"Keys": <strong>when to turn Caps Lock off</strong> (<code>general.caps_lock_reset</code>). Recovery keys and state reset (default) / recovery keys only / state reset only / never.</li>
+<li>"Advanced": <strong>half-width alphanumeric by tapping Left Shift alone</strong> (<code>general.half_width_alnum_toggle</code>) is now a three-way choice instead of a checkbox. Both IMEs (default) / Microsoft IME only / off. "Microsoft IME only" used to be available only in <code>config.toml</code>.</li>
+<li>"IME key learning": <strong>use the learned results</strong> (<code>general.use_learned_keymap_table</code>, default on). This used to require editing <code>config.toml</code> directly.</li>
+</ul>
+</li>
+<li><strong>With <a href="https://github.com/cuzic/mozc-readable">Mozc Readable</a>, awase can now ask Mozc Readable directly to open or close the IME and confirm the result before relying on it (experimental, off by default).</strong> Enable it with <code>mozc_direct_actuation = true</code> under <code>[diagnostics]</code> in <code>config.toml</code>. Requires Mozc Readable <code>v3.35.6354-readable.2</code> or later.</li>
+</ul>
+<h3>Fixed</h3>
+<ul>
+<li><strong>The results of IME key learning could be used for a different IME than the one they were learned with.</strong>
+<ul>
+<li>Results learned with ATOK and other IMEs whose key settings awase cannot read could be used for predictions after switching back to Google Japanese Input or Microsoft IME, putting the engine's on/off out of step with the IME after mode keys. Learning again with another IME also erased the previous IME's results.</li>
+<li>Results are now stored per IME, and only the current IME's results are used. Older results whose IME is unknown are not used; awase asks you to learn again.</li>
+</ul>
+</li>
+<li><strong>Pressing the Eisu key twice in a row (e.g. Google Japanese Input × Chrome) could leave awase and the IME in opposite input modes</strong> (issue #976).
+<ul>
+<li>On JIS keyboards the release of the Eisu key is not delivered, so the second press was taken for auto-repeat and not followed.</li>
+<li>JIS mode keys such as Eisu, Katakana and Hiragana are now followed even when pressed repeatedly.</li>
+</ul>
+</li>
+<li><strong>With Microsoft IME (previous version, custom key settings), the engine did not follow the Eisu, Katakana and Hiragana keys in windows whose IME state cannot be read (Chrome, Edge, etc.)</strong> (part of issue #946).
+<ul>
+<li>Only the Muhenkan/Henkan rows of the custom key table were used to predict a key's effect.</li>
+<li>The Eisu, Katakana and Hiragana rows are now predicted too. The same symptom with ATOK is not fixed yet.</li>
+</ul>
+</li>
+<li><strong>With Mozc Readable, right after turning the IME off explicitly, awase could mistake Mozc's own delayed switch for an outside change and turn it back on.</strong>
+<ul>
+<li>For example, typing "svg" in Zed produced kana for the <code>v</code> and <code>g</code> after <code>s</code>.</li>
+<li>Until the result of awase's own open/close request appears in shared memory, it is no longer treated as an outside change.</li>
+</ul>
+</li>
+</ul>
 <h2>[2.4.0] - 2026-12-01</h2>
 <blockquote>
 <p>Additions, changes and fixes since v2.3.0. The two big additions are <strong>"recovery keys" that always bring you back from a mode mismatch (Ctrl+Henkan, Ctrl+Muhenkan, the Hiragana key, and the tray's "Reset state" / "Restart")</strong> and <strong>a way to see the contents of the startup warnings</strong>.</p>
