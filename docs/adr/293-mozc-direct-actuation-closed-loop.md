@@ -43,7 +43,46 @@ status: |-
   戻してしまう欠陥があったため、`decide_use`の`disagrees`と同じ条件(`effective`または
   `desired`と食い違う)に揃えた。N3(項目2の`read_update_tick_ms > send.tick_ms`は必要条件で
   十分条件ではない)はADRの書き方を訂正、L1〜L5(doc精度・読み側の式の統一・ログ追加)も反映。
-  N1/N2を反映したround3のレビューで収束を確認中。
+  N1/N2を反映したround3のレビューで収束を確認し、`opus-review-pr941`は軽微な指摘(R1〜R3、
+  文面精度のみ)を反映して完了(PR #941、develop未マージ)。2026-11-15、同じブランチの先端から
+  10節step2〜6(classify_own_requestのack確認復元・観測の殻・WriteMechanism::MozcDirectの
+  機構追加と送信の殻・拒否時の収束)を実装し`exp/mozc-direct-actuation-step2`へpush。
+  この実装一式を別のOpusレビュー(`opus-review-step2to6`)に出したところ、**致命的指摘C1**
+  (mozc-readable forkの実OSSビルドが使う登録ウィンドウメッセージ名
+  `mozcreadable.direct_actuation.message`と、実装が使っていた
+  `googlejapaneseinput.direct_actuation.message`が不一致——direct postが全て黙って
+  捨てられ、BUG-234の当の環境ではstep1単独より症状が悪化する)が見つかった。あわせて
+  要修正6件(M1: nonceが起動ごとに1から振り直され前回プロセスのackと一致しうる、M2:
+  自動リピートのたびにdirect postが積まれる想定漏れ、M3: 新しい書き込み口がlint/guardに
+  未登録、M4: 実験的機構に既定オフの手段が無い、M5: 一時的な拒否と経路が死んでいる場合の
+  混同、M6: ADR/BUG文書が実装に追随していない)も指摘された。この対応をround2として同じ
+  レビュアーに再確認させたところ、**C1・M3・M4・L2は解消と判定されたが、M1は未解消
+  (round1の修正が実行されない回帰、R2-1)、M2・M5は一部解消のまま**と判定された:
+  R2-1(nonceカウンタの静的初期値が1のままで`compare_exchange(0, …)`が一度も成立せず
+  round1のM1修正が無効化されていた)、R2-2(M5の「経路が死んでいる」判定が`(tid,pid,
+  cmd_window_handle)`単位の単一スロットで、窓を行き来すると前の窓のマークが上書きされ
+  付け外しを繰り返す)、R2-3(M5の解除条件が`cmd_window_handle`の変化のみで、Mozcが単に
+  遅かっただけの場合も後続の本物のackを無視して永久除外になる新しい固着)、R2-4(ADR・
+  BUG-234文書の古い記述・誤記)を、同じround2の指摘として反映した。**R2-1・R2-2・R2-3・
+  R2-4は反映済み**(nonceカウンタの初期値を0に訂正・`mozc_direct_dead_for`を窓単位から
+  プロセス全体の回路遮断`mozc_direct_circuit_broken`に変更・forkからの本物のackを1回でも
+  観測したら解除する方式に変更・本frontmatter/10節/7節表/BUG-234.mdの訂正)。**M2
+  (`explicit_press.rs`の全列挙モデルへのMozcDirect軸追加とP1〜P6検証)は、R2-5のとおり
+  意図的に見送ったまま**——11節6番に、キルスイッチの既定をtrueへ切り替える前提条件として
+  明記した。**未解決のまま残る既知の限界**: (a) 上記M2の見送り。(b) C1の修正自体は
+  実機・CIでのack往復をまだ一度も通していない(8節1番の遅延注入CIは機構の動作確認のみで、
+  実際のPostMessageW送信経路は未検証、R2-8でも同じ指摘、11節に前提条件として明記した)。
+  (c) mozc-readable fork側のイベント駆動な改修(5-3節)は、ステージ4/5の拒否率データが
+  出るまで着手しない方針のまま変更なし。(d) L3(ackログの`latency_ms`がほぼ`None`)は
+  round2 R2-9で対応済み(`hook::last_issued_direct_actuation_nonce_tick_ms`へのフォール
+  バック、`b0d3951ae`)——ADR本文に「見送った」と書いていたのは、この文書のコミット
+  (`91944597e`)がR2-9の実装コミットより先に作られたための誤記で、round3 R3-2で訂正した。
+  (e) round3で見つかった軽微な残課題: プロセス全体の回路遮断(round2 R2-2/R2-3)の解除は
+  「遮断の原因になった窓のブロックを再読みすること」に依存するため、窓Aがハング/
+  Mozcが2秒超える遅延を起こした直後にユーザーが窓Bへ移ると、Aに戻るまでどの窓でも
+  MozcDirectが使われない(安全側だが、計測段階ではデータ収集が止まる、R3-1)。遮断・
+  解除にログを追加したが、半開状態(一定時間後に1回だけ試す)は未実装のまま次タスクへ
+  見送った。
 related_adr: ["ADR-089", "ADR-163", "ADR-171", "ADR-191", "ADR-208", "ADR-241", "ADR-265", "ADR-268", "ADR-291", "ADR-292"]
 ---
 
@@ -289,6 +328,10 @@ R8(判定条件はbeliefではなくown-requestそのものと比較する)の�
   落とし、項目1自体をコードから削除した(PRにEXPERIMENTAL`acf1a2594`〈`DirectActuationAck`/
   `direct_actuation_plan.rs`等〉を含めないため、round1指摘0)。direct postの送信経路を実装する
   別PRで項目1を復元する。
+  **(2026-11-15訂正、round2 R2-4)**: 上記は10節step1(PR #941)時点の記述。10節step2
+  (`7278191a4`)で項目1を実際に復元済み——`OwnSendAck{nonce, applied, update_tick_ms}`を
+  新設し、`classify_own_request`の署名に`ack: Option<OwnSendAck>`を足した。`direct_actuation_plan.rs`
+  はこのADRのどの時点でも作られていない(不採用のまま)。
 - **項目2に`read_update_tick_ms > send.tick_ms`を追加(round1指摘1-a)。** 単一スロット+値一致
   だけでは、OFF→ONのように方向を素早く切り替えたとき、2回目の送信(ON)の直前にMozcがまだ
   1回目(OFF)を処理しておらず`tsf_open`がON方向のまま残っていた場合、この**送信前からの古い
@@ -523,7 +566,7 @@ ack到着時に即確定、Standard profileは`MOZC_OPEN_CLOSE_SETTLE_MS`を待�
 | GJI/TsfNative | 送信時(同tick) | `PostMessageW`が`Err` | `Failed`→同tickで`GjiDirect`へフォールスルー |
 | GJI/TsfNative | 送信時 | HWND値が別スレッド/プロセスへ再利用されている | 送信前に`GetWindowThreadProcessId`で(tid,pid)照合、不一致なら送らず`Failed`扱い |
 | GJI/TsfNative | 後発(別tick) | ack `Rejected(...)` | own-request消去、(tid,pid)を「フォーカス変更まで不使用」にマーク、`evaluate_drift`は変更せず現実に追随する(3節R3) |
-| GJI/TsfNative | 後発 | ack無しで`MOZC_OPEN_CLOSE_SETTLE_MS`経過 | 同上(5-2節4) |
+| GJI/TsfNative | 後発 | ack無しで`MOZC_OPEN_CLOSE_SETTLE_MS`経過(nonce有り) | **(2026-11-15訂正、round2 R2-2/R2-3)** own-request消去、プロセス全体を回路遮断(`mozc_direct_circuit_broken`、窓単位ではない)。解除はフォーカス変更ではなく、forkからの本物のack(`last_cmd_nonce`が自分の発行した最後のnonceと一致、結果を問わない)を1回でも観測したとき(`clear_mozc_direct_circuit_broken_if_alive`)のみ |
 | GJI/TsfNative | 後発 | 読んでいるブロックの(tid,pid)が`own_send`と違う | スタンプを無視するだけで消さない(項目0、round7 W1) |
 | 全profile(mozc-shm) | 後発 | `OwnSend`が存在・(tid,pid)一致・読みが`OwnSend.open`と不一致・`own_send.tick_ms >= last_mode_key_tick_ms`(supersedeされていない)・`age < MOZC_OPEN_CLOSE_SETTLE_MS` | `decide_use`が保留(Held、5-2節項目3/5-4節1) |
 | 全profile(mozc-shm) | 後発 | 上記が不成立で`age >= cap`、**`own_send.nonce`が`Some`**(GJI/TsfNativeの直接actuation) | `own_send`を消し「不使用」マーク(5-2節項目4) |
@@ -587,6 +630,20 @@ Zの`Explicit claim`fence・`decide_use`双方への適用——これにより*
   最大cap分遅れて無関係な窓へ誤送信するリスクがある。
 - **`decide_attempt`のMozcDirect armを「既に一致なら`None`」とする案**(round2 R1-ii):
   オプション(i)の「常に`Some`を返す、適用可否は`mechanism_applicable`側」の方が単純。
+  **`opus-review-step2to6` M2で訂正・採用に反転**: 「単純」側を選んだ理由
+  (「directactuationにはshadowのような確認済み状態のキャッシュが無い」)が誤りだった——
+  `shadow_on`はGjiDirect専用ではなく対象の開閉の汎用キャッシュで、MozcDirectも同じ対象を
+  書く以上参照できる。常に`Some`のままだと、物理キーの自動リピート(`press=None`、
+  `explicit_press_applied_pair`が`shadow_on`を未知化しない経路)のたびに新しいnonceで
+  direct postが積まれ、Mozc側のサーバーラウンドトリップとedit sessionが連続要求で
+  伸び続ける実害がある(最悪、BUG-230/234が懸念する「Mozcの切替完了が最大約2秒」の条件下で
+  キューが伸び、その間の通常の打鍵の処理も遅れうる)。`gji_direct_already_matches`と同じ
+  省略を`decide_attempt`のMozcDirect armに追加した(round2指摘への対応コミット
+  `5cb7ce6e3`で実装、10節step2〔`7278191a4`〕とは別コミット。押下
+  (`press=Some`)は`shadow_on`が未知化されるため省略されず、リピートだけ省略される)。
+  `explicit_press.rs`の全列挙モデル(`PressState`)は`mozc_direct_ready`の軸を持たないため、
+  この省略がMozcDirect先頭のチェーン上でADR-208 L1の不変条件を崩さないことはモデル上では
+  未検証のまま(11節に追記)。
 - **拒否時に1回だけ特別に再送する案**(ユーザーとの対話、R3-b): ADR-268 D2への新しい
   例外が要り、正当化に別ADRが必要。
 - **プロファイルを問わずMozcDirectを最優先する案**(round3 S1、round4でも不採用のまま): Standard
@@ -698,6 +755,9 @@ Zの`Explicit claim`fence・`decide_use`双方への適用——これにより*
    タイムラインテスト(capまで未ackなら`Held`、ack後は通常判定、`Rejected`は既存の「失われた
    書き込みは諦める」挙動と一致)。既存の`direct_actuation_plan.rs`の`Plan`(再送を含む)はこの
    単純な分類に置き換わる。
+   **(2026-11-15訂正、round2 R2-4)**: 実装(`7278191a4`)は`decide_use`の署名を変更せず、
+   own-requestのHeld強制を既存の唯一の本番呼び出し元`report_mozc_shm`側に残した
+   (L1参照、妥当と判定済み)。`direct_actuation_plan.rs`はこのADRのどの時点でも作られていない。
 3. **観測の殻**: `ShmState`と`DirectActuationAck`を1回のseqlock読みから同時に取る関数。
 4. **機構の追加**: `WriteMechanism::MozcDirect`(適用可否は`mechanism_applicable`側)、
    `MechanismCommand::DirectActuate(bool)`、`DecisionInputs.mozc_direct_ready`、
@@ -717,6 +777,65 @@ Zの`Explicit claim`fence・`decide_use`双方への適用——これにより*
 
 **本PRに含まない(別タスク)**: mozc-readable fork側のイベント駆動な`kNoFocusedContext`遅延
 (5-3節、ステージ5の拒否率データが出たら着手)。
+
+**実装状況(2026-11-15、`exp/mozc-direct-actuation-step2`)**: step2(classify_own_requestの
+項目1復元)・step3(観測の殻)・step4+5(機構追加+送信の殻、1コミットに統合——`decide_attempt`
+のmatch式の網羅性の都合で分けると中間状態がコンパイルを通らないため)・step6(拒否時の収束)
+をすべて実装した。
+
+**`opus-review-step2to6` round1の指摘への対応**: 致命的指摘C1(登録ウィンドウメッセージ名が
+forkの実OSSビルド`mozcreadable.direct_actuation.message`と不一致だった)を修正し、
+`MOZC_DIRECT_ACTUATION_MESSAGE_NAME`としてconst化・forkのビルド分岐をdocに明記した。M3
+(`lints/actuation_call_guard::RESTRICTED_CALLS`と`architecture_guard.rs`に
+`apply_mozc_direct`/`PostMessageW(Some(..))`を登録)・M4(`[diagnostics]
+mozc_direct_actuation`、既定falseのキルスイッチを追加)・L2(冗長な`mozc_direct_post_tick_ms`
+スタンプの撤去)も対応した。M1(nonceを`current_tick_ms()`から再シード)・M2(MozcDirect armに
+`gji_direct_already_matches`と同じ省略を追加、自動リピートの連打を抑制。9節R1-iiの判断を
+反転・ME-3 golden再生成)・M5(`OwnRequestVerdict`を`ConsumedUnusable`〈一時的な拒否〉と
+`ConsumedUnusableNoAck`〈経路が死んでいる〉に分離)も対応したが、round2の再確認で**M1は
+修正が実行されない回帰、M5は一部解消のまま**と判定された(下記参照)。軽微な指摘のうちL1
+(step2の設計逸脱は妥当と判定済み)はそのまま、L3〜L6(ackログの遅延がほぼ`None`・非同期
+チェーンでの到達不能性の固定・doc精度等)は本PRでは対応していない。
+
+**`opus-review-step2to6` round2の再確認で見つかった指摘への対応**: R2-1(M1の修正が実行
+されない回帰——`direct_actuation_nonce_counter`の静的初期値が1のままで`compare_exchange(0, …)`
+が一度も成立していなかった)を、初期値を0に直して修正。合わせて再シードが実際に効くことを
+固定する単体テストを追加した(round1にはテストが無く、この回帰が見過ごされた直接の原因)。
+R2-2(M5の「経路が死んでいる」判定が`(tid,pid,cmd_window_handle)`単位の単一スロットで、
+窓を行き来すると前の窓のマークが上書きされ付け外しを繰り返す)を、`mozc_direct_dead_for`を
+撤去してプロセス全体の回路遮断`WindowsPlatform::mozc_direct_circuit_broken`に置き換えて
+修正。R2-3(M5の解除条件が`cmd_window_handle`の変化のみで、Mozcが単に遅かっただけの場合も
+永久除外になる新しい固着)を、`hook::last_issued_direct_actuation_nonce`(新設)とforkからの
+本物のackが一致したら〈結果を問わず〉解除する方式(`clear_mozc_direct_circuit_broken_if_alive`)
+に変えて修正。R2-4(本ADR・BUG-234.mdの古い記述・誤記)はこの編集で反映した。**M2
+(`explicit_press.rs`の全列挙モデルへのMozcDirect軸追加)はround2でも一部解消のまま
+(モデル未対応)**——R2-5のとおり、既定を有効化する前提条件として11節6番に明記した。
+R2-9(L3、ackログの`latency_ms`がほぼ`None`)は`hook::last_issued_direct_actuation_nonce_tick_ms`
+(新設)へのフォールバックで対応した(`b0d3951ae`)。**未解決のまま残る既知の限界**は11節6番、
+status frontmatter参照(全列挙モデルの軸未対応・実機/CIでのack往復未検証)。
+
+**`opus-review-step2to6` round3の再確認で見つかった指摘への対応**: R2-1(nonceの再シード)・
+R2-2(窓を跨いだ付け外し)・R2-3(大筋、後述)・R2-4(文書の古い記述)・R2-5/R2-8(11節への
+前提条件の明記)・R2-9(latency)は解消と判定された。致命的・要修正の指摘は無く、残りは
+すべて軽微(R3-1〜R3-4):
+- **R3-1**: 回路遮断の解除は、forkからの本物のackが「遮断の原因になった窓」に届いてawaseが
+  それを読むことに依存する(`mozc_shm_read_once`はフォーカス中の窓のブロックしか読まない)。
+  窓Aが一時的にハングした/Mozcが2秒超えて遅延した直後にユーザーが窓Bへ移ると、Aへ戻るまで
+  どの窓でもMozcDirectが使われない——安全側(GjiDirect+step1のcap)だが、キルスイッチを
+  入れて拒否率/遅延を計測する段階ではデータ収集が止まる。半開状態の実装は見送り、
+  遮断が立った時(`warn`、原因のnonce・対象を添える)と解除された時(`info`)のログ追加のみ
+  対応した(`WindowsPlatform::mark_mozc_direct_circuit_broken`/
+  `clear_mozc_direct_circuit_broken_if_alive`)。
+- **R3-2**: 本ADRのfrontmatter・806行付近に残っていた「R2-9(L3)は見送った」という誤記
+  (R2-9の実装コミット`b0d3951ae`より先にドキュメントコミット`91944597e`が作られたため)を
+  訂正した。
+- **R3-3**: R2-1で追加したテスト(`hook.rs`の`next_direct_actuation_nonce_seeds_and_tracks_last_issued`)
+  は`#[cfg(windows)]`配下のためLinux上の`cargo test`には現れない。`cargo check --target
+  x86_64-pc-windows-msvc -p awase-windows --tests --lib`でコンパイルを確認した。
+- **R3-4**: `next_direct_actuation_nonce()`が`PostMessageW`の成否を問わず`last_issued`を
+  発行時点で更新していた点を分離した。`next_direct_actuation_nonce()`はnonceの発行のみ、
+  新設した`note_direct_actuation_posted(nonce)`を`apply_mozc_direct`の`Ok(())`分岐でだけ
+  呼ぶことで、「送ったnonce」という名前の意味を保つようにした。
 
 ## 11. 今後の判断が必要な点
 
@@ -762,3 +881,42 @@ Zの`Explicit claim`fence・`decide_use`双方への適用——これにより*
    による追随等)でdesiredが送信後に変わった稀な組み合わせでは、修正前なら`decide_use`が
    desiredへ揃え直していたのが、修正後は最長capまでHeldになる。capの受容済みのコスト
    (最長2秒の保留)の範囲内。いずれも実害が報告された時点で着手する。
+6. **(2026-11-16解消)** `explicit_press.rs`の全列挙モデル(`PressState`)が
+   `mozc_direct_ready`の軸を持たなかった(`opus-review-step2to6` M2、9節R1-iiの訂正と対)。
+   `attempt_write`・`chain_head_is_gji_direct`・`chain_head_is_imm_cross`が
+   `mozc_direct_ready: false`をハードコードしており、実際のチェーンが`CHAIN_GJI_ONLY`から
+   `CHAIN_MOZC_DIRECT_THEN_GJI`(先頭`MozcDirect`)へ差し替わる場合を一度も列挙していなかった。
+   `PressState`に`mozc_direct_ready: bool`の軸を追加(全列挙数は120,960→241,920に倍増)、
+   `attempt_write`・`chain_head_is_gji_direct`・`chain_head_is_imm_cross`が
+   `self.mozc_direct_ready`を使うよう配線し、新設`chain_head_is_mozc_direct`で
+   P6のMozcDirect専用クラス(`repeat_rewrites_mozc_direct`)を分類、専用テスト
+   `p6_repeat_never_rewrites_mozc_direct`を追加。**ADR-208 L1の不変条件(P1〜P6)は
+   MozcDirect先頭のチェーン上でも成り立つことを確認した**(同テストで0件、golden再生成後の
+   差分を機械確認: 9クラスすべて旧カウントのちょうど2倍、新規クラスはMozcDirect専用の
+   2件を含めゼロ件増、新しい違反クラスの出現なし)。P5(同一押下の二重送信防止)も
+   `PressState::all()`の新軸を通じて同じ検査範囲に入り、既存の`p5_same_press_sends_once`が
+   そのまま成立を確認した(P5の防御線は`PressLedger`の予約段階にあり機構選択より前で
+   機構非依存のため、新しいテストの追加は不要と判断)。
+
+   **`[diagnostics] mozc_direct_actuation`キルスイッチの既定をtrueへ切り替える前提条件
+   (round2 R2-5/R2-8、2026-11-15追記)**: M4で既定falseになったため、この軸追加を
+   step2〜6のPRでは見送ってよいと判定されたが、**既定を有効化する前には**以下の2点を
+   満たすこと:
+   1. **(2026-11-16解消)** 本項目のとおり、`explicit_press.rs`の全列挙モデルに
+      MozcDirect軸を追加し、ADR-208 L1の不変条件(P1〜P6)がMozcDirect先頭のチェーン上でも
+      成り立つことを検証した。
+   2. **(2026-11-16解消)** `ci/directact-real`(`ci/directact-precheck`相当のworkflow)で、
+      awase本体の実際の送信経路(`ime_controller.rs::apply_mozc_direct`)からmozc-readable
+      fork実機(`exp/direct-actuation-channel`)へ`PostMessageW`し、run
+      [43805474865](https://github.com/cuzic/awase/actions/runs/43805474865)で
+      18/18件`result=Applied`(latency 0〜63ms)のack往復を確認した(詳細は
+      [BUG-234](../known-bugs/BUG-234.md)参照)。ただし同条件の再実行(run
+      [43806119252](https://github.com/cuzic/awase/actions/runs/43806119252))では合成
+      テスト窓の`AppImeProfile`分類が間欠的に失敗し0件だった——機構自体は実証済みだが、
+      この確認手段(合成テスト窓)自体に再現性の問題が残る。登録メッセージ名が将来再びずれても
+      検出する機械的な手段は無いため、この確認を既定有効化の都度(少なくともforkのバージョン
+      更新時に)再実行する運用も合わせて検討する。
+
+   2026-11-16時点、前提条件1・2とも満たされた。残る既知の限界(回路遮断がプロセス全体に
+   広がる・合成テスト窓の間欠的な再現性等)はround3まとめ(上記)参照。dragonflyg4実機への
+   投入はこの前提条件確認の後続タスクとして別途実施する。

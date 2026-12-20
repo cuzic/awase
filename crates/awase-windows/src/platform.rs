@@ -39,6 +39,41 @@ pub struct WindowsPlatform {
     pending_giveup: Option<crate::tsf::literal_facts::GiveUpEvidence>,
     /// ADR-258 段階0: 1回目の literal 疑いの証拠(runtime が journal に記録するだけ。arm しない)。
     pending_first_literal: Option<crate::tsf::literal_facts::FirstLiteralEvidence>,
+    /// ADR-293 10節step4: direct actuationの宛先(`(tid, pid, cmd_window_handle)`)。
+    /// `runtime/mozc_shm_shadow.rs`がversion 6ブロックを読むたびに
+    /// `set_mozc_direct_readiness`で更新する(読まなかった・`cmd_window_handle == 0`の
+    /// ときは`None`)。`mozc_direct_target()`が`mozc_target()`と同じ`(tid,pid)`かを
+    /// 照合してから使う——フォーカスが変わった直後、古いスレッド宛の値を誤って使わない。
+    mozc_direct: Option<(u32, u32, u64)>,
+    /// ADR-293 10節step6(拒否時の収束): `report_mozc_shm`が`classify_own_request`の
+    /// `ConsumedUnusable`(ackの`Rejected`、**一時的な拒否**)を見た`(tid,pid)`。
+    /// `mozc_direct_target()`はこの対象と一致する間`None`を返す
+    /// (`decide_chain`/`mechanism_applicable`がMozcDirectを使わなくなる)。
+    /// `mark_mozc_direct_unusable`で立て、次のフォーカス変更(`mozc_shm_shadow.rs`の
+    /// `focus_changed`)で`clear_mozc_direct_unusable`が解除する。
+    ///
+    /// **一時的な拒否(ack `Rejected`)専用**(Opusレビュー`opus-review-step2to6` M5)。
+    /// 「ackが一度も来ない(経路自体が死んでいる)」場合は`mozc_direct_circuit_broken`
+    /// (プロセス全体、round2 R2-2)を使う——両者を同じフラグで扱うと、名前の不一致等で
+    /// 経路が死んでいる場合もフォーカス変更のたびに再試行→2秒Held→失敗、を繰り返して
+    /// しまう(1回ごとに操作1回分の損失)。
+    mozc_direct_unusable_for: Option<(u32, u32)>,
+    /// ADR-293 10節step6(Opusレビュー`opus-review-step2to6` M5→round2 R2-2):
+    /// 「nonce有りの送信にackが一度も来ないままcap超過」をプロセス全体の回路遮断として
+    /// 持つ(窓の`(tid,pid)`単位ではない)。round1は`(tid,pid,cmd_window_handle)`の
+    /// 単一スロットで持っていたが、窓A→窓B→窓Aのように複数の窓を行き来すると
+    /// 新しいマークが前のマークを上書きしてしまい、行き来するたびに「使用可能→2秒Held→
+    /// 失敗→使用不可」を繰り返して操作を失い続ける事故が起きていた(round2 R2-2)。
+    /// 名前の不一致やワイヤー不一致のような原因はプロセス全体に効くので、
+    /// プロセス全体で止めるほうが原因に合っている。
+    ///
+    /// round2 R2-3: 解除は`cmd_window_handle`の変化ではなく、forkからの本物のack
+    /// (`last_cmd_nonce`が`hook::last_issued_direct_actuation_nonce()`と一致、結果を
+    /// 問わない)を1回でも観測したときに行う——「経路が生きている証拠」を見た時点で
+    /// 遮断する理由が消えるため。`cmd_window_handle`の変化だけを解除条件にすると、
+    /// Mozcが単に遅かっただけ(cap直後に本物のackが`Applied`で届く)の場合でも、
+    /// そのアプリのプロセスが終わるまで永久にMozcDirectを使わなくなってしまう。
+    mozc_direct_circuit_broken: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -91,6 +126,9 @@ impl WindowsPlatform {
             giveup_tracker: crate::tsf::literal_facts::GiveUpTracker::default(),
             pending_giveup: None,
             pending_first_literal: None,
+            mozc_direct: None,
+            mozc_direct_unusable_for: None,
+            mozc_direct_circuit_broken: false,
         }
     }
 
@@ -1136,6 +1174,9 @@ impl WindowsPlatform {
         // ADR-293(BUG-234): OwnSendのスタンプ先(`apply_mechanism`はOSから自前取得しない、
         // round6 V4-2)。
         let mozc_target = self.mozc_target();
+        // ADR-293 10節step4: direct actuationの宛先(`cmd_window_handle`)。読めていなければ
+        // `None`(= `mozc_direct_ready` も偽、`decide_chain`はCHAIN_GJI_ONLYのまま変えない)。
+        let mozc_direct_cmd_window_handle = self.mozc_direct_target();
         crate::state::ImeControlView {
             focus: crate::state::FocusFacts {
                 class_name,
@@ -1145,6 +1186,7 @@ impl WindowsPlatform {
                 // async 経路が `ActuationTarget::capture(focus_gen)` に渡すのと同じ値。
                 focus_gen: self.output.ime_mode_focus_gen.get(),
                 mozc_target,
+                mozc_direct_cmd_window_handle,
             },
             observed: crate::state::ObservedState::from_snapshot(crate::tsf::observer::tsf_obs()),
             control: crate::state::ControlLog { shadow_on },
@@ -1252,6 +1294,98 @@ impl WindowsPlatform {
         }
         let tid = crate::observer::mozc_shm::thread_of_window(hwnd_addr);
         (tid != 0).then_some((tid, pid))
+    }
+
+    /// ADR-293 10節step4: `mozc_shm_shadow.rs`が読んだdirect actuationの宛先を
+    /// 更新する(`(tid, pid, cmd_window_handle)`。`cmd_window_handle == 0`
+    /// ("まだ窓が無い")・version 6未満・読めなかったときは`None`)。読むたびに
+    /// 無条件で上書きする(`mozc_shm.polling`等と同じ、古い値を残さない)。
+    ///
+    /// round2 R2-2でプロセス全体の回路遮断(`mozc_direct_circuit_broken`)に変えたため、
+    /// ここで`cmd_window_handle`の変化を見て解除する処理は無くなった——解除は
+    /// `clear_mozc_direct_circuit_broken_if_alive`(forkからの本物のackを見たとき)だけが行う。
+    pub(crate) fn set_mozc_direct_readiness(&mut self, target: Option<(u32, u32, u64)>) {
+        self.mozc_direct = target;
+    }
+
+    /// ADR-293 10節step4: 現在のフォーカス(`mozc_target()`)向けのdirect actuation宛先
+    /// (`cmd_window_handle`)が分かっているか。`(tid,pid)`が`mozc_target()`と一致しない
+    /// (フォーカスが変わった直後、まだ新しい値が来ていない)ときは`None`——古いスレッド宛の
+    /// 宛先を使わない。10節step6: この対象が`mark_mozc_direct_unusable`で「使用不可」
+    /// マークされている間も`None`(次のフォーカス変更まで、一時的な拒否)。Opusレビュー
+    /// `opus-review-step2to6` round2 R2-2: プロセス全体が回路遮断(`mozc_direct_circuit_broken`)
+    /// されている間も`None`(窓を問わない)。
+    #[must_use]
+    pub(crate) fn mozc_direct_target(&self) -> Option<u64> {
+        if self.mozc_direct_circuit_broken {
+            return None;
+        }
+        let target @ (tid, pid) = self.mozc_target()?;
+        if self.mozc_direct_unusable_for == Some(target) {
+            return None;
+        }
+        self.mozc_direct
+            .filter(|&(t, p, _)| t == tid && p == pid)
+            .map(|(_, _, handle)| handle)
+    }
+
+    /// ADR-293 10節step6: `(tid,pid)`をdirect actuation使用不可にする(一時的な拒否、
+    /// `report_mozc_shm`が`ConsumedUnusable`を返したとき、呼び出し元`mozc_shm_shadow.rs`
+    /// 経由)。次のフォーカス変更まで`mozc_direct_target()`がこの対象に対して`None`を返す。
+    pub(crate) fn mark_mozc_direct_unusable(&mut self, target: (u32, u32)) {
+        self.mozc_direct_unusable_for = Some(target);
+    }
+
+    /// ADR-293 10節step6: フォーカスが変わったら使用不可マークを解除する
+    /// (`mozc_shm_shadow.rs`が`focus_changed`のときに呼ぶ)。
+    pub(crate) fn clear_mozc_direct_unusable(&mut self) {
+        self.mozc_direct_unusable_for = None;
+    }
+
+    /// Opusレビュー`opus-review-step2to6` M5→round2 R2-2: direct actuationの経路自体が
+    /// 死んでいると判定し、**プロセス全体**を回路遮断する(`report_mozc_shm`が
+    /// `ConsumedUnusableNoAck`を返したとき、nonce有りの送信にackが一度もcapまで来なかった、
+    /// 呼び出し元`mozc_shm_shadow.rs`経由)。round1は`(tid,pid,cmd_window_handle)`単位の
+    /// 単一スロットで持っていたが、窓を行き来するたびに前の窓のマークが上書きされ、
+    /// 行き来するたびに操作を失い続ける事故があった(round2 R2-2)。名前の不一致や
+    /// ワイヤー不一致のような原因はプロセス全体に効くので、プロセス全体で止める方が
+    /// 原因に合っている。解除は`clear_mozc_direct_circuit_broken_if_alive`のみ。
+    pub(crate) fn mark_mozc_direct_circuit_broken(&mut self) {
+        if !self.mozc_direct_circuit_broken {
+            // Opusレビュー`opus-review-step2to6` round3 R3-1: 遮断が立ったこと自体が
+            // awase.logから分からないと、実測中に「MozcDirectが途中から動いていない」
+            // ことを見落とす。原因のnonce・フォーカス中の対象を添える。
+            tracing::warn!(
+                target: "awase::mozc_shm",
+                "[mozc-direct] circuit broken (nonce={} target={:?}): \
+                 ackが一度もcapまで来なかった、プロセス全体でMozcDirectを使用不可にする",
+                crate::hook::last_issued_direct_actuation_nonce(),
+                self.mozc_target(),
+            );
+        }
+        self.mozc_direct_circuit_broken = true;
+    }
+
+    /// Opusレビュー`opus-review-step2to6` round2 R2-3: forkからの本物のack
+    /// (`ack_nonce`が自分の発行した最後のnonceと一致、結果〈`Applied`/`Rejected`〉を
+    /// 問わない)を1回でも観測したら、回路遮断を解除する——「経路が生きている証拠」を
+    /// 見た時点で、遮断する理由(経路が死んでいるという判定)が成り立たなくなるため。
+    /// `cmd_window_handle`の変化だけを解除条件にすると、Mozcが単に遅かっただけ(cap直後に
+    /// 本物のackが`Applied`で届く)の場合でも、そのアプリのプロセスが終わるまで永久に
+    /// MozcDirectを使わなくなってしまう(round2 R2-3が指摘した新しい固着)。
+    pub(crate) fn clear_mozc_direct_circuit_broken_if_alive(&mut self, ack_nonce: Option<u32>) {
+        if !self.mozc_direct_circuit_broken {
+            return;
+        }
+        if ack_nonce.is_some_and(|n| n == crate::hook::last_issued_direct_actuation_nonce()) {
+            // round3 R3-1: 遮断と対になる解除もログに残す(いつ・どのnonceで戻ったか)。
+            tracing::info!(
+                target: "awase::mozc_shm",
+                "[mozc-direct] circuit cleared (nonce={}): forkからの本物のackを観測した",
+                crate::hook::last_issued_direct_actuation_nonce(),
+            );
+            self.mozc_direct_circuit_broken = false;
+        }
     }
 
     /// 同一フォーカスプローブ内で取得済みの process_name を再利用して更新する。

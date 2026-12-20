@@ -35,6 +35,15 @@ pub(super) struct MozcShmShadow {
     accepted_for: Option<(u32, u32)>,
     /// ADR-292 P の打鍵の保持中(短周期の読みが代わりに読む)は、通常の専用タイマーを張らない。
     timer_suspended: bool,
+    /// ADR-293 10節step5: 最後に`[mozc-direct] ack ...`をログ出力した`last_cmd_nonce`。
+    /// 同じ値を毎tick出力しない(値が変わったときだけ1回。拒否率計測用、5-3節の着手判断に使う)。
+    last_logged_direct_cmd_nonce: Option<u32>,
+    /// ADR-293(BUG-234、Opusレビュー`opus-review-step2to6` M4): direct-actuation閉ループの
+    /// キルスイッチ(`[diagnostics] mozc_direct_actuation`、既定false)。falseの間は
+    /// v6ブロックが読めていても`set_mozc_direct_readiness`へ常に`None`を渡し、
+    /// `mozc_direct_target()`を無条件で`None`にする——`decide_chain`は`CHAIN_GJI_ONLY`の
+    /// まま変わらない。
+    direct_actuation_enabled: bool,
 }
 
 impl MozcShmShadow {
@@ -57,13 +66,16 @@ impl MozcShmShadow {
             last_read_ms: None,
             accepted_for: None,
             timer_suspended: false,
+            last_logged_direct_cmd_nonce: None,
+            direct_actuation_enabled: false,
         }
     }
 }
 
 impl super::Runtime {
-    /// 起動時に、有効にするかを渡す。
-    pub(crate) fn init_mozc_shm(&mut self, enabled: bool) {
+    /// 起動時に、有効にするかを渡す。`direct_actuation_enabled`はADR-293の
+    /// direct-actuation閉ループ(M4)専用のキルスイッチで、`enabled`(診断ログ)とは独立。
+    pub(crate) fn init_mozc_shm(&mut self, enabled: bool, direct_actuation_enabled: bool) {
         self.mozc_shm = MozcShmShadow {
             enabled,
             last: None,
@@ -72,6 +84,8 @@ impl super::Runtime {
             last_read_ms: None,
             accepted_for: None,
             timer_suspended: false,
+            last_logged_direct_cmd_nonce: None,
+            direct_actuation_enabled,
         };
     }
 
@@ -161,6 +175,63 @@ impl super::Runtime {
         }
     }
 
+    /// ADR-293 10節step5 の ack ログ(`mozc_shm_read_once` から切り出した。新しい nonce を観測したときだけ 1 回出す)。
+    fn log_direct_ack(
+        &mut self,
+        direct_ack: Option<crate::state::mozc_shm::DirectActuationAck>,
+        own_send: Option<crate::state::mozc_shm::OwnSend>,
+        update_tick_ms: u64,
+    ) {
+        if let Some(a) = direct_ack.filter(|a| a.last_cmd_nonce != 0) {
+            if self.mozc_shm.last_logged_direct_cmd_nonce != Some(a.last_cmd_nonce) {
+                self.mozc_shm.last_logged_direct_cmd_nonce = Some(a.last_cmd_nonce);
+                let latency_ms = own_send
+                    .filter(|s| s.nonce == Some(a.last_cmd_nonce))
+                    .map(|s| update_tick_ms.saturating_sub(s.tick_ms))
+                    .or_else(|| {
+                        (crate::hook::last_issued_direct_actuation_nonce() == a.last_cmd_nonce)
+                            .then(|| {
+                                update_tick_ms.saturating_sub(
+                                    crate::hook::last_issued_direct_actuation_nonce_tick_ms(),
+                                )
+                            })
+                    });
+                tracing::info!(
+                    target: "awase::mozc_shm",
+                    "[mozc-direct] ack nonce={} result={:?} latency_ms={:?}",
+                    a.last_cmd_nonce,
+                    a.last_cmd_result,
+                    latency_ms
+                );
+            }
+        }
+    }
+
+    /// `report_mozc_shm` の戻り値のうち mozc-direct 側の後始末(`mozc_shm_read_once` から切り出した)。
+    fn apply_mozc_direct_report(
+        &mut self,
+        clear_own_send: bool,
+        unusable: bool,
+        dead_path: bool,
+        target: (u32, u32),
+    ) {
+        if clear_own_send {
+            crate::hook::clear_own_send();
+        }
+        // ADR-293 10節step6: 「拒否時の収束」。Opusレビュー`opus-review-step2to6` M5で
+        // 一時的な拒否と経路自体が死んでいる場合を分ける——前者(ackが`Rejected`)は
+        // 次のフォーカス変更まで`MozcDirect`を使用不可にするだけ(経路は生きている)。
+        // 後者(nonce有りのままackが一度もcapまで来なかった)はround2 R2-2で窓単位から
+        // プロセス全体の回路遮断に変えた(付け外しの繰り返しで操作を失い続ける事故を
+        // 防ぐ、窓を行き来しても再発しない)。解除は`clear_mozc_direct_circuit_broken_if_alive`
+        // (R2-3)のみ。`evaluate_drift`は変更しない(3節R3のまま)。
+        if dead_path {
+            self.platform.mark_mozc_direct_circuit_broken();
+        } else if unusable {
+            self.platform.mark_mozc_direct_unusable(target);
+        }
+    }
+
     /// 現在のフォーカスの窓のスレッドの共有メモリを 1 回読んで、belief に使う（診断の記録を含む）。
     ///
     /// `focus_changed` と 1 つ目の戻り値は `mozc_shm_on_tick` と同じ。`hold_baseline_ms` が `Some` なら、`decide_use` の
@@ -178,17 +249,42 @@ impl super::Runtime {
         let Some((tid, pid)) = self.platform.mozc_target() else {
             return (None, None);
         };
+        // ADR-293 10節step6: 「フォーカス変更まで不使用」フラグ(`mark_mozc_direct_unusable`)は
+        // フォーカスが変わったら解除する——対象が変わらなければ拒否の結論は変わらないはずなので、
+        // 同じ(tid,pid)のままでは解除しない。
+        if focus_changed {
+            self.platform.clear_mozc_direct_unusable();
+        }
 
         // 開けなかった窓は、フォーカスが変わるまで読まない（ADR-268 D1）。
         if !focus_changed && self.mozc_shm.absent_for == Some((tid, pid)) {
             return (None, None);
         }
-        let (reading, read_us) = crate::observer::mozc_shm::read(tid, pid);
+        let (reading, direct_ack, read_us) = crate::observer::mozc_shm::read(tid, pid);
         let outcome = outcome_of(&reading, pid);
         self.mozc_shm.absent_for =
             matches!(outcome, Outcome::Failed(ReadFailure::NotFound)).then_some((tid, pid));
         self.mozc_shm.accepted_for = matches!(outcome, Outcome::Accepted(_)).then_some((tid, pid));
         self.mozc_shm.polling = wants_timer(&outcome);
+        // ADR-293 10節step4/5: direct actuationの宛先(`cmd_window_handle`)を更新する。
+        // 受け入れでない読み・version 6未満・まだ窓が無い(`cmd_window_handle == 0`)ときは
+        // `None`——`mozc_direct_target()`が無条件で上書きするので、ここも無条件で呼ぶ
+        // (古い値を残さない、`polling`等と同じ作法)。
+        // Opusレビュー`opus-review-step2to6` M4: キルスイッチ(`direct_actuation_enabled`、
+        // 既定false)が無効の間は、実際に読めていても常に`None`を渡し、`decide_chain`を
+        // `CHAIN_GJI_ONLY`のまま保つ。
+        self.platform.set_mozc_direct_readiness(
+            self.mozc_shm
+                .direct_actuation_enabled
+                .then(|| {
+                    matches!(outcome, Outcome::Accepted(_))
+                        .then(|| direct_ack)
+                        .flatten()
+                        .filter(|a| a.cmd_window_handle != 0)
+                        .map(|a| (tid, pid, a.cmd_window_handle))
+                })
+                .flatten(),
+        );
         // 読みの間隔が TTL（`MOZC_SHM_OBSERVATION_TTL_MS`）を超えたら記録する（TTL の見直しの材料。ADR-268）。
         let stamp_ms = crate::hook::current_tick_ms();
         if let Some(prev) = self.mozc_shm.last_read_ms {
@@ -216,6 +312,10 @@ impl super::Runtime {
             // 進む baseline_ms ではなく、IMEの開閉/モードを動かす目的の送信だけに限定する
             // (platform_state.rs::report_mozc_shmのdocコメント参照。計算自体はそちら側で行う、
             // ここでは生の時刻だけを渡す)。
+            // direct actuationの発行時刻も`ime_actuation_send_tick_ms`経由でこのbaselineに
+            // 合流する(`apply_mozc_direct`が成功時に`note_ime_actuation_send()`を呼ぶ、
+            // ADR-293 10節step5)——専用の`mozc_direct_post_tick_ms`は常にこれ以下になる
+            // ため冗長として撤去した(Opusレビュー`opus-review-step2to6` L2)。
             let ime_actuation_baseline_ms = crate::hook::imm_cross_write_tick_ms()
                 .max(crate::hook::ime_actuation_send_tick_ms());
             // ADR-293(BUG-234): own_sendは単一スロットのグローバルなスタンプ(`hook`)。
@@ -223,19 +323,57 @@ impl super::Runtime {
             // 消すべきと判定したら2つ目の戻り値で伝え返す(`platform_state.rs`は`hook`を
             // 直接呼べないため)。
             let own_send = crate::hook::own_send();
-            let (used, clear_own_send) = self.platform_state.ime.report_mozc_shm(
-                *shm,
-                raw.update_tick_ms,
-                now_ms,
-                baseline_ms,
-                ime_actuation_baseline_ms,
-                own_send,
-                (tid, pid),
-                crate::state::TickMs(now_ms),
-            );
-            if clear_own_send {
-                crate::hook::clear_own_send();
-            }
+            // ADR-293 10節step3: `direct_ack`は`observer::mozc_shm::read`が`shm`/`raw`と
+            // 同じ2段目のseqlock読みから取った、version 6のdirect actuation確認結果
+            // (生の解釈)。`classify_own_request`が期待する既に解釈済みの`OwnSendAck`へ
+            // ここで変換する(nonceの一致判定自体は`classify_own_request`項目1の仕事、
+            // ここは型の変換だけ)。`last_cmd_nonce == 0`("まだ1件も処理していない")は
+            // `None`のまま渡す。
+            let ack = direct_ack.filter(|a| a.last_cmd_nonce != 0).map(|a| {
+                crate::state::mozc_shm::OwnSendAck {
+                    nonce: a.last_cmd_nonce,
+                    applied: matches!(
+                        a.last_cmd_result,
+                        crate::state::mozc_shm::DirectActuationResult::Applied
+                    ),
+                    update_tick_ms: raw.update_tick_ms,
+                }
+            });
+            // Opusレビュー`opus-review-step2to6` round2 R2-3: forkからのackが自分の発行した
+            // 最後のnonceと一致するなら、「経路は生きている」証拠としてプロセス全体の回路遮断
+            // (`mozc_direct_circuit_broken`、R2-2)を解除する——結果(`Applied`/`Rejected`)を
+            // 問わない。`own_send`は`report_mozc_shm`にすでに消費されている場合があるため、
+            // `own_send`経由ではなく`hook::last_issued_direct_actuation_nonce()`(消費されない
+            // 記録)と直接比較する。
+            self.platform
+                .clear_mozc_direct_circuit_broken_if_alive(direct_ack.map(|a| a.last_cmd_nonce));
+            // ADR-293 10節step5: 拒否率計測用のログ(5-3節の着手判断に使う)。新しいnonceを
+            // 観測したときだけ1回出す(同じ値を毎tick出力しない)。`own_send`が同じnonceを
+            // 持っていればそこから送信時刻を取り、latencyを添える。
+            //
+            // Opusレビュー`opus-review-step2to6` round2 R2-9(L3): forkは`UpdateContext`
+            // (状態のPublish)の**後**に`SetLastCommandResult`(ack)を別のFlushで書くため、
+            // その間に読むと項目2(読みが`own_send.open`と一致)で`own_send`が先に消費され、
+            // ackが見えるtickには`own_send`が既に`None`になっていることが多い。`own_send`が
+            // 使えない場合は`hook::last_issued_direct_actuation_nonce[_tick_ms]`
+            // (`classify_own_request`に消費されない、R2-3で新設)にフォールバックする——
+            // このackのnonceが自分が最後に発行したnonceと一致する場合のみ、その送信時刻から
+            // latencyを計算できる(一致しない古いnonceの送信時刻はこの単一スロットには残って
+            // いない)。
+            self.log_direct_ack(direct_ack, own_send, raw.update_tick_ms);
+            let (used, clear_own_send, unusable, dead_path) =
+                self.platform_state.ime.report_mozc_shm(
+                    *shm,
+                    raw.update_tick_ms,
+                    now_ms,
+                    baseline_ms,
+                    ime_actuation_baseline_ms,
+                    own_send,
+                    ack,
+                    (tid, pid),
+                    crate::state::TickMs(now_ms),
+                );
+            self.apply_mozc_direct_report(clear_own_send, unusable, dead_path, (tid, pid));
             (
                 shm.effective_mode.map(|mode| (mode, raw.update_tick_ms)),
                 Some(used),

@@ -423,6 +423,60 @@ fn count_post_message_none_calls(content: &str) -> usize {
     count
 }
 
+/// `PostMessageW(Some(..` 呼び出し（他プロセス/他窓宛てのpost、hwnd=NULLの
+/// `count_post_message_none_calls`とは別軸）の件数を数える。
+fn count_post_message_some_calls(content: &str) -> usize {
+    let mut count = 0;
+    let mut rest = content;
+    while let Some(idx) = rest.find("PostMessageW") {
+        rest = &rest[idx + "PostMessageW".len()..];
+        let after_ws = rest.trim_start();
+        let Some(after_paren) = after_ws.strip_prefix('(') else {
+            continue;
+        };
+        let first_arg = after_paren.trim_start();
+        if first_arg.starts_with("Some(") {
+            count += 1;
+        }
+        rest = after_paren;
+    }
+    count
+}
+
+/// ADR-293 10節step5(Opusレビュー`opus-review-step2to6` M3): 他プロセス/他窓宛ての
+/// `PostMessageW(Some(..)` 呼び出しは、本番コードで3箇所に限定される
+/// (`win32.rs::post_to_main_thread_inner`のengine_hwnd宛て、
+/// `app/bootstrap.rs`の多重起動検知によるWM_DUPLICATE_INSTANCE、
+/// `ime_controller.rs::apply_mozc_direct`のmozc-readable fork宛てdirect actuation)。
+/// 新しい呼び出し元が無宣言で増えていないかをこのテストで固定する
+/// (`lints/actuation_call_guard::RESTRICTED_CALLS`の`apply_mozc_direct`エントリと対)。
+#[test]
+fn post_message_some_sites_are_pinned() {
+    let mut sites = Vec::new();
+    for path in list_src_files() {
+        let content = read_crate_file(&path);
+        let production = production_code_only(&content);
+        let uncommented = non_comment_lines(production);
+        let count = count_post_message_some_calls(&uncommented);
+        if count > 0 {
+            sites.push((path, count));
+        }
+    }
+    sites.sort();
+    assert_eq!(
+        sites,
+        vec![
+            ("src/app/bootstrap.rs".to_string(), 1),
+            ("src/ime_controller.rs".to_string(), 1),
+            ("src/win32.rs".to_string(), 1),
+        ],
+        "PostMessageW(Some(..)) call sites changed — if this is a new, intentional \
+         write path to another process/window, add it to \
+         lints/actuation_call_guard::RESTRICTED_CALLS and update this list; if it's \
+         accidental, it's a new unreviewed actuation confluence point (fix-requires-evidence.md)"
+    );
+}
+
 /// `production_code_only` が CRLF チェックアウトでも `#[cfg(test)] mod tests` を
 /// 切り落とすことの回帰テスト（上の doc 参照）。
 #[test]
@@ -8847,13 +8901,17 @@ fn mozc_shm_reader_touches_belief_only_through_report_mozc_shm() {
         "共有メモリの読みを belief に使う入口は ImeStateHub::report_mozc_shm の 1 つだけ（ADR-268）"
     );
 
-    // 診断の記録の有効化は設定の値を起動時に 1 度だけ渡す（belief への接続はこのフラグと無関係）。
+    // 診断の記録の有効化・direct-actuationのキルスイッチ(ADR-293 M4)は設定の値を起動時に
+    // 1 度だけ渡す（belief への接続はこのフラグと無関係）。
     let boot = compact("src/app/bootstrap.rs");
     assert_eq!(
-        boot.matches("app.init_mozc_shm(config.diagnostics.mozc_shm_shadow)")
-            .count(),
+        boot.matches(
+            "app.init_mozc_shm(config.diagnostics.mozc_shm_shadow,config.diagnostics.mozc_direct_actuation,)"
+        )
+        .count(),
         1,
-        "bootstrap.rs は `[diagnostics] mozc_shm_shadow` を起動時に 1 度だけ init_mozc_shm へ渡すこと"
+        "bootstrap.rs は `[diagnostics] mozc_shm_shadow`・`mozc_direct_actuation` を起動時に \
+         1 度だけ init_mozc_shm へ渡すこと"
     );
 
     // 呼び出しは `app_disabled` の打ち切りの後。
@@ -10485,9 +10543,11 @@ fn adr294_tray_reset_writes_belief_only_after_the_target_is_in_front() {
 }
 
 /// ADR-293(BUG-234、Opusレビュー指摘5-c): `OwnSend`のスタンプ(`crate::hook::note_own_send(`)の
-/// 呼び出し元を、開閉方向を持つ送信が実際に成功した経路の4箇所(3ファイル、direct postの
-/// 送信経路は本PRには無い)に固定する。新しい呼び出し元(round5 U1が警告した「モード切替のみの
-/// 送信でもスタンプしてしまう」欠陥の再発経路)が無断で増えていないかをこのテストで検知する。
+/// 呼び出し元を、開閉方向を持つ送信が実際に成功した経路の5箇所(3ファイル)に固定する。
+/// 10節step5で`apply_mozc_direct`の`PostMessageW`成功経路が5箇所目として加わった
+/// (direct postの送信経路、以前は無かった)。新しい呼び出し元(round5 U1が警告した
+/// 「モード切替のみの送信でもスタンプしてしまう」欠陥の再発経路)が無断で増えていないかを
+/// このテストで検知する。
 #[test]
 fn note_own_send_call_sites_are_pinned_to_successful_open_close_writes() {
     let files = list_src_files();
@@ -10504,13 +10564,14 @@ fn note_own_send_call_sites_are_pinned_to_successful_open_close_writes() {
     assert_eq!(
         breakdown,
         vec![
-            ("src/ime_controller.rs".to_string(), 2),
+            ("src/ime_controller.rs".to_string(), 3),
             ("src/platform.rs".to_string(), 1),
             ("src/runtime/open_chain.rs".to_string(), 1),
         ],
         "`note_own_send(` の呼び出し元はADR-293 5-2節が列挙する、開閉方向を持つ送信が実際に \
-         成功した4箇所(GjiDirect/MsImeDirect送信×2・`set_ime_open`のクロスプロセス書き込み・ \
-         `imm_cross_write`)だけに固定されています。実際: {breakdown:?}\n\
+         成功した5箇所(GjiDirect/MsImeDirect送信×2・`apply_mozc_direct`のPostMessageW・ \
+         `set_ime_open`のクロスプロセス書き込み・`imm_cross_write`)だけに固定されています。 \
+         実際: {breakdown:?}\n\
          モード切替のみの送信や、未送信outcomeの分岐からこの呼び出しを増やさないでください \
          (round5 U1/round6 V2が防いだ欠陥の再発経路になります)。"
     );
@@ -10559,5 +10620,18 @@ fn note_own_send_call_sites_are_pinned_to_successful_open_close_writes() {
     assert!(
         imm_cross_write.contains("matches!(raw, ActuationOutcome::Written)"),
         "imm_cross_writeのnote_own_sendは、ActuationOutcome::Writtenの分岐の中にあること"
+    );
+
+    // ADR-293 10節step5: `apply_mozc_direct`(`apply_mechanism`がMozcDirect機構の
+    // コマンドを委譲する専用関数、`apply_mechanism`自体の外)の呼び出しもここで固定する。
+    let apply_mozc_direct = extract_fn_body(&ime_controller, "fn apply_mozc_direct(");
+    assert_eq!(
+        count_real_calls(apply_mozc_direct, "note_own_send("),
+        1,
+        "apply_mozc_directの外にnote_own_sendの呼び出しが漏れていないか"
+    );
+    assert!(
+        apply_mozc_direct.contains("Ok(()) =>"),
+        "apply_mozc_directのnote_own_sendは、PostMessageWが成功した(Ok(()))分岐の中にあること"
     );
 }
