@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [2.5.0] - 2026-12-20
+
 ### 追加
 
 - **好みが分かれる設定を、設定画面から切り替えられるようにしました。** どの項目も、マウスを載せると選択肢ごとの動作の説明が出て、名前に既定値を書いてあります。既定はどれもこれまでの動作のままです。
@@ -12,6 +14,22 @@ All notable changes to this project will be documented in this file.
   - 「キー設定」: **Caps Lock を OFF にする場面**（`general.caps_lock_reset`）。そろえるキーと状態をリセット（既定）／そろえるキーだけ／状態をリセットだけ／触れない。
   - 「上級者向け設定」: **左 Shift 単独タップで半角英数**（`general.half_width_alnum_toggle`）を、チェックボックスから 3 択にしました。両方の IME で使う（既定）／Microsoft IME だけ／使わない。「Microsoft IME だけ」はこれまで `config.toml` でしか選べませんでした。
   - 「IME キー学習」: **学習結果を使う**（`general.use_learned_keymap_table`、既定 ON）。これまでは `config.toml` を直接編集するしかありませんでした。
+- **[Mozc Readable](https://github.com/cuzic/mozc-readable) と組み合わせたとき、IME の開閉を Mozc Readable に直接頼み、結果を確かめてから使う経路を加えました(実験的、既定は無効)。**`config.toml` の `[diagnostics]` に `mozc_direct_actuation = true` を書くと有効になります。Mozc Readable の `v3.35.6354-readable.2` 以降が必要です。
+
+### 修正
+
+- **IME キー学習の結果が、学習したのとは別の IME で使われることがありました**
+  - ATOK など(キー設定を読めない IME)で学習した結果が、GJI・Microsoft IME に戻したあとの予測に使われ、モードキーのあとの Engine の ON/OFF が実際の IME とずれることがありました。別の IME で学習し直すと、前の IME の結果も消えていました。
+  - 学習結果を IME ごとに保存し、今の IME の結果だけを使うようにしました。どの IME のものか分からない以前の結果は使わず、学習し直すよう案内します。
+- **GJI × Chrome などで英数キーを続けて 2 回押すと、awase と IME の入力モードが逆になることがありました**(issue #976)
+  - JIS キーボードの英数キーは離したことが届かないため、2 回目の押下を自動リピートとみなして追随していませんでした。
+  - 英数・カタカナ・ひらがななどの JIS のモードキーは、続けて押しても追随するようにしました。
+- **Microsoft IME(以前のバージョンを使う設定・キー設定がカスタム)で、IME の状態を読めない窓(Chrome・Edge など)の英数・カタカナ・ひらがなキーに Engine が追随しませんでした**(issue #946 の一部)
+  - カスタムのキー設定の表から、無変換/変換のキーしか効果を予測していませんでした。
+  - 英数・カタカナ・ひらがなの行も予測するようにしました。ATOK を使っている場合の同じ症状は、まだ直っていません。
+- **Mozc Readable で IME を明示的に OFF にした直後、Mozc 自身の切り替えの遅れを外部からの変化と取り違えて、awase が ON に戻ることがありました**
+  - Zed などで「svg」と打つと、`s` のあとの `v`・`g` がかなになるなどの症状です。
+  - awase 自身が送った開閉の結果が共有メモリに出るまでは、外部からの変化とみなさないようにしました。
 
 ## [2.4.0] - 2026-12-01
 
