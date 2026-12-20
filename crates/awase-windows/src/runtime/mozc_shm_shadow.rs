@@ -175,6 +175,63 @@ impl super::Runtime {
         }
     }
 
+    /// ADR-293 10節step5 の ack ログ(`mozc_shm_read_once` から切り出した。新しい nonce を観測したときだけ 1 回出す)。
+    fn log_direct_ack(
+        &mut self,
+        direct_ack: Option<crate::state::mozc_shm::DirectActuationAck>,
+        own_send: Option<crate::state::mozc_shm::OwnSend>,
+        update_tick_ms: u64,
+    ) {
+        if let Some(a) = direct_ack.filter(|a| a.last_cmd_nonce != 0) {
+            if self.mozc_shm.last_logged_direct_cmd_nonce != Some(a.last_cmd_nonce) {
+                self.mozc_shm.last_logged_direct_cmd_nonce = Some(a.last_cmd_nonce);
+                let latency_ms = own_send
+                    .filter(|s| s.nonce == Some(a.last_cmd_nonce))
+                    .map(|s| update_tick_ms.saturating_sub(s.tick_ms))
+                    .or_else(|| {
+                        (crate::hook::last_issued_direct_actuation_nonce() == a.last_cmd_nonce)
+                            .then(|| {
+                                update_tick_ms.saturating_sub(
+                                    crate::hook::last_issued_direct_actuation_nonce_tick_ms(),
+                                )
+                            })
+                    });
+                tracing::info!(
+                    target: "awase::mozc_shm",
+                    "[mozc-direct] ack nonce={} result={:?} latency_ms={:?}",
+                    a.last_cmd_nonce,
+                    a.last_cmd_result,
+                    latency_ms
+                );
+            }
+        }
+    }
+
+    /// `report_mozc_shm` の戻り値のうち mozc-direct 側の後始末(`mozc_shm_read_once` から切り出した)。
+    fn apply_mozc_direct_report(
+        &mut self,
+        clear_own_send: bool,
+        unusable: bool,
+        dead_path: bool,
+        target: (u32, u32),
+    ) {
+        if clear_own_send {
+            crate::hook::clear_own_send();
+        }
+        // ADR-293 10節step6: 「拒否時の収束」。Opusレビュー`opus-review-step2to6` M5で
+        // 一時的な拒否と経路自体が死んでいる場合を分ける——前者(ackが`Rejected`)は
+        // 次のフォーカス変更まで`MozcDirect`を使用不可にするだけ(経路は生きている)。
+        // 後者(nonce有りのままackが一度もcapまで来なかった)はround2 R2-2で窓単位から
+        // プロセス全体の回路遮断に変えた(付け外しの繰り返しで操作を失い続ける事故を
+        // 防ぐ、窓を行き来しても再発しない)。解除は`clear_mozc_direct_circuit_broken_if_alive`
+        // (R2-3)のみ。`evaluate_drift`は変更しない(3節R3のまま)。
+        if dead_path {
+            self.platform.mark_mozc_direct_circuit_broken();
+        } else if unusable {
+            self.platform.mark_mozc_direct_unusable(target);
+        }
+    }
+
     /// 現在のフォーカスの窓のスレッドの共有メモリを 1 回読んで、belief に使う（診断の記録を含む）。
     ///
     /// `focus_changed` と 1 つ目の戻り値は `mozc_shm_on_tick` と同じ。`hold_baseline_ms` が `Some` なら、`decide_use` の
@@ -303,29 +360,7 @@ impl super::Runtime {
             // このackのnonceが自分が最後に発行したnonceと一致する場合のみ、その送信時刻から
             // latencyを計算できる(一致しない古いnonceの送信時刻はこの単一スロットには残って
             // いない)。
-            if let Some(a) = direct_ack.filter(|a| a.last_cmd_nonce != 0) {
-                if self.mozc_shm.last_logged_direct_cmd_nonce != Some(a.last_cmd_nonce) {
-                    self.mozc_shm.last_logged_direct_cmd_nonce = Some(a.last_cmd_nonce);
-                    let latency_ms = own_send
-                        .filter(|s| s.nonce == Some(a.last_cmd_nonce))
-                        .map(|s| raw.update_tick_ms.saturating_sub(s.tick_ms))
-                        .or_else(|| {
-                            (crate::hook::last_issued_direct_actuation_nonce() == a.last_cmd_nonce)
-                                .then(|| {
-                                    raw.update_tick_ms.saturating_sub(
-                                        crate::hook::last_issued_direct_actuation_nonce_tick_ms(),
-                                    )
-                                })
-                        });
-                    tracing::info!(
-                        target: "awase::mozc_shm",
-                        "[mozc-direct] ack nonce={} result={:?} latency_ms={:?}",
-                        a.last_cmd_nonce,
-                        a.last_cmd_result,
-                        latency_ms
-                    );
-                }
-            }
+            self.log_direct_ack(direct_ack, own_send, raw.update_tick_ms);
             let (used, clear_own_send, unusable, dead_path) =
                 self.platform_state.ime.report_mozc_shm(
                     *shm,
@@ -338,21 +373,7 @@ impl super::Runtime {
                     (tid, pid),
                     crate::state::TickMs(now_ms),
                 );
-            if clear_own_send {
-                crate::hook::clear_own_send();
-            }
-            // ADR-293 10節step6: 「拒否時の収束」。Opusレビュー`opus-review-step2to6` M5で
-            // 一時的な拒否と経路自体が死んでいる場合を分ける——前者(ackが`Rejected`)は
-            // 次のフォーカス変更まで`MozcDirect`を使用不可にするだけ(経路は生きている)。
-            // 後者(nonce有りのままackが一度もcapまで来なかった)はround2 R2-2で窓単位から
-            // プロセス全体の回路遮断に変えた(付け外しの繰り返しで操作を失い続ける事故を
-            // 防ぐ、窓を行き来しても再発しない)。解除は`clear_mozc_direct_circuit_broken_if_alive`
-            // (R2-3)のみ。`evaluate_drift`は変更しない(3節R3のまま)。
-            if dead_path {
-                self.platform.mark_mozc_direct_circuit_broken();
-            } else if unusable {
-                self.platform.mark_mozc_direct_unusable((tid, pid));
-            }
+            self.apply_mozc_direct_report(clear_own_send, unusable, dead_path, (tid, pid));
             (
                 shm.effective_mode.map(|mode| (mode, raw.update_tick_ms)),
                 Some(used),
