@@ -34,8 +34,8 @@ related_adr:
 ## 背景
 
 [BUG-249](../known-bugs/BUG-249.md) の記録(dragonflyg4、Mozc Readable v6 の共有メモリを正解にした ADR-298 の記録係、
-2026-12-11 07:00〜15:00 JST)。**動いていた awase は develop ではなく、mozc-direct 入りの実験ビルド**(`ci/directact-real`
-系。閉じるときに mozc-direct を先に試し、失敗すると GjiDirect の VK_IME_OFF に回る)。develop で同じ取りこぼしが起きるかは
+2026-12-11 07:00〜15:00 JST)。**動いていた awase は develop ではなく、mozc-direct 入りの実験ビルド**(`b79f9b41`、
+`exp/mozc-direct-actuation-step2` 系。閉じるときに mozc-direct を先に試し、失敗すると GjiDirect の VK_IME_OFF に回る)。develop で同じ取りこぼしが起きるかは
 未確認。
 
 | 事実 | 数字 |
@@ -48,6 +48,7 @@ related_adr:
 | 別のプロセスからの注入での再現(無操作 0.3〜30 秒の後) | Edge 26/26、herdr 24/24 が届いて閉じた(再現 0/50) |
 | 閉じた後に物理のひらがなキーで開け直した回 | 46 回、閉じてから 0.4〜1.4 秒後 |
 | 送る前から閉だった回に送った VK_IME_OFF | 12 回。Mozc は通しただけで、状態は変わらなかった(アプリへは届いている) |
+| 続く 24 時間(2026-12-12〜13、同じビルド・同じプロセス) | 開の状態での VK_IME_OFF 109 回で失敗 0 回。`WM_NULL` の応答が 446 ms 遅れた回もキーは遅れて届いた |
 
 awase は物理キーもすべて hook で消費し、engine スレッドが SendInput で送り直す(`hook.rs:2051-2055`、
 `executor.rs::enqueue_reinject`)。ADR-298 の記録係の低レベルフックは awase より後に入れたので、物理キーと、awase が
