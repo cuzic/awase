@@ -257,3 +257,4 @@
 | [BUG-245](BUG-245.md) | 修正(ADR-296 段階 1)。実機は未確認 | ATOK など(キー設定を読めない IME)で学習した結果が、GJI・Microsoft IME に戻したあとの予測に使われ… |
 | [BUG-246](BUG-246.md) | 修正(未マージ)。実機は未確認 | GJI × Chrome で英数キーを続けて 2 回押すと、2 回目を自動リピートとみなして追随せず、awase と IME の入力モードが逆に… |
 | [BUG-247](BUG-247.md) | 警告のみ実装(照合は未変更) | Ctrl/Shift+半角/全角(VK_KANJI)のコンボ設定が 0xF3/0xF4 で届くため照合に一致せず働かない(issue #986) |
+| [BUG-250](BUG-250.md) | 修正(未マージ)。CI の実機経路で確認 | engine_on / engine_off に "Ctrl+VK_KANJI" を設定しても、JIS の Ctrl+半角/全角 では Engine が切り替わらず… |
