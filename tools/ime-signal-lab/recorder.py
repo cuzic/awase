@@ -1,21 +1,30 @@
 """ADR-298 段階 1 の記録係: Mozc Readable の共有メモリ(正解)と、外の手がかり(候補窓の SHOW/HIDE・前景・フォーカス)と、
 IME のキー・修飾キーを、同じ時計(QueryPerformanceCounter)で 1 行 1 件の JSON に記録する。
 
-awase とは別のプロセスで動かす(awase の本番は変えない)。窓のタイトルと文字のキーは記録しない。
+awase とは別のプロセスで動かす(awase の本番は変えない)。窓のタイトルと文字のキーは記録しない。無変換・変換は NICOLA の
+親指キーなので、Ctrl を押しているときか注入のときだけ記録する(`key_should_record`)。
 
     py -3 -I recorder.py --out C:\\path\\to\\lab-YYYYMMDD.jsonl         # Ctrl+C で止める
+    py -3 -I recorder.py --out ... --no-ping                             # WM_NULL を送らない(ping が結果を変えるかの対照)
     py -3 -I recorder.py --selftest                                      # 解析の部品の自己テスト(Linux でも動く)
 
+フックの中ではファイルに書かない(行を書き込み用のスレッドのキューに入れるだけ)。LowLevelHooksTimeout を超えると Windows は
+フックを黙って外すため。読み・ping・書き込みのスレッドが例外で止まったら `error` の行を出して記録全体を止める(黙って止まると、
+共有メモリが変わらない記録が「キーが届かなかった」と区別できなくなる)。
+
 出力の種類(`kind`):
-- `header`: 開始時の QueryPerformanceFrequency・UTC・引数
+- `header`: 開始時の QueryPerformanceFrequency・UTC・引数(`ping`=WM_NULL を送るか、`thumb_keys`=親指キーの記録の条件)
+- `error`: スレッドが例外で止まった(`where`・`error`)。この行の後に `footer` が出て記録は終わる
 - `shm`: フォーカスのスレッドの共有メモリが変わった(全項目。version 6 なら開閉の変化の経路別の数も)
 - `shm_missing`: フォーカスのスレッドに共有メモリが無い(スレッドが変わったときだけ 1 回)
 - `win`: 候補窓の SHOW/HIDE(`event`=show/hide、`cls`)、前景(`foreground`)、フォーカス(`focus`)
-- `key`: IME のキーと修飾キーの Down/Up(`vk`・`up`・`injected`)
-- `ping`(schema 2): 開閉のキー(`PING_VKS`)の Down のたびに、そのときフォーカスを持つ窓へ 1.5 秒間 50ms ごとに
-  `WM_NULL` を `SendMessageTimeout` で送った応答時間(`pings`=[[起点からの ms, 応答の ms, 成否], ...])と、
-  起点での `GUITHREADINFO.flags`(メニュー・移動/サイズ変更のモーダルループ中か)。キーが IME に届かない間、
-  アプリのスレッドが止まっていたのかを見る(ADR-298、2026-12-11 の 4 件の取りこぼし)。
+- `key`: IME のキーと修飾キーの Down/Up(`vk`・`up`・`injected`・`extended`、`time`=KBDLLHOOKSTRUCT.time。フックの
+  呼ばれた遅れや外れを後から見るため)
+- `ping`(schema 2): 開閉のキー(`PING_VKS`)の Down のたびに、ping のスレッドがその起点をキューから取り出したときに
+  フォーカスを持つ窓へ 1.5 秒間 50ms ごとに `WM_NULL` を `SendMessageTimeout` で送った応答時間
+  (`pings`=[[測り始めからの ms, 応答の ms, 成否], ...])と、取り出したときの `GUITHREADINFO.flags`(メニュー・移動/サイズ変更の
+  モーダルループ中か)。前の測定の間に来た起点は `merged_triggers`=[[qpc, vk], ...] にまとめる。キーが IME に届かない間、
+  アプリのスレッドが止まっていたのかを見る(ADR-298、BUG-249)。
 
 時刻: `qpc`(QueryPerformanceCounter、共有メモリの `open_change_qpc` と同じ時計)と `utc`(GetSystemTimePreciseAsFileTime を ISO 8601 に)。
 """
@@ -53,6 +62,8 @@ assert struct.calcsize(FMT_V6) == 112
 # 記録する VK: IME のキーと修飾キーだけ(文字のキーは記録しない)。
 IME_VKS = {0x15, 0x16, 0x19, 0x1A, 0x1C, 0x1D, 0xF0, 0xF1, 0xF2, 0xF3, 0xF4, 0xF5, 0xF6}
 MODIFIER_VKS = {0x10, 0x11, 0x12, 0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5}
+THUMB_VKS = {0x1C, 0x1D}  # 変換・無変換 = NICOLA の親指キー。打鍵ごとに残すと文字の候補が絞れるので、Ctrl 付きか注入だけ
+CTRL_VKS = {0x11, 0xA2, 0xA3}
 PING_VKS = {0x16, 0x1A, 0xF0, 0xF2, 0xF3, 0xF4}  # VK_IME_ON・VK_IME_OFF・英数・ひらがな・半角/全角
 PING_SPAN_MS, PING_STEP_MS, PING_TIMEOUT_MS = 1500, 50, 2000
 CANDIDATE_CLASSES = {"MozcCandidateWindow", "GoogleJapaneseInputCandidateWindow"}
@@ -88,6 +99,23 @@ def decode_block(raw: bytes) -> dict | None:
 
 def changed(prev: dict | None, cur: dict) -> bool:
     return prev != cur
+
+
+def key_should_record(vk: int, injected: bool, ctrl_down: bool) -> bool:
+    """フックで見たキーを記録するか。文字のキーは記録しない。親指キーは Ctrl を押しているときか注入のときだけ。"""
+    if vk in THUMB_VKS:
+        return ctrl_down or injected
+    return vk in IME_VKS or vk in MODIFIER_VKS
+
+
+def make_ping_record(trigger: tuple[int, int], merged: list[tuple[int, int]], start_qpc: int, tid: int, pid: int,
+                     proc: str, cls: str, gui: tuple[int, bool, bool] | None, pings: list) -> dict:
+    """`ping` の行。`gui` は (flags, capture あり, menu owner あり)。GetGUIThreadInfo が失敗したら None。"""
+    return {"kind": "ping", "trigger_vk": trigger[1], "trigger_qpc": trigger[0], "start_qpc": start_qpc,
+            "tid": tid, "pid": pid, "proc": proc, "cls": cls,
+            "gui_flags": gui[0] if gui else None, "has_capture": bool(gui and gui[1]),
+            "has_menu_owner": bool(gui and gui[2]),
+            "merged": len(merged), "merged_triggers": [[q, vk] for q, vk in merged], "pings": pings}
 
 
 # ---- Windows 側 --------------------------------------------------------------------------------------------------
@@ -147,6 +175,8 @@ def run(args) -> int:  # pragma: no cover - Windows でだけ動く
     u32.SendMessageTimeoutW.argtypes = [wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM, wt.UINT, wt.UINT,
                                         ctypes.POINTER(ctypes.c_size_t)]
     u32.SendMessageTimeoutW.restype = ctypes.c_ssize_t
+    u32.UnhookWinEvent.argtypes = [wt.HANDLE]
+    u32.UnhookWindowsHookEx.argtypes = [wt.HHOOK]
 
     def qpc() -> int:
         v = ctypes.c_longlong()
@@ -163,17 +193,39 @@ def run(args) -> int:  # pragma: no cover - Windows でだけ動く
     freq = ctypes.c_longlong()
     k32.QueryPerformanceFrequency(ctypes.byref(freq))
 
+    import queue
+
     out = open(args.out, "a", encoding="utf-8")
-    lock = threading.Lock()
+    out_q: "queue.Queue[dict]" = queue.Queue()
+    stop = threading.Event()
+    writer_done = threading.Event()
 
     def emit(rec: dict) -> None:
-        rec = {"qpc": qpc(), "utc": utc_now(), **rec}
-        line = json.dumps(rec, ensure_ascii=False, separators=(",", ":"))
-        with lock:
-            out.write(line + "\n")
+        """打刻してキューに入れるだけ(フックの中からも呼ぶ。JSON 化と書き込みは writer で)。"""
+        out_q.put({"qpc": qpc(), "utc": utc_now(), **rec})
+
+    def fail(where: str, e: BaseException) -> None:
+        print(f"recorder: {where} stopped: {e!r}", file=sys.stderr)
+        emit({"kind": "error", "where": where, "error": repr(e)})
+        stop.set()
+
+    def writer() -> None:
+        try:
+            while not (writer_done.is_set() and out_q.empty()):
+                try:
+                    rec = out_q.get(timeout=0.2)
+                except queue.Empty:
+                    continue
+                out.write(json.dumps(rec, ensure_ascii=False, separators=(",", ":")) + "\n")
+                if out_q.empty():
+                    out.flush()
+        except Exception as e:  # 書けないなら記録は続けられない
+            print(f"recorder: writer stopped: {e!r}", file=sys.stderr)
+            stop.set()
+        finally:
             out.flush()
 
-    proc_names: dict[int, str] = {}
+    proc_names: dict[int, str] = {}  # pid の再利用で古くなるので、前景の変化と shm_missing で捨てる
 
     def proc_name(pid: int) -> str:
         if pid in proc_names:
@@ -238,9 +290,13 @@ def run(args) -> int:  # pragma: no cover - Windows でだけ動く
         finally:
             k32.CloseHandle(h)
 
-    stop = threading.Event()
-
     def poller() -> None:
+        try:
+            poller_loop()
+        except Exception as e:
+            fail("poller", e)
+
+    def poller_loop() -> None:
         winmm.timeBeginPeriod(1)
         ev = k32.OpenEventW(0x00100000, False, "Local\\mozc-readable-ime-changed")  # SYNCHRONIZE
         last: dict | None = None
@@ -262,6 +318,7 @@ def run(args) -> int:  # pragma: no cover - Windows でだけ動く
                 if block is None:
                     if missing_for != tid:
                         missing_for = tid
+                        proc_names.pop(pid, None)
                         emit({"kind": "shm_missing", "tid": tid, "pid": pid, "proc": proc_name(pid)})
                     last = None
                     continue
@@ -272,15 +329,19 @@ def run(args) -> int:  # pragma: no cover - Windows でだけ動く
         finally:
             winmm.timeEndPeriod(1)
 
-    import queue
-
     ping_q: "queue.Queue[tuple[int, int]]" = queue.Queue()
 
     def pinger() -> None:
+        try:
+            pinger_loop()
+        except Exception as e:
+            fail("pinger", e)
+
+    def pinger_loop() -> None:
         """開閉のキーの後、フォーカスの窓のスレッドが WM_NULL に応答するまでの時間を測る(フックを待たせない)。"""
         while not stop.is_set():
             try:
-                trig_qpc, vk = ping_q.get(timeout=0.2)
+                trigger = ping_q.get(timeout=0.2)
             except queue.Empty:
                 continue
             fg = u32.GetForegroundWindow()
@@ -307,18 +368,15 @@ def run(args) -> int:  # pragma: no cover - Windows でだけ動く
                 if rest > 0:
                     time.sleep(rest / 1000)
             # 測っている間に来た起点はまとめる(同じ窓の同じ間を測っているので)。
-            merged = 0
+            merged = []
             while True:
                 try:
-                    ping_q.get_nowait()
-                    merged += 1
+                    merged.append(ping_q.get_nowait())
                 except queue.Empty:
                     break
-            emit({"kind": "ping", "trigger_vk": vk, "trigger_qpc": trig_qpc, "start_qpc": start, "tid": tid,
-                  "pid": pid.value, "proc": proc_name(pid.value), "cls": class_of(hwnd),
-                  "gui_flags": info.flags if ok_info else None,
-                  "has_capture": bool(ok_info and info.hwndCapture), "has_menu_owner": bool(ok_info and info.hwndMenuOwner),
-                  "merged": merged, "pings": pings})
+            gui = (info.flags, bool(info.hwndCapture), bool(info.hwndMenuOwner)) if ok_info else None
+            emit(make_ping_record(trigger, merged, start, tid, pid.value, proc_name(pid.value), class_of(hwnd), gui,
+                                  pings))
 
     # ---- フック(メインスレッドのメッセージループで受ける) ----
     WINEVENTPROC = ctypes.WINFUNCTYPE(None, wt.HANDLE, wt.DWORD, wt.HWND, wt.LONG, wt.LONG, wt.DWORD, wt.DWORD)
@@ -339,20 +397,31 @@ def run(args) -> int:  # pragma: no cover - Windows でだけ動く
                 return
             pid = wt.DWORD()
             tid = u32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            if event == EVENT_SYSTEM_FOREGROUND:
+                proc_names.pop(pid.value, None)
             emit({"kind": "win", "event": "foreground" if event == EVENT_SYSTEM_FOREGROUND else "focus",
                   "cls": class_of(hwnd), "tid": tid, "pid": pid.value, "proc": proc_name(pid.value)})
         except Exception as e:  # フックの中で例外を外へ出さない
             print(f"recorder: winevent error: {e}", file=sys.stderr)
 
+    ctrl_held: set[int] = set()  # フックの中だけで触る(メインスレッド)
+
     def on_key(code, wparam, lparam):
-        if code == 0:
-            k = ctypes.cast(lparam, ctypes.POINTER(KBDLLHOOKSTRUCT)).contents
-            if k.vkCode in IME_VKS or k.vkCode in MODIFIER_VKS:
+        try:
+            if code == 0:
+                k = ctypes.cast(lparam, ctypes.POINTER(KBDLLHOOKSTRUCT)).contents
+                vk = k.vkCode
                 up = wparam in (0x0101, 0x0105)  # WM_KEYUP / WM_SYSKEYUP
-                emit({"kind": "key", "vk": k.vkCode, "up": up, "injected": bool(k.flags & 0x10),
-                      "extended": bool(k.flags & 0x01)})
-                if not up and k.vkCode in PING_VKS:
-                    ping_q.put((qpc(), k.vkCode))
+                injected = bool(k.flags & 0x10)
+                if vk in CTRL_VKS:
+                    (ctrl_held.discard if up else ctrl_held.add)(vk)
+                if key_should_record(vk, injected, bool(ctrl_held)):
+                    emit({"kind": "key", "vk": vk, "up": up, "injected": injected,
+                          "extended": bool(k.flags & 0x01), "time": k.time})
+                    if args.ping and not up and vk in PING_VKS:
+                        ping_q.put((qpc(), vk))
+        except Exception as e:  # フックの中で例外を外へ出さない(CallNextHookEx は必ず呼ぶ)
+            print(f"recorder: key hook error: {e!r}", file=sys.stderr)
         return u32.CallNextHookEx(None, code, wparam, lparam)
 
     winevent_cb = WINEVENTPROC(on_winevent)
@@ -364,18 +433,21 @@ def run(args) -> int:  # pragma: no cover - Windows でだけ動く
     ]
     kb_hook = u32.SetWindowsHookExW(13, key_cb, k32.GetModuleHandleW(None), 0)  # WH_KEYBOARD_LL
 
+    tw = threading.Thread(target=writer, daemon=True)
+    tw.start()
     emit({"kind": "header", "qpc_freq": freq.value, "pid": os.getpid(), "hooks_ok": all(hooks) and bool(kb_hook),
-          "period_ms": args.period_ms, "schema": 2})
+          "period_ms": args.period_ms, "schema": 2, "ping": args.ping, "thumb_keys": "ctrl_or_injected"})
     t = threading.Thread(target=poller, daemon=True)
     t.start()
     tp = threading.Thread(target=pinger, daemon=True)
-    tp.start()
+    if args.ping:
+        tp.start()
     print(f"recorder: writing {args.out} (Ctrl+C to stop)", file=sys.stderr)
     msg = wt.MSG()
     end = time.monotonic() + args.duration if args.duration else None
     # GetMessageW で待つと Ctrl+C が効かないので、100ms ごとに戻る待ち方にする。
     try:
-        while end is None or time.monotonic() < end:
+        while (end is None or time.monotonic() < end) and not stop.is_set():
             u32.MsgWaitForMultipleObjects(0, None, False, 100, 0x04FF)  # QS_ALLINPUT
             while u32.PeekMessageW(ctypes.byref(msg), None, 0, 0, 1):  # PM_REMOVE
                 u32.TranslateMessage(ctypes.byref(msg))
@@ -384,13 +456,16 @@ def run(args) -> int:  # pragma: no cover - Windows でだけ動く
         pass
     stop.set()
     t.join(1)
-    tp.join(PING_SPAN_MS / 1000 + 2.5)
+    if args.ping:
+        tp.join(PING_SPAN_MS / 1000 + 2.5)
     for h in hooks:
         if h:
             u32.UnhookWinEvent(h)
     if kb_hook:
         u32.UnhookWindowsHookEx(kb_hook)
     emit({"kind": "footer"})
+    writer_done.set()
+    tw.join(5)
     out.close()
     return 0
 
@@ -420,6 +495,19 @@ def selftest() -> int:
     v5[0] = 0
     assert decode_block(struct.pack(FMT_V5, *v5)) is None
     assert block_size(6) == 272 and block_size(7) == 272 and block_size(5) == 160 and block_size(1) == 0
+    # 親指キー(無変換・変換)は Ctrl 付きか注入のときだけ。文字のキーは記録しない。
+    assert key_should_record(0x1D, injected=False, ctrl_down=True)
+    assert not key_should_record(0x1D, injected=False, ctrl_down=False)
+    assert not key_should_record(0x1C, injected=False, ctrl_down=False)
+    assert key_should_record(0x1C, injected=True, ctrl_down=False)
+    assert key_should_record(0x1A, injected=True, ctrl_down=False) and key_should_record(0xF2, False, False)
+    assert key_should_record(0xA2, False, False) and not key_should_record(0x41, False, True)
+    # ping の行の形(analyze.py が読む項目)
+    p = make_ping_record((100, 0x1A), [(120, 0xF2)], 105, 7, 8, "app.exe", "Cls", (0, False, True),
+                         [[0.0, 1.5, True], [50.0, 2000.0, False]])
+    assert p["kind"] == "ping" and p["trigger_vk"] == 0x1A and p["trigger_qpc"] == 100 and p["merged"] == 1
+    assert p["merged_triggers"] == [[120, 0xF2]] and p["has_menu_owner"] and not p["has_capture"]
+    assert make_ping_record((1, 2), [], 1, 0, 0, "?", "", None, [])["gui_flags"] is None
     print("recorder selftest: ok")
     return 0
 
@@ -429,6 +517,8 @@ def main() -> int:
     ap.add_argument("--out", default=f"lab-{datetime.datetime.now():%Y%m%d-%H%M%S}.jsonl")
     ap.add_argument("--period-ms", type=int, default=10, help="pulse を待つ上限(この周期でも読む)")
     ap.add_argument("--duration", type=float, default=0, help="秒。0 なら Ctrl+C まで")
+    ap.add_argument("--no-ping", dest="ping", action="store_false",
+                    help="開閉のキーの後に WM_NULL を送らない(ping が結果を変えるかの対照)")
     ap.add_argument("--selftest", action="store_true")
     args = ap.parse_args()
     if args.selftest:
