@@ -6112,7 +6112,12 @@ const SOLO_REPEAT_EXTRA_OPTIONS: &[(&str, &str)] = &[("Insert", "VK_INSERT")];
 /// なってしまう。`ALT_IMPERSONATION_OPTIONS` と同じ
 /// 「用途ごとに候補リストを分離する」既存パターンに倣う。
 const IME_MODE_KEY_OPTIONS: &[(&str, &str)] =
-    &[("英数", "VK_DBE_ALPHANUMERIC"), ("漢字", "VK_KANJI")];
+    &[("英数", "VK_DBE_ALPHANUMERIC"), (KANJI_LABEL, "VK_KANJI")];
+
+/// 「漢字」（`VK_KANJI`）の表示名（issue #986）。JIS キーボードには「漢字」だけの刻印は無く、0x19 は
+/// Alt+半角/全角 として届く。Ctrl・Shift 付きのコンボは半角/全角（0xF3/0xF4）にも一致する
+/// （`vk::with_hankaku_zenkaku_aliases`）ので、半角/全角キーのことだと分かる名前にする。
+const KANJI_LABEL: &str = "漢字(半角/全角)";
 
 #[cfg(test)]
 mod ime_mode_key_options_tests {
@@ -6136,7 +6141,7 @@ mod ime_mode_key_options_tests {
         assert!(
             IME_MODE_KEY_OPTIONS
                 .iter()
-                .any(|(label, internal)| *label == "漢字" && *internal == "VK_KANJI")
+                .any(|(label, internal)| *label == super::KANJI_LABEL && *internal == "VK_KANJI")
         );
     }
 
