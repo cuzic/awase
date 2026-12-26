@@ -13,9 +13,10 @@ summary: |-
   ctx がそろう)、出力が空ならその場で、空でなければ executor のキューの末尾に積んで送る形にした(保持はしない)。再送の
   view は `applied` を見ない `None`、授権は押下の授権(`issue_echo`)。予約の取り消しは単調な数 `probe_actuation_fence`・
   belief の向き・チェーンで判定し、時機の打鍵が絶対の明示の押下なら再送しない。
+  続く 24 時間の記録(同じビルド)では 109 回中 0 回で再現しなかった。develop で再現するまで保留する。
 status: |-
-  提案(2026-12-15、round3 反映済み・round4 のレビュー前)。所有者が方針(べき等なキーを念のためもう一度送る。送る時機は
-  次の打鍵の直前)を承認。実装前。
+  提案・保留(2026-12-26)。develop(`3e9ce3be` 以後は mozc-direct 入り)で BUG-249 が再現するまで実装しない。round4 の
+  レビューも再現の後。所有者が方針(べき等なキーを念のためもう一度送る。送る時機は次の打鍵の直前)は承認済み。round3 反映済み。
 related_adr:
   - "ADR-298"
   - "ADR-293"
@@ -33,10 +34,15 @@ related_adr:
 
 ## 背景
 
+コードの所在の行番号は、断りが無ければ round3 のレビューの時点の origin/develop `7bc23205` のもの(今の develop ではずれている。
+関数名・型名は今の develop にもある)。
+
 [BUG-249](../known-bugs/BUG-249.md) の記録(dragonflyg4、Mozc Readable v6 の共有メモリを正解にした ADR-298 の記録係、
 2026-12-11 07:00〜15:00 JST)。**動いていた awase は develop ではなく、mozc-direct 入りの実験ビルド**(`b79f9b41`、
-`exp/mozc-direct-actuation-step2` 系。閉じるときに mozc-direct を先に試し、失敗すると GjiDirect の VK_IME_OFF に回る)。develop で同じ取りこぼしが起きるかは
-未確認。
+`exp/mozc-direct-actuation-step2` 系。閉じるときに mozc-direct を先に試し、失敗すると GjiDirect の VK_IME_OFF に回る)。
+**develop も `3e9ce3be`(2026-12-16、ADR-293 10 節 step4・5)以後は mozc-direct を同期のチェーンに持つ**(`decide_chain` が
+`mozc_direct_ready` のとき `CHAIN_MOZC_DIRECT_THEN_GJI` を返す)。実験ビルドとの違いは確かめていない。develop で同じ取りこぼしが
+起きるかは未確認。
 
 | 事実 | 数字 |
 | --- | --- |
@@ -153,9 +159,13 @@ round2 の「キューが空でなければ打鍵を保持する」形はやめ�
   取りこぼしの直後は、ちょうどそういう状態になりうる。Step 0(安全弁)は押下と同じく先に効かせる。`press` は `None` の
   ままで、`PressLedger` は使わない(決定6)。`issue_echo` を呼ぶ場所は 1 か所(判定と Effect の実行が共有する関数)に固定する。
 - **由来は `EventSource::SelfActuated { strategy: "ime_key_echo" }`**(V10)。`EventOrigin` に新しい variant は足さない。
-- **チェーンは絞らない**(V8)。予約が立つのは同期の GjiDirect が Applied のときだけで、そのときのチェーンは既に
-  GjiDirect だけ(`imm_cross_is_first_applicable` が偽、`sync_actuation.rs:68-77`・`app_ime_policy.rs:121-136`)。
-  代わりに、送る時点で `decide_chain(inputs) == [GjiDirect]` でなければ予約を捨てる(決定4)。
+- **再送のチェーンは GjiDirect だけにする**(V8 を round3 の後に訂正、PR #984 レビュー W1)。round3 では「予約が立つときの
+  チェーンは既に GjiDirect だけ」としたが、`3e9ce3be` 以後の develop では Mozc Readable × Imm32Unavailable の窓のチェーンが
+  `[MozcDirect, GjiDirect]` になる。そのまま `apply_sync` を通すと MozcDirect を先に試し、VK_IME_OFF を送らない。予約が立つのは
+  MozcDirect が失敗して GjiDirect が Applied になった後か、MozcDirect がチェーンに無いときなので、再送で MozcDirect を試し直す
+  理由は無い。そこで再送の `DecisionInputs` は `mozc_direct_ready = false` で組む(`decide_chain` は `CHAIN_GJI_ONLY` を返す)。
+  `apply_sync` に引数は足さない。この組み方で足りるかは round4 で確かめる(未決)。
+  送る時点で `decide_chain`(`mozc_direct_ready = false` で組んだもの)が `[GjiDirect]` でなければ、予約を捨てる(決定4)。
 - **完了の扱い**(V7): journal に `ActuationDecision`(`caller = ime_key_echo`)を書く。`on_ime_apply_complete` は
   呼ばない(`applied`・belief を書かない。押下の書き込みで既に閉)。guard で固定する。
 - **`apply_mechanism` の中の副作用**(V7)。どれも受け入れる:
@@ -223,8 +233,8 @@ round2 の「キューが空でなければ打鍵を保持する」形はやめ�
 - 新しい明示の押下(押下 ID が違う)。その押下の決定1 で予約が置き換わるか、開く向きなら消える。
 - 前面窓・フォーカスのスレッドが送り先と違う。同じスレッドの中でのフォーカスの移動(focus 世代の変化)も含む(T13)。
 - 期限切れ。
-- **送る時点のチェーンが GjiDirect だけでない**(V8)。`decide_chain(inputs) != [GjiDirect]`(ImmCross が使えるようになった・
-  プロファイルが変わった)なら捨てる。
+- **送る時点のチェーンが GjiDirect だけでない**(V8・W1)。`mozc_direct_ready = false` で組んだ inputs の `decide_chain` が
+  `[GjiDirect]` でない(ImmCross が使えるようになった・プロファイルが変わった)なら捨てる。MozcDirect の有無では捨てない。
 - `WM_PANIC_RESET`・設定の再読み込み・トレイの「状態をリセット」・トレイの再起動。
 - **送り先の Mozc の共有メモリで、届いて閉じたと確かめられた**(U7)。予約が持つ `key_seq`(送信の前に読んだもの)より
   進み、**かつ同じ読みで `tsf_open` が閉**。`key_seq` だけでは、VK_IME_OFF だけが落ちて前後の Ctrl が届いた場合を区別
@@ -329,6 +339,8 @@ VK_IME_OFF(絶対キー)に限り、明示の押下の書き込みが Applied �
     チェーン、リセット、Mozc の `key_seq` と `tsf_open`)。判定の時点と実行の時点の両方。
   - 「空」の定義 `is_output_quiescent`(4 条件)と、送り方(その場で/キューの末尾)。
   - 時機のトグルの押下で、再送 → トグルの順になること(決定6)。
+  - 出力が空でないときにキューの末尾に積んだ再送が、同じ打鍵の出力の Effect より先に実行されること(PR #984 レビュー W7)。
+  - 再送の inputs が `mozc_direct_ready = false` で組まれ、`decide_chain` が `[GjiDirect]` になること(W1)。
 - V1: `applied = Confirmed(false)` の状態で、再送の view(`None`)が `decide_attempt` で `SendVk(VK_IME_OFF)` を返すこと。
 - V2: `open_warrant.rs` の表に再送の授権の行(`is_japanese_ime = false`・`current_focus = None`・開の観測あり)を足す。
 - `tests/architecture_guard.rs`:
@@ -347,5 +359,7 @@ VK_IME_OFF(絶対キー)に限り、明示の押下の書き込みが Applied �
   原因が mozc-direct と無関係と分かるまで記録を続けるか。
 - 開く向き(第 2 段)、TsfNative の窓、非同期の完了、MsImeDirect の扱い。
 - shift-conv-guard の `VK_DBE_HIRAGANA` を `probe_actuation_fence` で数えるか(決定4 の既知の穴)。
+- 再送のチェーンを `mozc_direct_ready = false` の inputs で GjiDirect に限る形で足りるか(W1。journal の
+  `gate_inputs.mozc_direct_ready` に偽が残るので、再生で区別できるか)。
 - キューに積む再送の要素の型(根の `awase` の `ImeEffect` に variant を足すか、殻にキューを持つか)。
 - ime-off-rescue で遅れて発火した閉じる押下(V13、第 1 段の範囲外)。
