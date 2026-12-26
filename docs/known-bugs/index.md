@@ -256,3 +256,4 @@
 | [BUG-237](BUG-237.md) | 原因確認(ATOK の分、2026-12-01)。修正は未着手 | 読めない窓(Edge・VS Code・検索窓)で、ATOK などでは英数・かなキーに Engine が追随せず、認識と実 IME が逆のまま固定される |
 | [BUG-245](BUG-245.md) | 修正(ADR-296 段階 1)。実機は未確認 | ATOK など(キー設定を読めない IME)で学習した結果が、GJI・Microsoft IME に戻したあとの予測に使われ… |
 | [BUG-246](BUG-246.md) | 修正(未マージ)。実機は未確認 | GJI × Chrome で英数キーを続けて 2 回押すと、2 回目を自動リピートとみなして追随せず、awase と IME の入力モードが逆に… |
+| [BUG-250](BUG-250.md) | 修正(未マージ)。CI の実機経路で確認 | engine_on / engine_off に "Ctrl+VK_KANJI" を設定しても、JIS の Ctrl+半角/全角 では Engine が切り替わらず… |
