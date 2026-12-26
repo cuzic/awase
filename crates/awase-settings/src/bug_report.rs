@@ -5,8 +5,9 @@ use awase_windows::bug_report::{
     APP_LOG_WINDOW_SECS, BugReportDiagnostics, BugReportImeKind, BugReportInput,
     LOG_EXCERPT_UNCOMPRESSED_MAX_BYTES, LogEditSummary, MAX_BODY_BYTES, MAX_SEND_ATTEMPTS,
     RETENTION_HINT, RETRY_MIN_LOG_BYTES, RetryPlan, SendFailure, SymptomCategory,
-    attach_logs_with_budget, build_payload_json_fitting, journal_json_to_rows, plan_retry,
-    recent_app_log_rows, retry_budget_bytes, rows_to_journal_json, unix_seconds_to_rfc3339,
+    attach_logs_with_budget, build_payload_json_fitting, clear_unchecked_attachments,
+    journal_json_to_rows, plan_retry, recent_app_log_rows, retry_budget_bytes,
+    rows_to_journal_json, unix_seconds_to_rfc3339,
 };
 
 /// `awase.log` が `info` レベルでまばらでも、末尾から最低これだけの行は付ける
@@ -554,7 +555,22 @@ impl BugReportApp {
         }
         // 送信するのは「プレビュー（ログ以外）+ 画面に残っているログ行」。ログの圧縮は
         // 数 MB を扱うので、UI スレッドを止めないよう送信スレッド側で行う（ADR-222）。
-        let preview = self.preview_json.clone();
+        // 外したはずの添付が編集済みのプレビューに残っていても送らない(issue #625)。
+        let preview = match clear_unchecked_attachments(&self.preview_json, |flag| match flag {
+            "attach_state_snapshot" => self.attach_state_snapshot,
+            "attach_config" => self.attach_config,
+            "attach_layout" => self.attach_layout,
+            "attach_retro_eval_stats" => self.attach_retro_eval_stats,
+            "attach_ime_keymap" => self.attach_ime_keymap,
+            "attach_running_processes" => self.attach_running_processes,
+            _ => false,
+        }) {
+            Ok(json) => json,
+            Err(e) => {
+                self.status = format!("送信内容を組み立てられませんでした: {e}");
+                return;
+            }
+        };
         let journal_json = self.journal_rows.as_deref().map(rows_to_journal_json);
         let app_log = self.app_log_rows.as_ref().map(|rows| rows.join("\n"));
         // 送るかどうかはチェックボックスの値で決める（プレビューを編集済みだと、プレビュー
