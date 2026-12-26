@@ -958,6 +958,21 @@ impl Engine {
         }
     }
 
+    /// この打鍵がエンジン ON/OFF のコンボ（`keys.engine_on`/`engine_off`）に一致し、Engine がキーを消費するか
+    /// （副作用なし）。
+    ///
+    /// 消費したキーは IME に届かないので、Platform 層はそのキーが IME の開閉キー（例: `Ctrl+漢字` に一致させた
+    /// 半角/全角、issue #986）でも shadow toggle で belief を動かさない。`EngineOn` は常に消費する（ADR-294）。
+    /// `EngineOff` は既に OFF なら素通し（`set_enabled` の同じ状態は no-op）なので、そのときは偽を返す。
+    #[must_use]
+    pub fn matches_engine_toggle(&self, ctx: &InputContext, event: &RawKeyEvent) -> bool {
+        match self.match_special_keys(ctx, event) {
+            Some(SpecialKeyMatch::EngineOn) => true,
+            Some(SpecialKeyMatch::EngineOff) => self.adapter.is_enabled(),
+            _ => false,
+        }
+    }
+
     /// 変換/無変換系の特殊キーのコンボマッチのみを行う純粋判定メソッド（副作用なし）。
     fn match_special_keys(
         &self,
