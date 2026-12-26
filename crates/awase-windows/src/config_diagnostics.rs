@@ -80,6 +80,15 @@ fn combo_lenient(s: &str, prefix_main: bool) -> bool {
     name_resolved_only_by_lenient_rule(main)
 }
 
+/// 物理キーからは届かない「漢字」（`VK_KANJI`）のコンボか（issue #986）。
+///
+/// JIS 配列の 0x19 は Alt+半角/全角 として届く。修飾なしの `VK_KANJI` は、リマッパーなどが出す 0x19 にしか
+/// 一致しない。Ctrl・Shift 付きは半角/全角（0xF3/0xF4）にも一致させる（`with_hankaku_zenkaku_aliases`）ので対象外。
+#[must_use]
+pub const fn kanji_combo_unreachable(combo: &awase::config::ParsedKeyCombo) -> bool {
+    combo.vk.0 == crate::vk::VK_KANJI.0 && !combo.ctrl && !combo.shift && !combo.alt
+}
+
 /// 設定の各キー項目のうち、寛容化によって初めて解決できるようになったもの(`"項目=値"`)。
 /// 旧規則で無視されていた(ホットキーが無効・警告付きで捨てられる・無言で消える)設定が、
 /// 更新しただけで効き始めることをユーザーに知らせるための材料。
@@ -176,6 +185,22 @@ pub fn resolve_post_bypass_key(rule: &PostBypassRule) -> Result<VkCode, String> 
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_bare_kanji_combo_is_unreachable() {
+        let c = |s: &str| parse_key_combo(s).expect(s);
+        assert!(kanji_combo_unreachable(&c("VK_KANJI")));
+        assert!(kanji_combo_unreachable(&c("漢字")));
+        for s in [
+            "Ctrl+VK_KANJI",
+            "Shift+漢字",
+            "Alt+VK_KANJI",
+            "Ctrl+変換",
+            "VK_CONVERT",
+        ] {
+            assert!(!kanji_combo_unreachable(&c(s)), "{s}");
+        }
+    }
+
     use super::*;
 
     #[test]

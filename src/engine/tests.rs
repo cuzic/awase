@@ -6632,6 +6632,40 @@ mod engine_integration_tests {
         );
     }
 
+    /// issue #986: エンジン ON/OFF のコンボに一致する打鍵を、副作用なしで答える（殻が shadow toggle を止めるのに使う）。
+    #[test]
+    fn matches_engine_toggle_reports_engine_on_off_combos_only() {
+        let engine = make_engine_with_special(recovery_special());
+        let down = |vk| Ev::down(vk).at(100).build();
+        assert!(
+            engine.matches_engine_toggle(&with_mods(ime_on_ctx(), true, true), &down(VK_CONVERT))
+        );
+        assert!(
+            !engine
+                .matches_engine_toggle(&with_mods(ime_off_ctx(), true, false), &down(VK_CONVERT)),
+            "keys.ime_on(Ctrl+変換)はエンジンのコンボではない"
+        );
+        assert!(!engine.matches_engine_toggle(&ime_on_ctx(), &down(VK_A)));
+        assert!(engine.is_user_enabled(), "問い合わせは状態を変えない");
+
+        // EngineOff は、ON のときだけ消費する(既に OFF なら素通しで IME に届く)。
+        let mut special = recovery_special();
+        special.engine_on = vec![];
+        special.engine_off = vec![ctrl_shift_convert()];
+        let mut engine = make_engine_with_special(special);
+        let ctx = with_mods(ime_on_ctx(), true, true);
+        assert!(engine.matches_engine_toggle(&ctx, &down(VK_CONVERT)));
+        let d = engine.on_input(down(VK_CONVERT), &ctx);
+        assert!(d.is_consumed(), "ON→OFF の切り替えは消費する");
+        assert!(!engine.is_user_enabled());
+        assert!(
+            !engine.matches_engine_toggle(&ctx, &down(VK_CONVERT)),
+            "既に OFF"
+        );
+        let d = engine.on_input(Ev::down(VK_CONVERT).at(300).build(), &ctx);
+        assert!(!d.is_consumed(), "既に OFF なら素通し");
+    }
+
     /// ADR-294: 同じコンボが engine_off にもあるとき、enabled かつ active なら従来どおり EngineOff を優先する。
     #[test]
     fn engine_off_still_wins_over_same_engine_on_combo_while_active() {

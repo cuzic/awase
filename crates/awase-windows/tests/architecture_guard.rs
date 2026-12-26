@@ -9692,6 +9692,13 @@ fn half_width_return_wiring_adr245_pr2() {
         rescue < ret && ret < idle && idle < owns && owns < shadow,
         "戻り待ちの段は ime-off-rescue の後・idle-conv-check と shadow toggle の前(ADR-245 決定3)"
     );
+    // issue #986: Engine がエンジン ON/OFF のコンボで消費する打鍵(Ctrl+漢字 に一致させた半角/全角)も shadow toggle を止める。
+    assert!(
+        run_inner.contains(
+            "self.engine_owns_open_key(&event) || self.engine_owns_engine_toggle_key(&event)"
+        ),
+        "shadow toggle を止める条件に engine_owns_engine_toggle_key を含める(BUG-250)"
+    );
 
     // KeyDown 側のガード: 戻り待ちを見る(R4-1)。
     let kd_start = kp
