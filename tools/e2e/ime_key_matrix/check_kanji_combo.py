@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
-"""`Ctrl+漢字` / `Shift+漢字` のエンジン OFF コンボを、JIS の半角/全角(0xF3/0xF4)で押したときの判定(issue #986)。
+"""`Ctrl+漢字` / `Shift+漢字` のエンジン ON/OFF コンボを、JIS の半角/全角(0xF3/0xF4)で押したときの判定(issue #986)。
 
-スパイクの `--chord=<修飾>,F3 --chord-prep=16 --inject-driver`(ドライバ経由で物理と同じ経路)で、IME を開いてから
-修飾+半角/全角を押す。0xF3/0xF4 の KEY 行(実IME: A の open)と awase のフルデバッグログで見る:
-  --expect=consumed     コンボに一致する。押下から 1.5 秒のあいだに `Engine user_enabled OFF (key combo` が出て、
-                        実 IME は開いたまま(キーは IME に届かない)、shadow toggle が belief を反転させない
-                        (`[shadow-toggle]` の `IntentPromoted` が出ない)。
-  --expect=passthrough  コンボに一致しない(対照)。エンジンは OFF にならず、実 IME は閉じる(修飾付きの半角/全角が IME に届く)。
-どちらも、窓の中で awase のフックが見た IME モードキーの vk(`[hook] IME-mode vk=…`)を表示する(実機の事実の記録)。
-使い方: check_kanji_combo.py --expect=consumed|passthrough <スパイクのlog> <awaseのフルデバッグlog>
+スパイクの `--chord=<修飾>,F3 --inject-driver`(ドライバ経由で物理と同じ経路)で、修飾+半角/全角を押す。0xF3/0xF4 の
+KEY 行(実IME: A の open)と awase のフルデバッグログ(押下の `key input` の decision、エンジンの切り替え、shadow の昇格)で見る。
+  --expect=consumed-off  `keys.engine_off`(IME を開いてから押す)。キーは消費され(decision=Consume)、エンジンが OFF になり、
+                         awase の書き込みで実 IME も閉じる(エンジン OFF は IME を閉じる)。shadow は belief を反転させない。
+  --expect=consumed-on   `keys.engine_on`(IME を閉じてから押す)。キーは消費され、エンジンが ON になり、実 IME が開く。
+  --expect=passthrough   コンボに一致しない(対照)。キーは素通し(decision=PassThrough)で、エンジンは切り替わらない。
+                         実 IME の開閉は記録だけ(GJI は閉じ、MS-IME 本体は閉じない、run 51937259697)。
+どれも、窓の中で awase のフックが見た IME モードキーの vk(`[hook] IME-mode vk=…`)を表示する(実機の事実の記録)。
+使い方: check_kanji_combo.py --expect=consumed-off|consumed-on|passthrough <スパイクのlog> <awaseのフルデバッグlog>
 終了コード: 0=OK / 1=NG / 3=INVALID
 """
 import os
@@ -19,6 +20,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from check_consistency import to_ms  # noqa: E402
 
 WINDOW_MS = 1500
+EXPECTS = ("consumed-off", "consumed-on", "passthrough")
 
 
 def parse_rows(path):
@@ -46,8 +48,8 @@ def parse_rows(path):
 
 
 def awase_window(path, press):
-    """押下の前後の窓にある、エンジン OFF・shadow の昇格・フックが見た IME モードキーの行。"""
-    out = {"engine_off": 0, "promoted": 0, "hook": []}
+    """押下の前後の窓にある、エンジンの切り替え・押下の decision・shadow の昇格・フックが見た IME モードキーの行。"""
+    out = {"engine_off": 0, "engine_on": 0, "promoted": 0, "decision": None, "hook": []}
     for line in open(path, encoding="utf-8", errors="replace").read().splitlines():
         m = re.match(r"\d{4}-\d\d-\d\dT([\d:.]+)Z\s+\w+\s+(.*)", line)
         if not m:
@@ -58,8 +60,13 @@ def awase_window(path, press):
         body = m.group(2)
         if "Engine user_enabled OFF (key combo" in body:
             out["engine_off"] += 1
-        if "[shadow-toggle]" in body and "IntentPromoted" in body:
+        if "Engine user_enabled ON (key combo" in body:
+            out["engine_on"] += 1
+        if "[shadow-toggle]" in body and "IntentPromoted" in body and re.search(r"vk_code=24[34]\b", body):
             out["promoted"] += 1
+        d = re.search(r'key input .*vk_code=24[34] is_down=true injected=false .*decision="(\w+)"', body)
+        if d and out["decision"] is None:
+            out["decision"] = d.group(1)
         h = re.search(r"\[hook\] IME-mode vk=0x([0-9A-F]+) (\w+) .*injected=(\w+)", body)
         if h:
             out["hook"].append(f"vk=0x{h.group(1)} {h.group(2)} injected={h.group(3)}")
@@ -67,30 +74,33 @@ def awase_window(path, press):
 
 
 def judge(expect, row, aw):
-    """(ok, 理由)。純粋関数(テストは test_check_kanji_combo.py)。"""
-    if "before" not in row or "after" not in row:
-        return None, "KEY 行の open が読めない"
-    if row["before"] != 1:
-        return None, f"前提の IME が開いていない(前 open={row['before']})"
-    if expect == "consumed":
-        if aw["engine_off"] == 0:
-            return False, "エンジンが OFF にならなかった(コンボに一致しない)"
-        if row["after"] != 1:
-            return False, "実 IME が閉じた(キーが IME に届いた)"
-        if aw["promoted"]:
-            return False, "shadow toggle が belief を反転させた(IntentPromoted)"
-        return True, "エンジン OFF・実 IME は開いたまま・belief は動かない"
-    if aw["engine_off"]:
-        return False, "対照なのにエンジンが OFF になった"
-    if row["after"] != 0:
-        return False, "対照なのに実 IME が閉じなかった"
-    return True, "エンジンはそのまま・実 IME は閉じた"
+    """(ok, 理由)。ok=None は INVALID。純粋関数(テストは test_check_kanji_combo.py)。"""
+    if "before" not in row or "after" not in row or aw["decision"] is None:
+        return None, "KEY 行の open か、押下の decision が読めない"
+    if expect == "passthrough":
+        if aw["decision"] != "PassThrough":
+            return False, f"対照なのに decision={aw['decision']}"
+        if aw["engine_off"] or aw["engine_on"]:
+            return False, "対照なのにエンジンが切り替わった"
+        return True, f"素通し・エンジンはそのまま(実 IME {row['before']}→{row['after']})"
+    want_before, want_after, key = (1, 0, "engine_off") if expect == "consumed-off" else (0, 1, "engine_on")
+    if row["before"] != want_before:
+        return None, f"前提の IME の開閉が違う(前 open={row['before']})"
+    if aw["decision"] != "Consume":
+        return False, f"キーが消費されなかった(decision={aw['decision']})"
+    if aw[key] == 0:
+        return False, "エンジンが切り替わらなかった"
+    if aw["promoted"]:
+        return False, "shadow toggle が belief を反転させた(IntentPromoted)"
+    if row["after"] != want_after:
+        return False, f"実 IME が期待と違う(+1500 open={row['after']}、期待 {want_after})"
+    return True, f"消費・{key}・実 IME {row['before']}→{row['after']}"
 
 
 def main(argv):
     expect = next((a.split("=", 1)[1] for a in argv if a.startswith("--expect=")), None)
     paths = [a for a in argv if not a.startswith("--")]
-    if expect not in ("consumed", "passthrough") or len(paths) != 2:
+    if expect not in EXPECTS or len(paths) != 2:
         print(__doc__)
         return 3
     rows, invalid = parse_rows(paths[0])
@@ -102,12 +112,13 @@ def main(argv):
         aw = awase_window(paths[1], row["press"])
         ok, why = judge(expect, row, aw)
         print(f"KANJI_COMBO row={i} vk=0x{row['vk']} 前={row.get('before')} +1500={row.get('after')} "
-              f"engine_off={aw['engine_off']} promoted={aw['promoted']} hook={aw['hook']} -> "
+              f"decision={aw['decision']} engine_off={aw['engine_off']} engine_on={aw['engine_on']} "
+              f"promoted={aw['promoted']} hook={aw['hook']} -> "
               f"{'INVALID' if ok is None else 'PASS' if ok else 'FAIL'}: {why}")
-        if ok is None:
-            rc = max(rc, 3) if rc != 1 else 1
-        elif not ok:
+        if ok is False:
             rc = 1
+        elif ok is None and rc == 0:
+            rc = 3
     print("RESULT", {0: "PASS", 1: "FAIL", 3: "INVALID"}[rc])
     return rc
 

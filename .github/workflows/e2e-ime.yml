@@ -504,13 +504,18 @@ jobs:
             *[cfg(f'sc-kanji-role-default-{name}', 'observe', check='kanjirole-closed', keymap=km, runs=2,
                   args='--chord=A4,19 --chord-at=20000 --chord-prep=16')
               for name, km in (('atok', 1), ('msime', 2))],
-            # issue #986(判定は check_kanji_combo.py): `Ctrl+漢字`・`Shift+漢字` のエンジン OFF コンボを、JIS の半角/全角で押す。
-            # ドライバ(driver='jis')で修飾と 0x29 を物理と同じ経路で送り、フックが見る vk(0xF3/0xF4)と、エンジン OFF・実 IME の開閉・
-            # shadow の昇格を見る。VK_IME_ON で IME を開いてから押す。-nocombo は対照(既定の [keys] で、修飾付きの半角/全角が IME に届くか)。
-            *[cfg(f'sc-kanji986-{mod}-{ime}', 'observe', check='kanjicombo-consumed', ime=ime, keymap=1, runs=2, driver='jis', until='2027-01-31',
+            # issue #986(判定は check_kanji_combo.py): `Ctrl+漢字`・`Shift+漢字` のエンジン ON/OFF コンボを、JIS の半角/全角で押す。
+            # ドライバ(driver='jis')で修飾と 0x29 を物理と同じ経路で送り、押下の decision(Consume)・エンジンの切り替え・実 IME の開閉・
+            # shadow の昇格を見る。OFF は VK_IME_ON(16)で開いてから、ON は VK_IME_OFF(1A)で閉じてから押す。
+            # -nocombo は対照(既定の [keys] で、修飾付きの半角/全角が素通しになること)。
+            *[cfg(f'sc-kanji986-{mod}-{ime}', 'observe', check='kanjicombo-consumed-off', ime=ime, keymap=1, runs=2, driver='jis', until='2027-01-31',
                   keys=f'engine_off = ["{label}+VK_KANJI"]',
                   args=f'--chord={vk},F3 --chord-at=20000 --chord-prep=16 --inject-driver' + (' --msime' if ime == 'msime' else ''))
               for mod, label, vk in (('ctrl', 'Ctrl', 'A2'), ('shift', 'Shift', 'A0')) for ime in ('gji', 'msime')],
+            *[cfg(f'sc-kanji986-ctrl-{ime}-on', 'observe', check='kanjicombo-consumed-on', ime=ime, keymap=1, runs=2, driver='jis', until='2027-01-31',
+                  keys='engine_on = ["Ctrl+VK_KANJI"]',
+                  args='--chord=A2,F3 --chord-at=20000 --chord-prep=1A --inject-driver' + (' --msime' if ime == 'msime' else ''))
+              for ime in ('gji', 'msime')],
             *[cfg(f'sc-kanji986-ctrl-{ime}-nocombo', 'observe', check='kanjicombo-passthrough', ime=ime, keymap=1, runs=2, driver='jis', until='2027-01-31',
                   args='--chord=A2,F3 --chord-at=20000 --chord-prep=16 --inject-driver' + (' --msime' if ime == 'msime' else ''))
               for ime in ('gji', 'msime')],
