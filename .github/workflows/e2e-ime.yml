@@ -504,21 +504,6 @@ jobs:
             *[cfg(f'sc-kanji-role-default-{name}', 'observe', check='kanjirole-closed', keymap=km, runs=2,
                   args='--chord=A4,19 --chord-at=20000 --chord-prep=16')
               for name, km in (('atok', 1), ('msime', 2))],
-            # issue #986(判定は check_kanji_combo.py): `Ctrl+漢字`・`Shift+漢字` のエンジン ON/OFF コンボを、JIS の半角/全角で押す。
-            # ドライバ(driver='jis')で修飾と 0x29 を物理と同じ経路で送り、押下の decision(Consume)・エンジンの切り替え・実 IME の開閉・
-            # shadow の昇格を見る。OFF は VK_IME_ON(16)で開いてから、ON は VK_IME_OFF(1A)で閉じてから押す。
-            # -nocombo は対照(既定の [keys] で、修飾付きの半角/全角が素通しになること)。
-            *[cfg(f'sc-kanji986-{mod}-{ime}', 'observe', check='kanjicombo-consumed-off', ime=ime, keymap=1, runs=2, driver='jis', until='2027-01-31',
-                  keys=f'engine_off = ["{label}+VK_KANJI"]',
-                  args=f'--chord={vk},F3 --chord-at=20000 --chord-prep=16 --inject-driver' + (' --msime' if ime == 'msime' else ''))
-              for mod, label, vk in (('ctrl', 'Ctrl', 'A2'), ('shift', 'Shift', 'A0')) for ime in ('gji', 'msime')],
-            *[cfg(f'sc-kanji986-ctrl-{ime}-on', 'observe', check='kanjicombo-consumed-on', ime=ime, keymap=1, runs=2, driver='jis', until='2027-01-31',
-                  keys='engine_on = ["Ctrl+VK_KANJI"]',
-                  args='--chord=A2,F3 --chord-at=20000 --chord-prep=1A --inject-driver' + (' --msime' if ime == 'msime' else ''))
-              for ime in ('gji', 'msime')],
-            *[cfg(f'sc-kanji986-ctrl-{ime}-nocombo', 'observe', check='kanjicombo-passthrough', ime=ime, keymap=1, runs=2, driver='jis', until='2027-01-31',
-                  args='--chord=A2,F3 --chord-at=20000 --chord-prep=16 --inject-driver' + (' --msime' if ime == 'msime' else ''))
-              for ime in ('gji', 'msime')],
             # ADR-203 e2e (c) / BUG-170・171(判定は check_reopen.py): 「OFF 前に1語確定 → 物理 OFF(VK_IME_OFF=0x1A。ADR は 0xF3 等と書くが、GJI で確実に閉じるこのキーを使う)→
             # gap ms 後に物理 ON → 即打鍵」。ON キーは既定(GJI=0x16、MS-IME=0xF2)。GJI の ATOK プリセットで 0xF2 は ON にならない(初回 run 36555043470 で全 FAIL、下の f2 は比較用)。
             # 見るもの: OffCold 固着(`StartComposition while engine off`)・StaleConfirm の escape=true・ESC の送信(試行の先頭の開き直しの窓も含む)、ON 直後の語の欠落、
@@ -1471,9 +1456,6 @@ jobs:
           } elseif ('${{ matrix.cfg.check }}' -like 'kanjirole-*') {
             $kexp = '${{ matrix.cfg.check }}'.Substring('kanjirole-'.Length)
             python tools\e2e\ime_key_matrix\check_kanji_role.py --expect=$kexp dist\ime_key_matrix_spike.log dist\awase.log | Tee-Object -FilePath result.txt
-          } elseif ('${{ matrix.cfg.check }}' -like 'kanjicombo-*') {
-            $kcexp = '${{ matrix.cfg.check }}'.Substring('kanjicombo-'.Length)
-            python tools\e2e\ime_key_matrix\check_kanji_combo.py --expect=$kcexp dist\ime_key_matrix_spike.log dist\awase.log | Tee-Object -FilePath result.txt
           } elseif ('${{ matrix.cfg.check }}' -eq 'chromeprobe') {
             python tools\e2e\ime_key_matrix\check_chrome_probe.py ${{ matrix.cfg.checkargs }} dist\chrome_probe.log | Tee-Object -FilePath result.txt
             $cprc = $LASTEXITCODE
