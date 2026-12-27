@@ -121,7 +121,8 @@ impl Runtime {
         // では、shadow の書き込みを抑止して Engine に任せる（衝突を書く前に静的に解く）。ctx は shadow の判断**前**の
         // belief で組む（トグル型の向きが `!ctx.ime_on` で決まる）。上の段が belief を変えうるので、ここで評価し直す
         // （段の前の評価と式は同じ `engine_owns_open_key`、ADR-245 R4-2）。
-        let engine_owns_open_key = self.engine_owns_open_key(&event);
+        let engine_owns_open_key =
+            self.engine_owns_open_key(&event) || self.engine_owns_engine_toggle_key(&event);
         let shadow_toggled = self.kp_stage_shadow_ime_toggle(&event, engine_owns_open_key);
         self.settle_fkey_role_latch(&event, shadow_toggled);
 
@@ -2760,19 +2761,35 @@ impl Runtime {
     /// その段の後（`kp_stage_shadow_ime_toggle` に渡す値。段が belief を変えたとき `matches_ime_set_open` の結果が
     /// 変わりうる〈`is_bare_thumb` が `ctx.input_mode` に依る〉ので、計算を前へ寄せて 1 回で共有してはいけない）。
     fn engine_owns_open_key(&self, event: &RawKeyEvent) -> bool {
-        matches!(event.event_type, KeyEventType::KeyDown) && {
-            let belief = self.platform_state.ime.engine_belief();
-            let pre_ctx = super::build_input_context(
-                belief.open,
-                belief.input_mode,
-                self.platform_state.ime.belief.is_japanese_ime(),
-                crate::tsf::observer::ime_composition_active_now(),
-                &event.modifier_snapshot,
-                event.left_thumb_down_snapshot,
-                event.right_thumb_down_snapshot,
-            );
-            self.engine.matches_ime_set_open(&pre_ctx, event).is_some()
-        }
+        matches!(event.event_type, KeyEventType::KeyDown)
+            && self
+                .engine
+                .matches_ime_set_open(&self.pre_shadow_ctx(event), event)
+                .is_some()
+    }
+
+    /// この打鍵がエンジン ON/OFF のコンボに一致するか。一致すると Engine が消費して IME に届かないので、
+    /// shadow toggle で belief を反転させない（issue #986: `Ctrl+漢字` を半角/全角〈0xF3/0xF4、shadow の
+    /// Toggle〉にも一致させたため）。
+    fn engine_owns_engine_toggle_key(&self, event: &RawKeyEvent) -> bool {
+        matches!(event.event_type, KeyEventType::KeyDown)
+            && self
+                .engine
+                .matches_engine_toggle(&self.pre_shadow_ctx(event), event)
+    }
+
+    /// shadow の判断**前**の belief で組んだ `InputContext`（トグル型の向きが `!ctx.ime_on` で決まる）。
+    fn pre_shadow_ctx(&self, event: &RawKeyEvent) -> awase::engine::InputContext {
+        let belief = self.platform_state.ime.engine_belief();
+        super::build_input_context(
+            belief.open,
+            belief.input_mode,
+            self.platform_state.ime.belief.is_japanese_ime(),
+            crate::tsf::observer::ime_composition_active_now(),
+            &event.modifier_snapshot,
+            event.left_thumb_down_snapshot,
+            event.right_thumb_down_snapshot,
+        )
     }
 
     /// 現在の前面スコープに一致する半角英数の戻り待ち(ADR-245 決定6)。戻り待ちが空のときは

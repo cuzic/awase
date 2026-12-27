@@ -817,6 +817,33 @@ pub fn parse_key_combo(s: &str) -> Option<awase::config::ParsedKeyCombo> {
     })
 }
 
+/// `Ctrl+漢字`・`Shift+漢字` のコンボを、JIS キーボードの「半角/全角」キーにも一致させる（issue #986）。
+///
+/// 物理の 0x19（`VK_KANJI`）は JIS 配列では Alt+半角/全角 として届く。Ctrl・Shift を付けた半角/全角は、
+/// IME が動いていると 0xF3/0xF4（押すたびに交互）で届くので、`Ctrl+VK_KANJI` は照合（VK の完全一致）に
+/// 一度も一致しなかった。Ctrl か Shift を付け、Alt を付けない `VK_KANJI` のコンボには、同じ修飾の
+/// 0xF3・0xF4 の組を足す。修飾なしと Alt 付きは物理のとおり一致するので足さない（修飾なしの半角/全角は
+/// IME の開閉キーで、shadow toggle が追う。ADR-199 決定15）。
+#[must_use]
+pub fn with_hankaku_zenkaku_aliases(
+    combo: awase::config::ParsedKeyCombo,
+) -> Vec<awase::config::ParsedKeyCombo> {
+    if combo.vk != VK_KANJI || combo.alt || !(combo.ctrl || combo.shift) {
+        return vec![combo];
+    }
+    vec![
+        combo,
+        awase::config::ParsedKeyCombo {
+            vk: VK_DBE_SBCSCHAR,
+            ..combo
+        },
+        awase::config::ParsedKeyCombo {
+            vk: VK_DBE_DBCSCHAR,
+            ..combo
+        },
+    ]
+}
+
 /// Windows VK コードから物理キー位置（JIS キーボード）へのマッピング。
 ///
 /// NICOLA 配列で使用する文字キー（数字行・Q行・A行・Z行）のみを対象とする。
@@ -1066,6 +1093,36 @@ pub fn build_symbol_to_vk() -> HashMap<char, (VkCode, bool)> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn ctrl_or_shift_kanji_combo_also_matches_hankaku_zenkaku() {
+        let c = |ctrl, shift, alt, vk| awase::config::ParsedKeyCombo {
+            ctrl,
+            shift,
+            alt,
+            vk,
+        };
+        // Ctrl / Shift / Ctrl+Shift 付きの漢字は 0xF3・0xF4 にも一致させる。
+        for (ctrl, shift) in [(true, false), (false, true), (true, true)] {
+            assert_eq!(
+                super::with_hankaku_zenkaku_aliases(c(ctrl, shift, false, super::VK_KANJI)),
+                vec![
+                    c(ctrl, shift, false, super::VK_KANJI),
+                    c(ctrl, shift, false, super::VK_DBE_SBCSCHAR),
+                    c(ctrl, shift, false, super::VK_DBE_DBCSCHAR),
+                ]
+            );
+        }
+        // 修飾なし・Alt 付きの漢字と、漢字以外は変えない。
+        for combo in [
+            c(false, false, false, super::VK_KANJI),
+            c(false, false, true, super::VK_KANJI),
+            c(true, false, true, super::VK_KANJI),
+            c(true, false, false, super::VK_CONVERT),
+        ] {
+            assert_eq!(super::with_hankaku_zenkaku_aliases(combo), vec![combo]);
+        }
+    }
 
     #[test]
     fn reinject_keeps_scan_code_only_for_ime_mode_keys() {
