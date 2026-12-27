@@ -90,6 +90,7 @@ impl OutputHistory {
     /// 完全なローマ字は IME で 1 composition unit になるため、常に 1。
     #[must_use]
     #[allow(clippy::bool_to_int_with_if)] // usize::from(bool) is not const-stable
+    #[allow(clippy::missing_const_for_fn)] // VecDeque::len/is_empty are const only from Rust 1.101; local toolchains are older
     pub fn retract_bs_count(&self) -> usize {
         if self.committed.is_empty() {
             0
@@ -157,12 +158,14 @@ impl OutputHistory {
 
     /// エントリ数（`committed` の件数、n-gram/retract の観測対象）
     #[must_use]
+    #[allow(clippy::missing_const_for_fn)] // VecDeque::len/is_empty are const only from Rust 1.101; local toolchains are older
     pub fn len(&self) -> usize {
         self.committed.len()
     }
 
     /// 空かどうか（`committed` 基準）
     #[must_use]
+    #[allow(clippy::missing_const_for_fn)] // VecDeque::len/is_empty are const only from Rust 1.101; local toolchains are older
     pub fn is_empty(&self) -> bool {
         self.committed.is_empty()
     }
