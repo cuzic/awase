@@ -1,0 +1,43 @@
+{
+  "max_parallel": 1,
+  "base": "develop",
+  "env": {
+    "PATH": "$HOME/.cargo/bin:$PATH"
+  },
+  "tasks": [
+    {
+      "id": "loop-986-kanji-combo-warning",
+      "spec": "docs/tasks/loop-986-kanji-combo-warning.md",
+      "depends_on": [],
+      "targets": [
+        "sonnet",
+        "codex",
+        "muse"
+      ],
+      "verify": "cargo test -p awase --lib config && cargo clippy -p awase --lib -- -D warnings -A clippy::cargo && cargo fmt -- --check",
+      "protect": [
+        "tests/**",
+        "crates/*/tests/**"
+      ],
+      "allowed_paths": [
+        "src/config.rs",
+        "docs/known-bugs/**"
+      ],
+      "review": "codex",
+      "state": "todo",
+      "attempts": 0,
+      "history": [
+        {
+          "at": "2026-12-27",
+          "event": "created",
+          "note": "issue #986 の案が未決定。案 2 に決まったら state を todo にする(.loop/owner-inbox.md の C5)"
+        },
+        {
+          "at": "2026-12-27",
+          "event": "approved",
+          "note": "オーナーが issue #986 の案 2 に決定。state を todo にした"
+        }
+      ]
+    }
+  ]
+}
