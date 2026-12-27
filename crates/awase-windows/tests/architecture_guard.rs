@@ -9697,7 +9697,7 @@ fn half_width_return_wiring_adr245_pr2() {
         run_inner.contains(
             "self.engine_owns_open_key(&event) || self.engine_owns_engine_toggle_key(&event)"
         ),
-        "shadow toggle を止める条件に engine_owns_engine_toggle_key を含める(BUG-250)"
+        "shadow toggle を止める条件に engine_owns_engine_toggle_key を含める(BUG-247)"
     );
 
     // KeyDown 側のガード: 戻り待ちを見る(R4-1)。
