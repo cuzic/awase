@@ -1505,6 +1505,53 @@ impl AppConfig {
         }
     }
 
+    /// Ctrl/Shift と組み合わせた `VK_KANJI`（半角/全角キー）のコンボを警告する（issue #986 案2）。
+    ///
+    /// IME が動いているとき、このキーは `VK_KANJI`(0x19) ではなく
+    /// `VK_DBE_SBCSCHAR`(0xF3)/`VK_DBE_DBCSCHAR`(0xF4) として届くため、Engine の照合
+    /// （`matches_key_combo` の VK・修飾の完全一致）には一致せず、設定しても働かない。
+    /// Alt との組み合わせ（例: `Alt+VK_KANJI`）は 0x19 で届くため対象外。
+    /// 照合自体は変えない（警告だけ。案1 は別の判断）。
+    fn validate_kanji_combo_with_modifier(keys: &KeysConfig, w: &mut Vec<String>) {
+        fn is_unmatchable_kanji_combo(combo: &str) -> bool {
+            let (mods, main) = split_combo(combo);
+            if key_identity(main) != "KANJI" {
+                return false;
+            }
+            // 修飾の解釈は `vk::interpret_combo` と同じ規則（大文字小文字は問わない。
+            // ADR-201 決定1）。`CONTROL` も Ctrl として扱う。
+            let mut ctrl_or_shift = false;
+            let mut has_alt = false;
+            for m in mods {
+                match m.to_ascii_uppercase().as_str() {
+                    "CTRL" | "CONTROL" | "SHIFT" => ctrl_or_shift = true,
+                    "ALT" => has_alt = true,
+                    _ => {}
+                }
+            }
+            ctrl_or_shift && !has_alt
+        }
+
+        fn warn_for_field(field: &str, combos: &[String], w: &mut Vec<String>) {
+            for combo in combos {
+                if is_unmatchable_kanji_combo(combo) {
+                    w.push(format!(
+                        "{field} の {combo:?} は、Ctrl/Shift と半角/全角キー（VK_KANJI・\
+                         0x19）の組み合わせです。IME が動いているとき、このキーは \
+                         VK_DBE_SBCSCHAR（0xF3）/VK_DBE_DBCSCHAR（0xF4）として届くため、\
+                         0x19 への照合には一致せず、この設定は働きません（issue #986）。"
+                    ));
+                }
+            }
+        }
+
+        warn_for_field("keys.engine_on", &keys.engine_on, w);
+        warn_for_field("keys.engine_off", &keys.engine_off, w);
+        warn_for_field("keys.ime_on", &keys.ime_on, w);
+        warn_for_field("keys.ime_off", &keys.ime_off, w);
+        warn_for_field("keys.ime_toggle", &keys.ime_toggle, w);
+    }
+
     /// `keyboard_model = "us"` のとき、無変換/変換キー前提のデフォルト値が
     /// 残っていないか確認する。US キーボードにはこれらの物理キーが存在しない。
     fn validate_keyboard_model(g: &GeneralConfig, keys: &KeysConfig, w: &mut Vec<String>) {
@@ -1624,6 +1671,7 @@ impl AppConfig {
         Self::validate_thumb_keys(&general, &mut warnings);
         Self::validate_dedicated_fn_key(&general, &mut warnings);
         Self::validate_thumb_key_in_ime_combos(&general, &self.keys, &mut warnings);
+        Self::validate_kanji_combo_with_modifier(&self.keys, &mut warnings);
         Self::validate_keyboard_model(&general, &self.keys, &mut warnings);
         Self::validate_app_override_entries(&app_overrides, &mut warnings);
 
@@ -2990,6 +3038,66 @@ henkan_solo_tap_ime_action = "on"
                 && w.contains("他のキーに変更するか")
                 && w.contains("Shift などと組み合わせて")
         }));
+    }
+
+    /// issue #986 案2（再現テスト）: IME が動いているとき、Ctrl/Shift と組み合わせた
+    /// 半角/全角キーは `VK_DBE_SBCSCHAR`(0xF3)/`VK_DBE_DBCSCHAR`(0xF4) として届くため、
+    /// `VK_KANJI`(0x19) への照合（`matches_key_combo` の完全一致）には一致しない。
+    /// 設定の検証で警告すること。
+    #[test]
+    fn test_validate_warns_for_ctrl_kanji_combo() {
+        let config = AppConfig::from_toml_str("[keys]\nengine_on = [\"Ctrl+VK_KANJI\"]\n").unwrap();
+        let (_validated, warnings) = config.validate();
+        assert!(
+            warnings.iter().any(|w| w.contains("keys.engine_on")
+                && w.contains("Ctrl+VK_KANJI")
+                && w.contains("0xF3")
+                && w.contains("一致")),
+            "Ctrl+VK_KANJI should warn that it never matches, got: {warnings:?}"
+        );
+    }
+
+    /// issue #986 案2: 無修飾の `VK_KANJI` と `Alt+VK_KANJI`（0x19 で届く）は警告しない。
+    /// `Ctrl+VK_KANJI`・`Shift+VK_KANJI`（0xF3/0xF4 で届く）は警告する。
+    #[test]
+    fn test_validate_kanji_combo_warns_only_for_ctrl_or_shift_without_alt() {
+        for combo in ["Ctrl+VK_KANJI", "Shift+VK_KANJI"] {
+            let config =
+                AppConfig::from_toml_str(&format!("[keys]\nengine_on = [\"{combo}\"]\n")).unwrap();
+            let (_validated, warnings) = config.validate();
+            assert!(
+                warnings
+                    .iter()
+                    .any(|w| w.contains("keys.engine_on") && w.contains(combo)),
+                "{combo} should warn, got: {warnings:?}"
+            );
+        }
+        for combo in ["VK_KANJI", "Alt+VK_KANJI", "Ctrl+Alt+VK_KANJI"] {
+            let config =
+                AppConfig::from_toml_str(&format!("[keys]\nengine_on = [\"{combo}\"]\n")).unwrap();
+            let (_validated, warnings) = config.validate();
+            assert!(
+                !warnings.iter().any(|w| w.contains("0xF3")),
+                "{combo} must not warn, got: {warnings:?}"
+            );
+        }
+    }
+
+    /// issue #986 案2: 対象の5フィールドのどれでも `Ctrl+VK_KANJI` は警告する。
+    #[test]
+    fn test_validate_kanji_combo_warns_in_all_target_fields() {
+        for field in ["engine_on", "engine_off", "ime_on", "ime_off", "ime_toggle"] {
+            let config =
+                AppConfig::from_toml_str(&format!("[keys]\n{field} = [\"Ctrl+VK_KANJI\"]\n"))
+                    .unwrap();
+            let (_validated, warnings) = config.validate();
+            assert!(
+                warnings
+                    .iter()
+                    .any(|w| w.contains(&format!("keys.{field}")) && w.contains("0xF3")),
+                "{field} should warn, got: {warnings:?}"
+            );
+        }
     }
 
     // parse_key_combo テストは awase-windows に移動済み
