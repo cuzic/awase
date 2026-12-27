@@ -46,6 +46,7 @@ const KEY_IDENTITY_ALIASES: &[(&str, &str)] = &[
     ("MUHENKAN", "NONCONVERT"),
     ("かな", "KANA"),
     ("カナ", "KANA"),
+    ("漢字", "KANJI"),
 ];
 
 /// キー名が指す「組」を返す。[`canonical_key_text`] の結果を、別名の表で組の名前へ寄せる。
