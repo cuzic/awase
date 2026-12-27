@@ -1,6 +1,6 @@
 # loop-986: 修飾付きの `VK_KANJI` のコンボを設定の検証で警告する(issue #986 の案 2)
 
-**状態:** オーナーの判断待ち(`.loop/queue.json` の state は `blocked_owner`)。issue #986 の対応は案 1〜3 のどれにするかが未決定。案 2 を採ると決まったら state を `todo` にする。案 1(照合で 0x19・0xF3・0xF4 を同じキーとみなす)を採るなら、この spec は使わずに書き直す。
+**状態:** 2026-12-27 にオーナーが issue #986 の案 2 に決めた。`.loop/queue.json` の state は `todo`。
 
 ## 背景(issue #986 から引用)
 

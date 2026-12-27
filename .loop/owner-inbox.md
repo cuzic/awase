@@ -9,7 +9,7 @@
 | (c) 仕様の判断が要る | 8 | 下の C1〜C8 |
 | 対象外(修正済みで報告と対応付けただけ・不具合ではない・重複) | 18 | 末尾 |
 
-(a) が 0 件なのは、未対応の 14 件の残りが、どれも実機の測定か仕様の判断を先に要するためである。C5(issue #986)は案 2 に決まれば (a) になるので、spec を書いて `.loop/queue.json` に `blocked_owner` で入れてある。
+(a) が 0 件なのは、未対応の 14 件の残りが、どれも実機の測定か仕様の判断を先に要するためである。C5(issue #986)は 2026-12-27 にオーナーが案 2 に決めたので、`.loop/queue.json` のタスク `loop-986-kanji-combo-warning` を `todo` にした。
 
 ## (b) Windows での確認が要るもの
 
@@ -43,7 +43,7 @@ VM に MS-IME の互換 ON の環境が無い場合は、B2・B3 を `dragonflyg
 | C2 | `01M8MZC3…` | 「v1 に戻すときに設定をどう引き継ぐか」という質問に未回答。回答の内容(と、issue のコメントで返すか) |
 | C3 | `01M929WG…` | issue #977(BUG-184 と同系統): `keys.ime_off` の英数で IME を閉じると、Word では未確定の文字が確定するが、ブラウザでは消える。閉じる前に確定させるか、今のままとして文書に書くか |
 | C4 | `01M4CVPR…` | BUG-237 の残り(issue #946): Japanist・ATOK のように同定できない IME で、状態を読めない窓のモードキーに追随しない。同梱の表を作るか、学習の指紋を別の方式にするか、読めない窓で追随する別の経路を作るか |
-| C5 | `01M56C2X…` | issue #986: 「漢字」(`VK_KANJI`)のコンボが、半角/全角キー(0xF3/0xF4)に一致しない。案 1(照合で同じキーとみなす)・案 2(設定の検証で警告する)・案 3(設定画面の表示名を変える)のどれにするか。**案 2 なら、`.loop/queue.json` の `loop-986-kanji-combo-warning` の state を `todo` にするだけで、ループが進める。** 同じ報告の (3)「変換の単独打鍵の 23ms 後に ObserverPoll が閉を読んだ」の真偽は、Windows での確認が要る(Mery + GJI) |
+| C5 | `01M56C2X…` | issue #986: 「漢字」(`VK_KANJI`)のコンボが、半角/全角キー(0xF3/0xF4)に一致しない。**2026-12-27 に案 2(設定の検証で警告する)に決定。** `.loop/queue.json` の `loop-986-kanji-combo-warning` を `todo` にした。 同じ報告の (3)「変換の単独打鍵の 23ms 後に ObserverPoll が閉を読んだ」の真偽は、Windows での確認が要る(Mery + GJI) |
 | C6 | `01M5ESRT…` | 起動時の警告に、`LateKeymap` を見送った理由(GJI のキー設定の直接入力に変換キーの行がある、ADR-255)を出すかどうか |
 | C7 | `01MA3C2D…` | 新しい版の awase が二重起動で終わったとき、動いている古いプロセスと版が違うことを通知に出すかどうか(MSI は awase を閉じない、ADR-177) |
 | C8 | `01MARF56…` | 管理者権限の窓(UIPI)の間、awase が打鍵を受け取れないこと: 前面の窓が昇格しているときの通知、不具合報告に権限の情報を入れること、トレイの強制操作の宛先(今はタスクバーに行く)。どれをやるか |
@@ -56,6 +56,6 @@ VM に MS-IME の互換 ON の環境が無い場合は、B2・B3 を `dragonflyg
 
 ## ループのドライバへの注意
 
-- `verify` は `cargo` が PATH にある前提で書いた。この PC では、先に `eval "$(mise env -s bash)"; export PATH="$HOME/.cargo/bin:$PATH"` が要る。
+- verify の PATH は queue.json の `env`(`$HOME/.cargo/bin:$PATH`)で足す。mise は要らない(`env -i` の細い PATH で verify が通ることを確かめた)。ブランチは queue.json の `base`(`develop`)から切る。
 - `cargo clippy -p awase --lib --tests` は、今の develop でもテストのコードで 171 件のエラーになる。そのため verify は `--lib` だけにした。
-- 既存のテストの多くは `src/config.rs` の中の `mod tests` にあり、ファイル単位の `protect` では守れない。レビューでは、既存のテストを消していないかも見てほしい。
+- 既存のテストの多くは `src/config.rs` の中の `mod tests` にあり、パスの `protect` では守れない。ドライバ(herdr-cocla 0.7.1、ADR-0013)が常に付ける `--keep-tests` で、変更した `.rs` の `#[test]` の数が減れば違反になる。テストの中身の書き換えはレビューで見る。
