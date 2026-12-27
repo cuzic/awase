@@ -1921,6 +1921,7 @@ mod tests {
         // (VK, 組の名前, その VK に解決される既知の全名前の候補)
         let groups: &[(u16, &str)] = &[
             (0x15, "KANA"),
+            (0x19, "KANJI"),
             (0x1C, "CONVERT"),
             (0x1D, "NONCONVERT"),
             (0x7E, "F15"),

@@ -3083,6 +3083,19 @@ henkan_solo_tap_ime_action = "on"
         }
     }
 
+    /// issue #986 案2: 日本語の別名 `漢字`(`from_name` が `VK_KANJI` に解決する)でも警告する。
+    #[test]
+    fn test_validate_kanji_combo_warns_for_japanese_alias() {
+        let config = AppConfig::from_toml_str("[keys]\nengine_on = [\"Ctrl+漢字\"]\n").unwrap();
+        let (_validated, warnings) = config.validate();
+        assert!(
+            warnings
+                .iter()
+                .any(|w| w.contains("keys.engine_on") && w.contains("0xF3")),
+            "Ctrl+漢字 should warn, got: {warnings:?}"
+        );
+    }
+
     /// issue #986 案2: 対象の5フィールドのどれでも `Ctrl+VK_KANJI` は警告する。
     #[test]
     fn test_validate_kanji_combo_warns_in_all_target_fields() {
