@@ -1167,12 +1167,10 @@ impl KeyEffectKeymap {
         if vk == VK_DBE_SBCSCHAR.0 || vk == VK_DBE_DBCSCHAR.0 {
             return (self.msime_compat_mode != Some(true)).then_some(KeyRole::ImeToggle);
         }
-        let thumb_toggle = if vk == 0x1D {
-            self.muhenkan_toggle
-        } else if vk == 0x1C {
-            self.henkan_toggle
-        } else {
-            false
+        let thumb_toggle = match vk {
+            0x1D => self.muhenkan_toggle,
+            0x1C => self.henkan_toggle,
+            _ => false,
         };
         (thumb_toggle && self.msime_compat_mode != Some(true)).then_some(KeyRole::ImeToggle)
     }
