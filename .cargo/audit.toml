@@ -22,6 +22,15 @@ ignore = [
     "RUSTSEC-2026-0194", # quick-xml: 属性重複チェックの二次時間
     "RUSTSEC-2026-0195", # quick-xml: NsReaderの無制限確保によるDoS
 
+    # zbus 4.4.0: 上の quick-xml と同じ経路(awase-settings -> eframe 0.31 ->
+    # egui-winit -> accesskit_winit -> accesskit_unix〈Linux 等に限る cfg〉->
+    # atspi* -> zbus)。未知のヘッダーフィールドを持つ D-Bus メッセージで接続が
+    # 切れる(DoS、medium)。Linux 版 awase-settings の AT-SPI(支援技術)の
+    # D-Bus 接続に限られ、release.yml が配布する Windows 版にはリンクされない。
+    # 修正版 zbus >=6.9.0 は accesskit_unix 0.13 が使えず、eframe/egui の
+    # 0.31 からの更新が要る。2026-12-27 調査。eframe を上げるときに外すこと。
+    "RUSTSEC-2026-0724", # zbus: 未知のヘッダーフィールドで D-Bus 接続が切れる
+
     # paste 1.0.15 / ttf-parser 0.25.1: unmaintained警告。どちらも推移的依存
     # (paste は複数のproc-macro経由、ttf-parser は egui/eframe のフォント
     # 処理系経由)で、直接依存の更新では解消できない。脆弱性ではなく

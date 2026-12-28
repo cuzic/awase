@@ -393,7 +393,17 @@ fn parse_key_combos(
                 None
             })
         })
+        // issue #986: Ctrl/Shift+漢字 は JIS の半角/全角（0xF3/0xF4）でも一致させる。
+        .flat_map(crate::vk::with_hankaku_zenkaku_aliases)
         .collect();
+    if parsed
+        .iter()
+        .any(crate::config_diagnostics::kanji_combo_unreachable)
+    {
+        diag.warn(format!(
+            "{label} の「漢字」(VK_KANJI)は、修飾なしでは物理キーから届きません(JIS 配列の半角/全角は Alt を押したときだけ漢字として届きます)。半角/全角キーで使うなら Ctrl か Shift を付けてください"
+        ));
+    }
     tracing::info!("{label}: {keys:?} ({} parsed)", parsed.len());
     parsed
 }
