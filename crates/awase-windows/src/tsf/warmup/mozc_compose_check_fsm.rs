@@ -419,7 +419,7 @@ impl MozcComposeCheckFsm {
                     SettleVerdict::PartialLiteral { .. }
                 ) {
                     self.settling = true;
-                    actions = Vec::new();
+                    actions.clear();
                 }
             }
             ComposeVerdict::Literal => {
