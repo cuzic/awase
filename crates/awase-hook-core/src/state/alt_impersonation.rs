@@ -100,11 +100,7 @@ pub fn decide_alt_impersonation(
     };
     // KeyUpの瞬間、物理キーはもう押下中ではないため、以後保持する状態は
     // 必ずfalseにする(vk翻訳自体はcurrently_impersonatingを使い、対称性を保つ)。
-    let next_impersonating = if is_keydown {
-        currently_impersonating
-    } else {
-        false
-    };
+    let next_impersonating = is_keydown && currently_impersonating;
     (vk, next_impersonating)
 }
 

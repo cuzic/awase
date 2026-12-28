@@ -1387,6 +1387,57 @@ fn with_edit_marker(journal: &str, marker: &str) -> String {
     }
 }
 
+/// 添付のチェックボックスと、それが送るかを決めるフィールド。ログ(`attach_log`)は
+/// `attach_logs_with_budget` が別に扱う。Worker の整合チェック(`services/report-worker/src/index.ts`)と同じ対応。
+const ATTACHMENT_FIELDS: &[(&str, &[&str])] = &[
+    (
+        "attach_state_snapshot",
+        &["state_snapshot", "indicator_evidence"],
+    ),
+    ("attach_config", &["config_toml"]),
+    ("attach_layout", &["layout_yab"]),
+    ("attach_retro_eval_stats", &["retro_eval_stats"]),
+    (
+        "attach_ime_keymap",
+        &[
+            "gji_keymap",
+            "msime_key_assignment",
+            "legacy_msime_keymap",
+            "keymap_learn",
+        ],
+    ),
+    ("attach_running_processes", &["running_processes"]),
+];
+
+/// 送信直前に、チェックを外した添付をプレビュー JSON から消す(issue #625)。
+///
+/// プレビューを手で編集すると、その後チェックを外してもプレビューは作り直されない
+/// (`refresh_preview_if_unedited`)。送るかどうかはチェックボックスの値で決める:
+/// `is_checked(flag)` が偽の添付は、フラグを false に、データを null にする。
+/// チェックが付いていてもプレビュー側で外してあれば、そのまま(送らない側に倒す)。
+pub fn clear_unchecked_attachments(
+    preview_json: &str,
+    is_checked: impl Fn(&str) -> bool,
+) -> Result<String, BugReportPayloadError> {
+    let serde_json::Value::Object(mut object) = serde_json::from_str(preview_json)
+        .map_err(|e| BugReportPayloadError::InvalidPreview(e.to_string()))?
+    else {
+        return Err(BugReportPayloadError::InvalidPreview(
+            "最上位がオブジェクトではありません".to_owned(),
+        ));
+    };
+    for (flag, fields) in ATTACHMENT_FIELDS {
+        if is_checked(flag) {
+            continue;
+        }
+        object.insert((*flag).to_owned(), false.into());
+        for field in *fields {
+            object.insert((*field).to_owned(), serde_json::Value::Null);
+        }
+    }
+    Ok(serde_json::to_string(&object)?)
+}
+
 /// 送信直前に、プレビュー JSON へ、画面に表示している journal / awase.log の現在の内容を gzip して差し込む。
 ///
 /// ADR-222: プレビュー = 送信内容。ログは表示側で行を削除でき、消した行は圧縮データに
@@ -1746,6 +1797,38 @@ fn civil_from_days(days_since_epoch: u64) -> (i32, u32, u32) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn clear_unchecked_attachments_removes_data_of_unchecked_boxes_from_an_edited_preview() {
+        // issue #625: 編集済みのプレビューは古いまま `attach_ime_keymap: true` とキーマップを持つ。
+        let preview = serde_json::json!({
+            "description": "edited",
+            "attach_ime_keymap": true,
+            "gji_keymap": {"rows": 1},
+            "msime_key_assignment": {"a": 1},
+            "legacy_msime_keymap": {"b": 2},
+            "keymap_learn": {"c": 3},
+            "attach_config": true,
+            "config_toml": "x = 1",
+        })
+        .to_string();
+        let out =
+            clear_unchecked_attachments(&preview, |flag| flag != "attach_ime_keymap").unwrap();
+        let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(v["attach_ime_keymap"], false);
+        for f in [
+            "gji_keymap",
+            "msime_key_assignment",
+            "legacy_msime_keymap",
+            "keymap_learn",
+        ] {
+            assert!(v[f].is_null(), "{f} should be cleared");
+        }
+        // チェックしたままの添付と、ほかの項目(編集した説明)は変えない。
+        assert_eq!(v["attach_config"], true);
+        assert_eq!(v["config_toml"], "x = 1");
+        assert_eq!(v["description"], "edited");
+    }
+
     use super::*;
 
     fn input<'a>(

@@ -1,0 +1,29 @@
+{
+  "max_parallel": 1,
+  "base": "develop",
+  "env": {
+    "PATH": "$HOME/.cargo/bin:$PATH"
+  },
+  "tasks": [
+    {
+      "id": "k986-kanji-warn",
+      "spec": "docs/tasks/loop-986-kanji-combo-warning.md",
+      "depends_on": [],
+      "targets": [
+        "sonnet",
+        "codex",
+        "muse"
+      ],
+      "verify": "cargo test -p awase --lib config && cargo clippy -p awase --lib -- -D warnings -A clippy::cargo && cargo fmt -- --check",
+      "protect": [
+        "tests/**",
+        "crates/*/tests/**"
+      ],
+      "allowed_paths": [
+        "src/config.rs",
+        "docs/known-bugs/**"
+      ],
+      "review": "codex"
+    }
+  ]
+}
